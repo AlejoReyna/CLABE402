@@ -81,7 +81,7 @@ Se adopta un monorepo en **TypeScript + Tauri v2** para maximizar velocidad de i
 
 * **Frontend compartido (Web + Tauri):** Vite `6.x`, TypeScript `5.x`, Tailwind CSS `3.4.x` (o `4.x` consistente), Lucide Icons
 
-* **Desktop Wrapper:** **Tauri v2 (`@tauri-apps/api` `^2`, `tauri` `^2`)** — usar exclusivamente el sistema de permisos `capabilities` de Tauri v2 (nunca `allowlist` de v1)
+* **Desktop Wrapper:** **Tauri v2 (`@tauri-apps/api` `^2`, `tauri` `^2`)** — usar exclusivamente el sistema de permisos `capabilities` de Tauri v2
 
 * **CI/CD Multiplataforma:** GitHub Actions con `tauri-apps/tauri-action` para compilar artefactos de Linux (`.AppImage`/`.deb`), Windows (`.msi`/`.exe`) y macOS (`.dmg`)
 
@@ -207,7 +207,7 @@ Se adopta un monorepo en **TypeScript + Tauri v2** para maximizar velocidad de i
 
 2. **NO aceptar webhooks de Pey sin verificar firma criptográfica** en producción ni procesar cobros sin `idempotency_key` único en base de datos.
 
-3. **NO usar APIs obsoletas de Tauri v1** (`tauri.allowlist`, `@tauri-apps/api/tauri`). Usar exclusivamente Tauri v2 (`capabilities/`, `@tauri-apps/api/core`).
+3. **NO usar APIs obsoletas de Tauri v1**. Usar exclusivamente Tauri v2 (`capabilities/`, `@tauri-apps/api/core`).
 
 4. **NO infringir propiedad intelectual:** Prohibido incluir sprites, nombres o referencias visuales de personajes o marcas de terceros. Prohibido usar "Pey" o "CoDi" como nombre comercial propio.
 

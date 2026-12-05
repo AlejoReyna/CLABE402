@@ -68,6 +68,7 @@ function setStatus(next: Status) {
   say("status-text", title);
   say("status-detail", subtitle);
   el("companion-card").dataset.state = status;
+  if (next !== "RECHARGED") el("gift-note").hidden = true;
   say("activity-status", status === "PAYMENT_PENDING_402" ? "HTTP 402" : title);
 }
 
@@ -98,6 +99,7 @@ async function showCharge(next: Charge | null): Promise<void> {
   if (!next) return;
   say("charge-caption", next.status === "PAID" ? "Pago confirmado" :
     next.status === "CREATING" ? "Estamos preparando el cobro…" :
+    next.status === "FAILED" ? "No se pudo completar el cobro." :
     next.status === "EXPIRED" ? "El cobro expiró. Genera otro." :
     next.method === "push" ? "Abre la notificación CoDi de tu banco y autoriza el pago." :
     "Abre CoDi en tu app bancaria, escanea y autoriza el pago.");
@@ -268,6 +270,7 @@ function receive(event: DomainEvent) {
         void notification("RefillMX · Créditos recibidos", event.supporter_note ? summary + " " + event.supporter_note : summary)
           .catch(() => undefined);
       } else {
+        el("gift-note").hidden = true;
         addActivity("Recarga CoDi confirmada", "+" + peso(event.amount_mxn));
         void notification("RefillMX · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
       }
@@ -496,7 +499,9 @@ async function fundCheckout(pathHandle: string) {
         } catch { /* Retry until expiration. */ }
       }
       if (current.status === "PAID") say("fund-status", "Pago confirmado. Créditos acreditados a @" + handle + ".");
-      if (current.status === "FAILED") say("fund-status", "No se pudo completar el cobro.");
+      if (current.status === "PENDING" || current.status === "CREATING") {
+        await showCharge({ ...current, status: "EXPIRED" });
+      }
     } catch (error) {
       say("fund-status", humanError(error));
     } finally {

@@ -17,6 +17,10 @@ test("V-15 funding checkout credits the handle once and Kubo displays the gift",
     await companion.addInitScript((key) => localStorage.setItem("refillmx-key", key), recipient.key);
     await companion.goto(f.url);
     await companion.getByText("En vivo", { exact: true }).waitFor();
+    await companion.getByRole("button", { name: "Silenciar" }).click();
+    await companion.reload();
+    await companion.getByRole("button", { name: "Activar sonido" }).waitFor();
+    await companion.getByText("En vivo", { exact: true }).waitFor();
     const sponsor = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors: string[] = [];
     sponsor.on("pageerror", (error) => errors.push(error.message));
@@ -46,6 +50,7 @@ test("V-15 funding checkout credits the handle once and Kubo displays the gift",
       f.postWebhook(JSON.stringify({ ...payment, transactionId: randomUUID() })),
     ]);
     assert.deepEqual(posts.map((response) => response.status), [200, 200, 200]);
+    assert.equal((await f.postWebhook(JSON.stringify({ ...payment, amount: 50 }))).status, 422);
     const frame = (await received).value!;
     assert.equal(frame.event, "GIFT_RECEIVED");
     assert.deepEqual(eventSchema.parse(JSON.parse(frame.data)), {

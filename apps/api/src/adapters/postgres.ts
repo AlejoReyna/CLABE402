@@ -298,9 +298,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       const { rows: [charge] } = await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE id = ${candidate.id} AND ${match} FOR UPDATE`);
       if (!charge) return "unmatched";
-      if (charge.status === "PAID") return "duplicate";
       if (BigInt(charge.amount_micros) !== payment.amount) return "mismatch";
       if (payment.method === "push" && charge.concept !== payment.concept && payment.concept !== undefined) return "mismatch";
+      if (charge.kind === "FUND_MY_TOKENS" && charge.status === "PAID") return "duplicate";
       const balance = BigInt(account.balance_micros) + payment.amount;
       const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
         (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
