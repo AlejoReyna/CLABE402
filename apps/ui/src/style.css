@@ -136,8 +136,11 @@ dialog label, dialog form .primary { margin-top: .65rem; }
 .fund-payment form[hidden], .fund-payment label[hidden] { display: none; }
 .fund-payment input, .fund-payment textarea, .fund-payment select { width: 100%; }
 .gift-note { overflow-wrap: anywhere; }
-#fund-link { display: block; margin-top: .65rem; }
-#fund-link[hidden] { display: none; }
+.fund-share { display: grid; gap: .45rem; margin-top: .75rem; font-size: .85rem; }
+.fund-share-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .75rem; }
+.fund-share input { width: 100%; }
+.fund-share [role="status"]:empty { margin: 0; }
+#fund-link { color: var(--yellow); text-decoration: underline; text-underline-offset: .2em; }
 .codi-savings { line-height: 1.5; margin-top: .75rem; }
 @media (prefers-reduced-motion: no-preference) {
   [data-state="RECHARGED"] .kubo-stage img { animation: celebrate-credit .55s ease-out; }

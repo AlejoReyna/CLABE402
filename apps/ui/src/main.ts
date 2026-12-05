@@ -139,7 +139,11 @@ function applyAccount(result: Account) {
   say("session-label", "@" + result.handle);
   const fundLink = el<HTMLAnchorElement>("fund-link");
   fundLink.href = endpoint("/fund/@" + encodeURIComponent(result.handle));
-  fundLink.hidden = false;
+  const fundShareUrl = el<HTMLInputElement>("fund-share-url");
+  fundShareUrl.value = fundLink.href;
+  fundShareUrl.hidden = true;
+  say("fund-share-status", "");
+  el("fund-share").hidden = false;
   el("gift-note").hidden = true;
   el("start-session").hidden = true;
   el("integration").hidden = false;
@@ -552,6 +556,14 @@ function launch() {
           <p class="subtle codi-savings">Comisión pagada con CoDi: $0.00 MXN<br>
             Recargas confirmadas: <strong id="codi-total">$0.00 MXN</strong><br>
             Ahorrado vs. tarjeta/agregador (~5.5% + fijo): <strong id="codi-savings">$0.00 MXN</strong> estimado al 5.5%.</p>
+          <div id="fund-share" class="fund-share" hidden>
+            <div class="fund-share-actions">
+              <button id="copy-fund-link" class="secondary" type="button">Copiar enlace de créditos</button>
+              <a id="fund-link" target="_blank" rel="noopener noreferrer">Ver página de créditos</a>
+            </div>
+            <input id="fund-share-url" type="url" aria-label="Enlace público para recibir créditos de API" readonly hidden>
+            <p id="fund-share-status" class="subtle" role="status"></p>
+          </div>
         </section>
         <section class="card checkout" aria-labelledby="checkout-title">
           <div class="card-heading"><span class="section-icon">${icon.qr}</span><h2 id="checkout-title">Recargar créditos</h2></div>
@@ -573,7 +585,6 @@ function launch() {
             <span class="subtle">Envía el cobro a quien lo solicitó.</span>
           </label>
           <button id="create-charge" class="primary" type="button">${icon.zap} <span id="charge-action">Generar QR CoDi</span></button>
-          <a id="fund-link" target="_blank" rel="noopener noreferrer" hidden>Compartir mi enlace de créditos</a>
           <p class="subtle payment-note">${icon.lock} El pago se autoriza en tu banco.</p>
           <p id="checkout-error" class="error" role="status"></p>
           ${chargePanel}
@@ -619,6 +630,19 @@ function launch() {
   initAudio(el<HTMLButtonElement>("audio-toggle"));
   setStatus("IDLE");
   renderCheckout();
+  el("copy-fund-link").addEventListener("click", async () => {
+    const field = el<HTMLInputElement>("fund-share-url");
+    try {
+      await navigator.clipboard.writeText(field.value);
+      field.hidden = true;
+      say("fund-share-status", "Enlace de créditos copiado.");
+    } catch {
+      field.hidden = false;
+      field.focus();
+      field.select();
+      say("fund-share-status", "Copia el enlace seleccionado.");
+    }
+  });
   el("start-session").addEventListener("click", async () => {
     if (connecting) return;
     connecting = true;
@@ -682,6 +706,7 @@ function launch() {
       if (value.protocol !== "https:" || value.username || value.password) throw new Error("Escribe una URL HTTPS válida.");
       viewer?.abort();
       account = undefined;
+      el("fund-share").hidden = true;
       key = el<HTMLInputElement>("server-key").value.trim();
       base = value.origin;
       await ensureSession();

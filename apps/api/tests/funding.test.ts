@@ -21,11 +21,31 @@ test("V-15 funding checkout credits the handle once and Kubo displays the gift",
     await companion.reload();
     await companion.getByRole("button", { name: "Activar sonido" }).waitFor();
     await companion.getByText("En vivo", { exact: true }).waitFor();
+    await companion.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: f.url });
+    await companion.getByRole("button", { name: "Copiar enlace de créditos" }).click();
+    await companion.getByText("Enlace de créditos copiado.", { exact: true }).waitFor();
+    const publicLink = await companion.evaluate(() => navigator.clipboard.readText());
+    assert.equal(publicLink, f.url + "/fund/@" + recipient.handle);
+    const desktopLayout = await browser.newPage({ viewport: { width: 396, height: 560 } });
+    await desktopLayout.addInitScript(({ origin, key }) => {
+      Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {} });
+      localStorage.setItem("refillmx-origin", origin);
+      localStorage.setItem("refillmx-key", key);
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
+    }, { origin: f.url, key: recipient.key });
+    await desktopLayout.goto(f.url);
+    await desktopLayout.getByRole("button", { name: "Copiar enlace de créditos" }).click();
+    await desktopLayout.getByText("Copia el enlace seleccionado.", { exact: true }).waitFor();
+    const selectableLink = desktopLayout.getByRole("textbox", { name: "Enlace público para recibir créditos de API" });
+    assert.equal(await selectableLink.inputValue(), publicLink);
+    assert.ok(await selectableLink.evaluate((input: HTMLInputElement) =>
+      document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length));
+    await desktopLayout.close();
     const sponsor = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const errors: string[] = [];
     sponsor.on("pageerror", (error) => errors.push(error.message));
     companion.on("pageerror", (error) => errors.push(error.message));
-    assert.equal((await sponsor.goto(f.url + "/fund/@" + recipient.handle))?.status(), 200);
+    assert.equal((await sponsor.goto(publicLink))?.status(), 200);
     await sponsor.getByRole("heading", { name: "Fondea créditos de API para @" + recipient.handle }).waitFor();
     await sponsor.getByText(/no retirables en efectivo/).waitFor();
     assert.equal(await sponsor.getByRole("button", { name: /retir|transfer|dispers/i }).count(), 0);
