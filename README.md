@@ -17,7 +17,7 @@ Abre `http://127.0.0.1:5173`. Ejecuta `pnpm --filter desktop tauri dev` para el 
 
 ## Probar el companion en Windows
 
-En GitHub, ejecuta **Actions → Build RefillMX desktop → Run workflow** en la rama que quieres probar. Descarga el artefacto del job `windows-latest` y abre el instalador `.msi` o `-setup.exe`. El workflow compila el cliente de escritorio sin credenciales de Pey, Moonshot ni PostgreSQL.
+En GitHub, ejecuta **Actions → Release desktop → Run workflow** en la rama que quieres probar. Descarga el artefacto del job `windows-latest` y abre el instalador `.msi` o `-setup.exe`. El workflow compila el cliente de escritorio sin credenciales de Pey, Moonshot ni PostgreSQL.
 
 En la app instalada, abre Kubo desde la bandeja de Windows y abre **Configuración**. Usa la URL pública HTTPS de RefillMX y una clave de sesión de la demo. Para compilar directamente en la PC, instala los [requisitos de Tauri para Windows](https://v2.tauri.app/start/prerequisites/#windows) y ejecuta `pnpm install --frozen-lockfile` seguido de `pnpm --filter desktop tauri build --bundles nsis`.
 
