@@ -1,4 +1,4 @@
-name: Build RefillMX desktop
+name: Release desktop
 
 on:
   workflow_dispatch:
@@ -6,8 +6,9 @@ on:
     tags:
       - 'v*'
 
+# write: en tags v*, tauri-action crea un release borrador con los instaladores.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   desktop:
@@ -39,8 +40,24 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: pnpm install --frozen-lockfile
+      - name: El tag coincide con la versión de la app
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: |
+          version=$(node -p "require('./apps/desktop/src-tauri/tauri.conf.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::El tag $GITHUB_REF_NAME no coincide con la versión v$version de tauri.conf.json."
+            exit 1
+          fi
       - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: apps/desktop
           args: ${{ matrix.args }}
           uploadWorkflowArtifacts: true
+          # Solo en tags: publica los instaladores en un release borrador.
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: RefillMX ${{ github.ref_name }}
+          releaseBody: Instaladores de Kubo (macOS, Windows y Linux). Revisa y publica el borrador.
+          releaseDraft: true
