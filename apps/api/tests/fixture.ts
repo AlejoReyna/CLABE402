@@ -75,12 +75,14 @@ export async function fixture() {
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
   const gateway = new ChatGateway(store, llm, async (account) =>
     charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n);
-  const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
-    publicOrigin: "https://refill.example" });
   const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
+  const indexPage = serveStatic({ path: ui + "index.html" });
+  const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
+    publicOrigin: "https://refill.example", fundPage: indexPage });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
-  app.get("/", serveStatic({ path: ui + "index.html" }));
+  app.get("/", indexPage);
+  app.get("/pay/:id", indexPage);
   const server = await listen(app);
   const url = server.url;
 

@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { chargeInput, threadInput } from "@refillmx/shared";
+import { chargeInput, fundHandle, fundInput, threadInput } from "@refillmx/shared";
 import type { PostgresStore } from "../adapters/postgres.js";
 import type { Charges } from "../application/charges.js";
 import type { PaymentWebhook } from "../application/webhook.js";
@@ -19,14 +19,15 @@ type Deps = {
   webhook: PaymentWebhook;
   models: ReturnType<typeof catalog>;
   publicOrigin?: string;
+  fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
 };
 
 const chargeId = z.string().uuid();
 const cursorSchema = z.string().regex(/^\d{1,19}$/).refine((v) => BigInt(v) <= 9_223_372_036_854_775_807n);
 const limit = apiError.bind(null, 429, "rate_limit", "Demasiadas solicitudes. Intenta en un momento.");
 
-export function createApp({ store, charges, chat, webhook, models, publicOrigin }: Deps) {
-  const app = new Hono<{ Variables: { account: string } }>();
+export function createApp({ store, charges, chat, webhook, models, publicOrigin, fundPage }: Deps) {
+  const app = new Hono();
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Content-Type-Options", "nosniff");
@@ -72,6 +73,48 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin 
     return c.json(charge);
   });
 
+  const unknownHandle = () => apiError(404, "handle_not_found", "No se encontró este usuario.");
+  const lookupHandle = async (handle: string) => {
+    const parsed = fundHandle.safeParse(handle);
+    return parsed.success && await store.accountForHandle(parsed.data) ? parsed.data : undefined;
+  };
+  app.get("/fund/:handle", async (c, next) => {
+    if (!await lookupHandle(c.req.param("handle"))) return unknownHandle();
+    return fundPage ? fundPage(c, next) : c.notFound();
+  });
+  app.get("/v1/public/fund/:handle", async (c) => {
+    const handle = await lookupHandle(c.req.param("handle"));
+    return handle ? c.json({ handle }) : unknownHandle();
+  });
+  app.post("/v1/charges/codi/fund", async (c) => {
+    if (!await store.rate("fund:global", 30)) return limit();
+    const input = fundInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_fund", "Revisa el monto, el método y los datos de compra.");
+    const account = await store.accountForHandle(input.data.handle);
+    if (!account) return unknownHandle();
+    return createCharge(account, input.data, {
+      supporter_name: input.data.supporter_name, supporter_note: input.data.supporter_note,
+    });
+  });
+
+  async function createCharge(account: string, input: import("@refillmx/shared").ChargeInput,
+    fund?: import("@refillmx/shared").FundDetails) {
+    if (input.method === "link" && !publicOrigin) {
+      return apiError(503, "link_unavailable", "El enlace requiere una URL pública configurada.");
+    }
+    if (!await store.rate((fund ? "fund:" : "charge:") + account, 12)) return limit();
+    if (input.phone_mx && (
+      !await store.rate("push:global", 12) || !await store.rate("push:" + account, 2, 360) ||
+      !await store.rate("push:recipient:" + charges.recipientKey(input.phone_mx), 2, 600)
+    )) return limit();
+    try {
+      const charge = await charges.create(account, input, fund);
+      return Response.json(charge, { status: charge.status === "CREATING" ? 202 : 201 });
+    } catch {
+      return apiError(502, "pey_unavailable", "No se pudo crear el cobro. Intenta nuevamente.");
+    }
+  }
+
   const authenticated = new Hono<{ Variables: { account: string } }>();
   authenticated.use("*", async (c, next) => {
     const key = /^Bearer (sk-refill-[\w-]{43})$/i.exec(c.req.header("Authorization") ?? "")?.[1];
@@ -96,21 +139,7 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin 
   authenticated.post("/charges/codi", async (c) => {
     const input = chargeInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_charge", "Elige un método, un monto y un teléfono válido si usas Push.");
-    const account = c.get("account");
-    if (input.data.method === "link" && !publicOrigin) {
-      return apiError(503, "link_unavailable", "El enlace requiere una URL pública configurada.");
-    }
-    if (!await store.rate("charge:" + account, 12)) return limit();
-    if (input.data.method === "push" && (
-      !await store.rate("push:global", 12) || !await store.rate("push:" + account, 2, 360) ||
-      !await store.rate("push:recipient:" + charges.recipientKey(input.data.phone_mx!), 2, 600)
-    )) return limit();
-    try {
-      const charge = await charges.create(account, input.data);
-      return c.json(charge, charge.status === "CREATING" ? 202 : 201);
-    } catch {
-      return apiError(502, "pey_unavailable", "No se pudo crear el cobro. Intenta nuevamente.");
-    }
+    return createCharge(c.get("account"), input.data);
   });
   authenticated.post("/threads/notify", async (c) => {
     const account = c.get("account");

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { ChargeInput } from "@refillmx/shared";
+import type { ChargeInput, FundDetails } from "@refillmx/shared";
 import { decimal } from "../domain/money.js";
 import type { ChargeStore, PaymentProvider } from "../ports/services.js";
 
@@ -15,10 +15,10 @@ export class Charges {
     return createHmac("sha256", this.hashingKey).update(phone).digest("hex");
   }
 
-  async create(account: string, input: ChargeInput) {
+  async create(account: string, input: ChargeInput, fund?: FundDetails) {
     const digest = input.phone_mx ? this.recipientKey(input.phone_mx) : undefined;
     const { charge, reference, concept, created } = await this.store.prepare(
-      account, decimal(String(input.amount_mxn)), input.method, digest,
+      account, decimal(String(input.amount_mxn)), input.method, digest, fund,
     );
     if (!created) {
       let current = charge;

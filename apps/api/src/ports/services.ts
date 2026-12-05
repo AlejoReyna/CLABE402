@@ -1,4 +1,4 @@
-import type { Charge, DomainEvent, Usage } from "@refillmx/shared";
+import type { Charge, DomainEvent, FundDetails, Usage } from "@refillmx/shared";
 import type { z } from "zod";
 import type { chatInput } from "../domain/chat.js";
 
@@ -25,7 +25,7 @@ export interface UsageLedger {
 
 export interface ChargeStore {
   prepare(account: string, amount: bigint, method: Charge["method"],
-    phoneDigest?: string): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
+    phoneDigest?: string, fund?: FundDetails): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
   getCharge(id: string): Promise<Charge | null>;
   completeCharge(charge: Charge, provider: Awaited<ReturnType<PaymentProvider["create"]>>): Promise<Charge>;
   markChargeFailed(id: string): Promise<void>;

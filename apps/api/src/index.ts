@@ -22,12 +22,13 @@ const chat = new ChatGateway(store, upstream, async (account) => {
   return charges.create(account, { method: "qr", amount_mxn: 20 });
 }, settings.fx, settings.markup);
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
-const app = createApp({ store, charges, chat, webhook, models, publicOrigin: settings.PUBLIC_ORIGIN });
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
+const indexPage = serveStatic({ path: ui + "index.html" });
+const app = createApp({ store, charges, chat, webhook, models, publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage });
 app.get("/assets/*", serveStatic({ root: ui }));
 app.get("/kubo.svg", serveStatic({ root: ui }));
-app.get("/", serveStatic({ path: ui + "index.html" }));
-app.get("/pay/:id", serveStatic({ path: ui + "index.html" }));
+app.get("/", indexPage);
+app.get("/pay/:id", indexPage);
 
 const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("RefillMX · puerto", port));
 for (const signal of ["SIGINT", "SIGTERM"] as const) {

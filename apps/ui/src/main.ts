@@ -1,7 +1,7 @@
 import "./style.css";
 import QRCode from "qrcode";
 import {
-  accountSchema, chargeSchema, eventSchema, modelListSchema, readSse, sessionSchema,
+  accountSchema, chargeSchema, eventSchema, fundHandle, fundInput, modelListSchema, readSse, sessionSchema,
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
@@ -127,6 +127,10 @@ function applyAccount(result: Account) {
   account = result;
   setBalance(result.balance_mxn);
   say("session-label", "@" + result.handle);
+  const fundLink = el<HTMLAnchorElement>("fund-link");
+  fundLink.href = endpoint("/fund/@" + encodeURIComponent(result.handle));
+  fundLink.hidden = false;
+  el("gift-note").hidden = true;
   el("start-session").hidden = true;
   el("integration").hidden = false;
   if (result.recent.length) {
@@ -223,11 +227,24 @@ function receive(event: DomainEvent) {
       liveRequests.delete(event.request_id);
       if (status === "WORKING" && !liveRequests.size) setStatus("IDLE");
       break;
+    case "GIFT_RECEIVED":
     case "CHARGE_PAID": {
       setStatus("RECHARGED");
-      addActivity("Recarga CoDi confirmada", "+" + peso(event.amount_mxn));
+      if (event.type === "GIFT_RECEIVED") {
+        const from = event.supporter_name || "Una persona";
+        const summary = from + " compró " + peso(event.amount_mxn) + " MXN en créditos de API.";
+        say("status-text", "¡Créditos de API recibidos!");
+        say("status-detail", summary);
+        el("gift-note").hidden = !event.supporter_note;
+        say("gift-note", event.supporter_note ?? "");
+        addActivity(event.supporter_note ? summary + " «" + event.supporter_note + "»" : summary, "+" + peso(event.amount_mxn));
+        void notification("RefillMX · Créditos recibidos", event.supporter_note ? summary + " " + event.supporter_note : summary)
+          .catch(() => undefined);
+      } else {
+        addActivity("Recarga CoDi confirmada", "+" + peso(event.amount_mxn));
+        void notification("RefillMX · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
+      }
       if (charge?.id === event.charge_id) void showCharge({ ...charge, status: "PAID" });
-      void notification("RefillMX · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
       if (paused) {
         const retry = paused;
         paused = null;
@@ -382,6 +399,85 @@ async function shareCheckout(id: string) {
   } catch (error) { say("public-status", humanError(error)); }
 }
 
+const chargePanel = `<div id="charge" class="charge" hidden>
+            <strong id="charge-amount"></strong><p id="charge-caption"></p>
+            <img id="charge-qr" width="196" height="196" alt="Código QR CoDi para escanear" hidden>
+            <a id="share-link" target="_blank" rel="noopener noreferrer" hidden>Abrir enlace de pago</a>
+          </div>`;
+
+async function fundCheckout(pathHandle: string) {
+  app.innerHTML = `<main class="public-payment fund-payment">
+    <img src="${root}" width="104" height="96" alt="">
+    <h1 id="fund-title">Compra créditos de API</h1>
+    <p>Créditos de cómputo prepagados para RefillMX, no retirables en efectivo.</p>
+    <form id="fund-form" hidden>
+      <label>Monto en MXN <select name="amount"><option value="10">$10</option>
+        <option value="20" selected>$20</option><option value="50">$50</option></select></label>
+      <label>Método CoDi <select name="method" id="fund-method"><option value="qr">QR</option>
+        <option value="push">Push</option><option value="link">Enlace</option></select></label>
+      <label id="fund-phone-row" hidden>Tu celular mexicano
+        <input name="phone" id="fund-phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{10}" maxlength="10">
+      </label>
+      <label>Tu nombre (opcional) <input name="supporter" maxlength="140" autocomplete="name"></label>
+      <label>Nota (opcional) <textarea name="note" maxlength="140" rows="2"></textarea></label>
+      <button class="primary" id="fund-buy" type="submit">Comprar créditos con CoDi</button>
+    </form>
+    <p id="fund-status" role="status"></p>
+    ${chargePanel}
+  </main>`;
+  const form = el<HTMLFormElement>("fund-form");
+  const selector = el<HTMLSelectElement>("fund-method");
+  const phone = el<HTMLInputElement>("fund-phone");
+  const submit = el<HTMLButtonElement>("fund-buy");
+  let handle: string;
+  try {
+    handle = fundHandle.parse(decodeURIComponent(pathHandle));
+    await reply(await fetch(endpoint("/v1/public/fund/" + encodeURIComponent(handle))));
+    say("fund-title", "Fondea créditos de API para @" + handle);
+    form.hidden = false;
+  } catch {
+    say("fund-status", "No se pudo encontrar este usuario.");
+    return;
+  }
+
+  selector.addEventListener("change", () => {
+    phone.required = selector.value === "push";
+    el("fund-phone-row").hidden = !phone.required;
+  });
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    submit.disabled = true;
+    say("fund-status", "");
+    try {
+      const fields = new FormData(form);
+      const payload = fundInput.parse({
+        handle, method: selector.value, amount_mxn: Number(fields.get("amount")),
+        supporter_name: fields.get("supporter"), supporter_note: fields.get("note"),
+        ...(phone.required ? { phone_mx: phone.value } : {}),
+      });
+      const result = chargeSchema.parse(await reply(await fetch(endpoint("/v1/charges/codi/fund"), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+      })));
+      await showCharge(result);
+      let current = result;
+      while ((current.status === "PENDING" || current.status === "CREATING") &&
+        current.expires_at && Date.parse(current.expires_at) > Date.now()) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        try {
+          current = chargeSchema.parse(await reply(await fetch(endpoint("/v1/public/charges/" + result.id))));
+          if (current.status !== result.status) await showCharge(current);
+        } catch { /* Retry until expiration. */ }
+      }
+      if (current.status === "PAID") say("fund-status", "Pago confirmado. Créditos acreditados a @" + handle + ".");
+      if (current.status === "FAILED") say("fund-status", "No se pudo completar el cobro.");
+    } catch (error) {
+      say("fund-status", humanError(error));
+    } finally {
+      submit.disabled = false;
+    }
+  });
+}
+
 function launch() {
   document.body.classList.toggle("native", native);
   app.innerHTML = `
@@ -408,6 +504,7 @@ function launch() {
             <span class="spark spark-one">+</span><span class="spark spark-two">+</span><span class="spark spark-three">+</span>
             <img src="${root}" width="166" height="154" alt="Kubo, un robot amarillo"></div>
           <div class="companion-status" role="status"><strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p></div>
+          <p id="gift-note" class="gift-note" role="status" hidden></p>
           <div class="balance-box"><div><span>${icon.wallet} Saldo disponible</span><strong id="balance">$0.00</strong> <small>MXN</small></div>
             <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span></div>
         </section>
@@ -431,13 +528,10 @@ function launch() {
             <span class="subtle">Envía el cobro a quien lo solicitó.</span>
           </label>
           <button id="create-charge" class="primary" type="button">${icon.zap} <span id="charge-action">Generar QR CoDi</span></button>
+          <a id="fund-link" target="_blank" rel="noopener noreferrer" hidden>Compartir mi enlace de créditos</a>
           <p class="subtle payment-note">${icon.lock} El pago se autoriza en tu banco.</p>
           <p id="checkout-error" class="error" role="status"></p>
-          <div id="charge" class="charge" hidden>
-            <strong id="charge-amount"></strong><p id="charge-caption"></p>
-            <img id="charge-qr" width="196" height="196" alt="Código QR CoDi para escanear" hidden>
-            <a id="share-link" target="_blank" rel="noopener noreferrer" hidden>Abrir enlace de pago</a>
-          </div>
+          ${chargePanel}
         </section>
         <section class="card console" aria-labelledby="console-title">
           <div class="card-heading"><span class="section-icon">${icon.code}</span><h2 id="console-title">Prueba el gateway</h2></div>
@@ -543,5 +637,7 @@ function launch() {
 }
 
 const checkoutId = location.pathname.match(/^\/pay\/([^/]+)$/)?.[1];
-if (checkoutId) void shareCheckout(checkoutId);
+const fundPath = !native && location.pathname.match(/^\/fund\/([^/]+)$/)?.[1];
+if (fundPath) void fundCheckout(fundPath);
+else if (checkoutId) void shareCheckout(checkoutId);
 else launch();

@@ -130,3 +130,11 @@ dialog label, dialog form .primary { margin-top: .65rem; }
 }
 @media (max-width: 380px) { .header-controls > .live { display: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+
+.fund-payment { width: min(100% - 2rem, 32rem); margin-inline: auto; }
+.fund-payment form { display: grid; gap: .8rem; text-align: left; }
+.fund-payment form[hidden], .fund-payment label[hidden] { display: none; }
+.fund-payment input, .fund-payment textarea, .fund-payment select { width: 100%; }
+.gift-note { overflow-wrap: anywhere; }
+#fund-link { display: block; margin-top: .65rem; }
+#fund-link[hidden] { display: none; }

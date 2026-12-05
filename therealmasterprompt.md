@@ -51,7 +51,7 @@ Todo código, texto, diseño y flujo debe respetar las reglas oficiales (`https:
 
 * **No intermediación de terceros (Sección 7):** Nosotros somos el comercio final que vende créditos de *nuestro propio* API Gateway; los cobros llegan únicamente a la CLABE del titular de las credenciales de Pey. Está **prohibido** agregar, concentrar o dispersar pagos de otros negocios, o revender acceso crudo al API de Pey.
 
-* **Propiedad intelectual (Sección 9):** El companion debe ser **100% original** (SVG/arte propio minimalista). Queda estrictamente prohibido usar personajes con derechos de autor (p. ej. Chiikawa u otras marcas). Si se reutiliza código previo al 14 de noviembre de 2026, debe declararse explícitamente en la sección de componentes previos.
+* **Propiedad intelectual (Sección 9):** El companion debe ser **100% original** (SVG/arte propio minimalista). Queda estrictamente prohibido usar personajes con derechos de autor. Si se reutiliza código previo al 14 de noviembre de 2026, debe declararse explícitamente en la sección de componentes previos.
 
 * **Marcas (Sección 6):** El nombre del producto no debe contener "Pey" ni "CoDi" de forma que sugiera afiliación oficial. Solo se describe como *"integrado con CoDi a través del API de Pey"*.
 
@@ -209,7 +209,7 @@ Se adopta un monorepo en **TypeScript + Tauri v2** para maximizar velocidad de i
 
 3. **NO usar APIs obsoletas de Tauri v1** (`tauri.allowlist`, `@tauri-apps/api/tauri`). Usar exclusivamente Tauri v2 (`capabilities/`, `@tauri-apps/api/core`).
 
-4. **NO infringir propiedad intelectual:** Prohibido incluir sprites, nombres o referencias visuales de Chiikawa, Nintendo, Pokémon u otras marcas registradas. Prohibido usar "Pey" o "CoDi" como nombre comercial propio.
+4. **NO infringir propiedad intelectual:** Prohibido incluir sprites, nombres o referencias visuales de personajes o marcas de terceros. Prohibido usar "Pey" o "CoDi" como nombre comercial propio.
 
 5. **NO implementar funcionalidades de pasarela para terceros:** Nunca agregar campos para que otros comercios ingresen su propia CLABE o dispersar pagos a cuentas ajenas (viola Sección 7 del hackatón).
 
@@ -237,7 +237,7 @@ Antes de dar por terminada cualquier tarea, PR o iteración, el agente **DEBE ej
 | **V-10** | Alta | Máquina de Estados UI | Transiciones limpias del companion (`IDLE` → `LOW_BALANCE`/`402` → `RECHARGED`) | Prueba manual o Playwright en `apps/ui` | Cero errores en consola del navegador; saldo y botones sincronizados tras cada evento. |
 | **V-11** | Alta | Tauri v2 Desktop | Compilación Rust del cascarón desktop y permisos v2 válidos | `cd apps/desktop/src-tauri && cargo check` | Exit code `0`, cero warnings críticos ni referencias a Tauri v1. |
 | **V-12** | Alta | Multiplataforma CI | Workflow de GitHub Actions válido para Linux, Windows y macOS | Validación YAML de `.github/workflows/release-desktop.yml` | Matriz incluye `ubuntu-latest`, `windows-latest` y `macos-latest` con `tauri-apps/tauri-action`. |
-| **V-13** | Crítica | Reglas del Hackatón | Cumplimiento de Secciones 6, 7, 9 y 10 | Revisión de nombres, assets y endpoints | Sin marcas de terceros (cero Chiikawa), sin pagos a cuentas ajenas, Demo Pública web operativa. |
+| **V-13** | Crítica | Reglas del Hackatón | Cumplimiento de Secciones 6, 7, 9 y 10 | Revisión de nombres, assets y endpoints | Sin marcas de terceros en la identidad del producto, sin pagos a cuentas ajenas, Demo Pública web operativa. |
 | **V-14** | Media | Resiliencia / UX | Recuperación ante desconexión de SSE o timeout del proveedor upstream | Simular caída de red en UI y timeout 504 upstream | El cliente SSE reconecta automáticamente con backoff; timeout upstream no descuenta saldo al usuario. |
 | **V-15** | Media (Fase 2) | Fund My Tokens | Enlace `/fund/:handle` acredita saldo de cómputo (no retirable) con idempotencia y evento SSE `GIFT_RECEIVED` | Simular pago en `/fund/:handle` + verificar webhook y notificación en companion | Saldo del `@handle` sube 1 sola vez, Kubo muestra el mensaje del patrocinador y nunca ofrece retiro a efectivo. |
 
@@ -258,8 +258,8 @@ Al terminar cualquier cambio, el agente debe incluir al final de su respuesta un
 * **Concepto:** Cada desarrollador obtiene un enlace público compartible (`https://tuapp.mx/fund/@handle`) que puede poner en su README de GitHub, perfil o bio. Cualquier amigo, cliente o usuario de su proyecto open-source puede comprarle **\$10, \$20 o \$50 MXN en créditos de API** vía CoDi (0% comisión) con una nota corta opcional (ej. *"Para que termines el PR"*).
 * **Reacción en vivo:** Al confirmarse el webhook firmado de Pey, el saldo de cómputo se acredita en el ledger de `@handle` y el broker SSE dispara `GIFT_RECEIVED` → el companion de escritorio (Kubo) celebra en pantalla mostrando la nota y los tokens agregados.
 * **Cumplimiento legal obligatorio (Sección 7 del Hackatón):**
-  * **NO es un donativo ni transferencia de efectivo a terceros.** Es estrictamente una **compra prepagada de créditos de cómputo** consumibles únicamente dentro del API proxy de la plataforma (sin retiro a efectivo ni dispersión a cuentas bancarias de terceros).
-  * En la UI y textos de `/fund/:handle` usar siempre vocabulario de **compra de créditos/tokens de API** (ej. *"Fondea créditos de API para @handle"*, *"Créditos de cómputo no retirables en efectivo"*), nunca la palabra *"donativo"*.
+  * Es estrictamente una **compra prepagada de créditos de cómputo** consumibles únicamente dentro del API proxy de la plataforma (sin retiro a efectivo ni dispersión a cuentas bancarias de terceros).
+  * En la UI y textos de `/fund/:handle` usar siempre vocabulario de **compra de créditos/tokens de API** (ej. *"Fondea créditos de API para @handle"*, *"Créditos de cómputo no retirables en efectivo"*). Usa este vocabulario en todo el flujo..
 
 ### 8.2 Micro-animaciones y Audio Sutil (Web Audio API)
 * Sintetizar dos tonos breves y discretos vía Web Audio API (sin archivos MP3 externos, con botón visible de *Mute*): un *ping* cálido al recibir `CHARGE_PAID` / `GIFT_RECEIVED` y un *chime* suave en `THREAD_DONE`.

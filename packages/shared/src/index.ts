@@ -11,13 +11,20 @@ export const chargeSchema = z.object({
   payment_url: z.string().url().nullable(),
   expires_at: z.string().datetime().nullable(),
 });
-export const chargeInput = z.object({
+const chargeFields = {
   method: chargeMethod,
   amount_mxn: z.union([z.literal(10), z.literal(20), z.literal(50)]),
   phone_mx: z.string().regex(/^\d{10}$/).optional(),
-}).strict().refine((value) => (value.method === "push") === Boolean(value.phone_mx), {
-  message: "Indica un número mexicano de 10 dígitos para CoDi Push.",
-});
+};
+const hasPushPhone = (value: { method: string; phone_mx?: string }) =>
+  (value.method === "push") === Boolean(value.phone_mx);
+export const chargeInput = z.object(chargeFields).strict().refine(hasPushPhone);
+export const fundHandle = z.string().regex(/^@?[a-zA-Z0-9_-]{1,64}$/).transform((handle) => handle.replace(/^@/, ""));
+const supporterText = z.string().trim().max(140).optional();
+export const fundInput = z.object({
+  ...chargeFields, handle: fundHandle, supporter_name: supporterText, supporter_note: supporterText,
+}).strict().refine(hasPushPhone);
+export type FundDetails = Pick<z.infer<typeof fundInput>, "supporter_name" | "supporter_note">;
 export const accountSchema = z.object({
   handle: z.string(),
   balance_mxn: moneySchema,
@@ -57,6 +64,8 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("BALANCE_LOW"), ...moneyEvent }),
   z.object({ type: z.literal("PAYMENT_REQUIRED_402"), ...moneyEvent, charge: chargeSchema.nullable() }),
   z.object({ type: z.literal("CHARGE_PAID"), ...moneyEvent, charge_id: z.string().uuid(), amount_mxn: moneySchema }),
+  z.object({ type: z.literal("GIFT_RECEIVED"), ...moneyEvent, charge_id: z.string().uuid(),
+    amount_mxn: moneySchema, supporter_name: supporterText, supporter_note: supporterText }),
   z.object({ type: z.literal("THREAD_DONE"), request_id: requestEvent.request_id.optional(),
     title: z.string().optional(), ...moneyEvent, cost_mxn: moneySchema.optional() }),
   z.object({ type: z.literal("THREAD_FAILED"), ...requestEvent, ...moneyEvent }),

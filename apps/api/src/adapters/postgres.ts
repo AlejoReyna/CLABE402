@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
-import type { Account, Charge, DomainEvent, Usage } from "@refillmx/shared";
+import type { Account, Charge, DomainEvent, FundDetails, Usage } from "@refillmx/shared";
 import { money } from "../domain/money.js";
 import type { ChargeStore, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
@@ -13,6 +13,7 @@ type AccountRow = { id: string; handle: string; balance_micros: string; low_bala
 type ChargeRow = {
   id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
   method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
+  kind: "SELF_TOPUP" | "FUND_MY_TOKENS"; supporter_name: string | null; supporter_note: string | null;
   qr_payload: string | null; payment_url: string | null; expires_at: string | null;
 };
 type LedgerRow = {
@@ -65,7 +66,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
   }
 
   async health() {
-    await this.db.execute(sql`SELECT 1 FROM schema_migrations WHERE name = '001_initial.sql'`)
+    await this.db.execute(sql`SELECT 1 FROM schema_migrations WHERE name = '002_funding.sql'`)
       .then(({ rowCount }) => { if (!rowCount) throw new Error("Missing migration"); });
   }
 
@@ -79,6 +80,12 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
         VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
     });
     return { api_key: key, handle };
+  }
+
+  async accountForHandle(handle: string) {
+    const { rows: [row] } = await this.db.execute<{ id: string }>(sql`
+      SELECT id FROM accounts WHERE handle = ${handle}`);
+    return row?.id;
   }
 
   async authenticate(key: string) {
@@ -103,7 +110,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       const { rows: ledger } = await tx.execute<LedgerRow>(sql`
         SELECT * FROM ledger_entries WHERE account_id = ${account} ORDER BY id DESC LIMIT 8`);
       const { rows: [charge] } = await tx.execute<ChargeRow>(sql`
-        SELECT * FROM codi_charges WHERE account_id = ${account} AND status = 'PENDING'
+        SELECT * FROM codi_charges WHERE account_id = ${account} AND status = 'PENDING' AND kind = 'SELF_TOPUP'
           AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at DESC LIMIT 1`);
       const { rows: [last] } = await tx.execute<{ cursor: string }>(sql`
         SELECT COALESCE(max(id), 0) AS cursor FROM account_events WHERE account_id = ${account}`);
@@ -188,16 +195,18 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
     });
   }
 
-  async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string) {
+  async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string, fund?: FundDetails) {
     return this.db.transaction(async (tx) => {
       await lock(tx, account);
-      const { rows: [existing] } = await tx.execute<ChargeRow>(sql`
+      const kind = fund ? "FUND_MY_TOKENS" : "SELF_TOPUP";
+      const existing = fund ? undefined : (await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE account_id = ${account} AND method = ${method}
+          AND kind = 'SELF_TOPUP'
           AND amount_micros = ${amount} AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
           AND status IN ('CREATING', 'PENDING')
           AND (expires_at > now() OR (expires_at IS NULL AND
             (status = 'PENDING' OR created_at > now() - interval '30 seconds')))
-        ORDER BY created_at DESC LIMIT 1`);
+        ORDER BY created_at DESC LIMIT 1`)).rows[0];
       if (existing) return {
         charge: toCharge(existing), concept: existing.concept, reference: existing.reference, created: false,
       };
@@ -206,9 +215,11 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       const reference = String(randomInt(1, 10_000_000));
       const expires = new Date(Date.now() + 360_000);
       const { rows: [row] } = await tx.execute<ChargeRow>(sql`
-        INSERT INTO codi_charges (id, account_id, amount_micros, method, status, concept, reference, phone_digest, expires_at)
+        INSERT INTO codi_charges (id, account_id, amount_micros, method, status, concept, reference, phone_digest, expires_at,
+          kind, supporter_name, supporter_note)
         VALUES (${id}, ${account}, ${amount}, ${method}, 'CREATING', ${concept}, ${reference},
-          ${phoneDigest ?? null}, ${expires?.toISOString() ?? null}::timestamptz) RETURNING *`);
+          ${phoneDigest ?? null}, ${expires.toISOString()}::timestamptz,
+          ${kind}, ${fund?.supporter_name || null}, ${fund?.supporter_note || null}) RETURNING *`);
       if (!row) throw new Error("Charge was not saved");
       return { charge: toCharge(row), concept, reference, created: true };
     });
@@ -221,7 +232,8 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
 
   async publicCharge(id: string) {
     const { rows: [row] } = await this.db.execute<ChargeRow>(sql`
-      SELECT * FROM codi_charges WHERE id = ${id} AND method = 'link' AND status IN ('PENDING', 'PAID')`);
+      SELECT * FROM codi_charges WHERE id = ${id} AND (method = 'link' OR kind = 'FUND_MY_TOKENS')
+        AND status IN ('CREATING', 'PENDING', 'PAID', 'FAILED', 'EXPIRED')`);
     return row ? toCharge(row) : null;
   }
 
@@ -251,6 +263,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       const { rows: [charge] } = await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE id = ${candidate.id} AND ${match} FOR UPDATE`);
       if (!charge) return "unmatched";
+      if (charge.status === "PAID") return "duplicate";
       if (BigInt(charge.amount_micros) !== payment.amount) return "mismatch";
       if (payment.method === "push" && charge.concept !== payment.concept && payment.concept !== undefined) return "mismatch";
       const balance = BigInt(account.balance_micros) + payment.amount;
@@ -264,8 +277,11 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance} WHERE id = ${account.id}`);
       await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = COALESCE(paid_at, ${payment.paidAt.toISOString()}::timestamptz),
         pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
-      await event(tx, account.id, { type: "CHARGE_PAID", charge_id: charge.id, balance_mxn: money(balance),
-        amount_mxn: money(payment.amount) });
+      const credit = { charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(payment.amount) };
+      await event(tx, account.id, charge.kind === "FUND_MY_TOKENS"
+        ? { type: "GIFT_RECEIVED", ...credit, supporter_name: charge.supporter_name ?? undefined,
+          supporter_note: charge.supporter_note ?? undefined }
+        : { type: "CHARGE_PAID", ...credit });
       return "credited";
     });
   }
