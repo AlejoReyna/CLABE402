@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  # deploy-api.yml lo llama antes de publicar en producción.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow_ref }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  api:
+    name: Gateway y demo web
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 8
+    env:
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      TEST_BROWSER: chromium
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm -r typecheck
+      - name: Build
+        run: pnpm -r build
+      - run: pnpm --filter api exec playwright install --with-deps chromium
+      - run: DATABASE_URL="$TEST_DATABASE_URL" pnpm --filter api migrate
+      - name: Tests
+        run: pnpm --filter api test
+
+  desktop:
+    name: Kubo (Rust)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: apps/desktop/src-tauri
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: apps/desktop/src-tauri
+      - name: Linux desktop libraries
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+      # tauri::generate_context! exige que exista frontendDist; las pruebas no lo usan.
+      - name: Placeholder del frontend
+        working-directory: .
+        run: mkdir -p apps/ui/dist
+      - name: Tests
+        run: cargo test --locked
+      # Informativos: el código actual todavía tiene avisos de clippy y rustfmt.
+      - name: Clippy
+        continue-on-error: true
+        run: cargo clippy --locked --all-targets
+      - name: Rustfmt
+        continue-on-error: true
+        run: cargo fmt --check
+
+  docker:
+    name: Imagen de producción
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build --platform linux/amd64 -t refillmx:ci .

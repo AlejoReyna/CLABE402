@@ -1,0 +1,128 @@
+name: Deploy API
+
+# Cada push a main pasa por CI y, si todo está verde, publica el contenedor en
+# Lightsail. Las credenciales viven en el environment "production" de GitHub.
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'apps/desktop/**'
+      - 'docs/**'
+      - '**/*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Nunca dos despliegues a la vez, y nunca cancelar uno a medias.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    name: Lightsail
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: ${{ steps.release.outputs.url }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ${{ vars.AWS_REGION }}
+      SERVICE: refillmx
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # Con AWS_DEPLOY_ROLE_ARN se usa OIDC (recomendado, sin llaves de larga
+      # duración). Sin él, se usan AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY.
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: ${{ vars.AWS_REGION }}
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+
+      - name: Instalar lightsailctl
+        run: |
+          sudo curl -fsSL "https://s3.us-west-2.amazonaws.com/lightsailctl/latest/linux-amd64/lightsailctl" \
+            -o /usr/local/bin/lightsailctl
+          sudo chmod +x /usr/local/bin/lightsailctl
+
+      - name: Construir imagen
+        run: docker build --platform linux/amd64 -t "refillmx:${GITHUB_SHA::12}" .
+
+      - name: Subir imagen a Lightsail
+        id: push
+        run: |
+          set -o pipefail
+          aws lightsail push-container-image --region "$AWS_REGION" --service-name "$SERVICE" \
+            --label app --image "refillmx:${GITHUB_SHA::12}" | tee push.log
+          image=$(grep -oE ':refillmx\.app\.[0-9]+' push.log | tail -1)
+          if [ -z "$image" ]; then
+            echo "::error::No se encontró la referencia de la imagen subida."
+            exit 1
+          fi
+          echo "image=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Crear despliegue
+        id: deploy
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          PEY_API_KEY: ${{ secrets.PEY_API_KEY }}
+          PEY_WEBHOOK_SECRET: ${{ secrets.PEY_WEBHOOK_SECRET }}
+          UPSTREAM_LLM_API_KEY: ${{ secrets.UPSTREAM_LLM_API_KEY }}
+          PEY_BANK_ACCOUNT_ID: ${{ vars.PEY_BANK_ACCOUNT_ID }}
+          MOONSHOT_K3_ENABLED: ${{ vars.MOONSHOT_K3_ENABLED || '0' }}
+          MAX_COMPLETION_TOKENS: ${{ vars.MAX_COMPLETION_TOKENS || '2048' }}
+          USD_TO_MXN_RATE: ${{ vars.USD_TO_MXN_RATE }}
+          MARKUP_MULTIPLIER: ${{ vars.MARKUP_MULTIPLIER }}
+        run: |
+          set -o pipefail
+          node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log
+          version=$(grep -oE '"version":[0-9]+' deploy.log | grep -oE '[0-9]+$')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Esperar a que el despliegue quede activo
+        id: release
+        env:
+          VERSION: ${{ steps.deploy.outputs.version }}
+        run: |
+          for attempt in $(seq 1 60); do
+            state=$(aws lightsail get-container-service-deployments --region "$AWS_REGION" \
+              --service-name "$SERVICE" \
+              --query "deployments[?version==\`$VERSION\`].state | [0]" --output text)
+            echo "Despliegue $VERSION: $state"
+            case "$state" in
+              ACTIVE) break ;;
+              FAILED|INACTIVE)
+                echo "::error::Lightsail marcó el despliegue $VERSION como $state. Sigue activa la versión anterior."
+                exit 1 ;;
+            esac
+            sleep 15
+          done
+          if [ "$state" != "ACTIVE" ]; then
+            echo "::error::El despliegue $VERSION no quedó activo en 15 minutos."
+            exit 1
+          fi
+          url=$(aws lightsail get-container-services --region "$AWS_REGION" --service-name "$SERVICE" \
+            --query "containerServices[0].url" --output text)
+          echo "url=${url%/}" >> "$GITHUB_OUTPUT"
+
+      - name: Smoke test
+        env:
+          URL: ${{ steps.release.outputs.url }}
+        run: |
+          curl -fsS --retry 5 --retry-delay 5 --retry-all-errors "$URL/health"
+          echo
+          echo "Producción en $URL con la imagen ${{ steps.push.outputs.image }}" >> "$GITHUB_STEP_SUMMARY"
