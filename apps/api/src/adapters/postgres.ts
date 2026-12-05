@@ -4,7 +4,7 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, Usage } from "@refillmx/shared";
-import { money } from "../domain/money.js";
+import { estimatedCardSavings, money } from "../domain/money.js";
 import type { ChargeStore, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
 type Db = ReturnType<typeof drizzle>;
@@ -46,6 +46,14 @@ async function lock(tx: Tx, account: string) {
 
 async function event(tx: Tx, account: string, payload: DomainEvent) {
   await tx.execute(sql`INSERT INTO account_events (account_id, payload) VALUES (${account}, ${JSON.stringify(payload)}::jsonb)`);
+}
+
+async function codiTotals(tx: Tx, account: string) {
+  const { rows: [row] } = await tx.execute<{ total: string }>(sql`
+    SELECT COALESCE(sum(amount_micros), 0) AS total FROM ledger_entries
+    WHERE account_id = ${account} AND type = 'TOPUP_CODI'`);
+  const total = BigInt(row?.total ?? 0);
+  return { confirmed_topups_mxn: money(total), estimated_savings_mxn: money(estimatedCardSavings(total)) };
 }
 
 async function outstanding(tx: Tx, account: string) {
@@ -127,6 +135,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       return {
         handle: row.handle,
         routing_mode: row.routing_mode,
+        codi: await codiTotals(tx, account),
         balance_mxn: money(BigInt(row.balance_micros)),
         low_balance_threshold_mxn: money(BigInt(row.low_balance_micros)),
         recent: ledger.map((v) => ({
@@ -288,7 +297,10 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance} WHERE id = ${account.id}`);
       await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = COALESCE(paid_at, ${payment.paidAt.toISOString()}::timestamptz),
         pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
-      const credit = { charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(payment.amount) };
+      const credit = {
+        charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(payment.amount),
+        codi: await codiTotals(tx, account.id),
+      };
       await event(tx, account.id, charge.kind === "FUND_MY_TOKENS"
         ? { type: "GIFT_RECEIVED", ...credit, supporter_name: charge.supporter_name ?? undefined,
           supporter_note: charge.supporter_note ?? undefined }

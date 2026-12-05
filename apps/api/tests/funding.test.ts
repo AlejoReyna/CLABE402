@@ -51,13 +51,16 @@ test("V-15 funding checkout credits the handle once and Kubo displays the gift",
     assert.deepEqual(eventSchema.parse(JSON.parse(frame.data)), {
       type: "GIFT_RECEIVED", balance_mxn: "20.000000", amount_mxn: "20.000000", charge_id: charge.id,
       supporter_name: "Ada", supporter_note: "Para que termines el PR <3",
+      codi: { confirmed_topups_mxn: "20.000000", estimated_savings_mxn: "1.100000" },
     });
     await frames.return(undefined);
     await companion.getByText("¡Créditos de API recibidos!").waitFor();
     await companion.locator("#gift-note").getByText("Para que termines el PR <3").waitFor();
     assert.match(await companion.locator("#status-detail").innerText(), /Ada compró .*20.00/);
     await sponsor.getByText("Pago confirmado. Créditos acreditados a @" + recipient.handle + ".").waitFor();
+    assert.match(await companion.locator("#codi-savings").innerText(), /1.10 MXN/);
     const snapshot = await recipient.snapshot();
+    assert.deepEqual(snapshot.codi, { confirmed_topups_mxn: "20.000000", estimated_savings_mxn: "1.100000" });
     assert.equal(snapshot.balance_mxn, "20.000000");
     assert.equal(snapshot.recent.filter((entry) => entry.type === "TOPUP_CODI").length, 1);
     assert.equal((await f.store.events(recipient.id, "0")).length, 1);

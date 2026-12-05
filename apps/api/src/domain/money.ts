@@ -24,3 +24,7 @@ export function quote(usdPrice: Price, prompt: number, completion: number, fx: b
   const denominator = SCALE ** 3n;
   return { mxn: (numerator + denominator / 2n) / denominator, usdMicros };
 }
+
+export function estimatedCardSavings(confirmedTopups: bigint) {
+  return (confirmedTopups * 55n + 500n) / 1000n;
+}

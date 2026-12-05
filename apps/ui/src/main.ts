@@ -1,4 +1,5 @@
 import "./style.css";
+import { initAudio, playTone } from "./audio";
 import QRCode from "qrcode";
 import {
   accountSchema, chargeSchema, eventSchema, fundHandle, fundInput, modelListSchema, readSse, routingInput, sessionSchema,
@@ -123,9 +124,15 @@ function setBalance(value: string) {
   indicator.classList.toggle("empty", Number(value) === 0);
 }
 
+function showSavings(totals?: Account["codi"]) {
+  say("codi-savings", peso(totals?.estimated_savings_mxn ?? 0) + " MXN");
+  say("codi-total", peso(totals?.confirmed_topups_mxn ?? 0) + " MXN");
+}
+
 function applyAccount(result: Account) {
   account = result;
   setBalance(result.balance_mxn);
+  showSavings(result.codi);
   showRouting();
   say("session-label", "@" + result.handle);
   const fundLink = el<HTMLAnchorElement>("fund-link");
@@ -230,6 +237,7 @@ function receive(event: DomainEvent) {
       }
       break;
     case "THREAD_DONE":
+      playTone("chime");
       if (event.request_id) liveRequests.delete(event.request_id);
       if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") setStatus("THREAD_DONE");
       addActivity(event.title ?? "Solicitud completada", event.cost_mxn ? "-" + usagePrice.format(Number(event.cost_mxn)) : "Terminada");
@@ -242,6 +250,8 @@ function receive(event: DomainEvent) {
     case "GIFT_RECEIVED":
     case "CHARGE_PAID": {
       setStatus("RECHARGED");
+      playTone("ping");
+      if (event.codi) showSavings(event.codi);
       if (event.type === "GIFT_RECEIVED") {
         const from = event.supporter_name || "Una persona";
         const summary = from + " compró " + peso(event.amount_mxn) + " MXN en créditos de API.";
@@ -496,6 +506,7 @@ function launch() {
     <header class="site-header" data-tauri-drag-region>
       <div class="brand"><span class="brand-mark">${icon.zap}</span><span>Refill<span>MX</span></span></div>
       <nav class="header-controls" aria-label="Sesión">
+        <button id="audio-toggle" class="secondary" type="button" aria-pressed="false">Silenciar</button>
         <span id="live" class="live"><i></i><span id="live-text">Sin conexión</span></span>
         <button id="integration" class="secondary" type="button" hidden>${icon.code} Conectar editor</button>
         <button id="start-session" class="secondary" type="button">Iniciar demo</button>
@@ -519,6 +530,9 @@ function launch() {
           <p id="gift-note" class="gift-note" role="status" hidden></p>
           <div class="balance-box"><div><span>${icon.wallet} Saldo disponible</span><strong id="balance">$0.00</strong> <small>MXN</small></div>
             <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span></div>
+          <p class="subtle codi-savings">Comisión pagada con CoDi: $0.00 MXN<br>
+            Recargas confirmadas: <strong id="codi-total">$0.00 MXN</strong><br>
+            Ahorrado vs. tarjeta/agregador (~5.5% + fijo): <strong id="codi-savings">$0.00 MXN</strong> estimado al 5.5%.</p>
         </section>
         <section class="card checkout" aria-labelledby="checkout-title">
           <div class="card-heading"><span class="section-icon">${icon.qr}</span><h2 id="checkout-title">Recargar créditos</h2></div>
@@ -583,6 +597,7 @@ function launch() {
         <button class="primary" type="submit">Conectar</button><p id="settings-error" class="error" role="status"></p>
       </form>
     </dialog>`;
+  initAudio(el<HTMLButtonElement>("audio-toggle"));
   setStatus("IDLE");
   renderCheckout();
   el("start-session").addEventListener("click", async () => {

@@ -138,3 +138,12 @@ dialog label, dialog form .primary { margin-top: .65rem; }
 .gift-note { overflow-wrap: anywhere; }
 #fund-link { display: block; margin-top: .65rem; }
 #fund-link[hidden] { display: none; }
+.codi-savings { line-height: 1.5; margin-top: .75rem; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-state="RECHARGED"] .kubo-stage img { animation: celebrate-credit .55s ease-out; }
+  [data-state="THREAD_DONE"] .kubo-stage img { animation: celebrate-credit .35s ease-out; }
+  @keyframes celebrate-credit {
+    0%, 100% { transform: translateY(0); }
+    45% { transform: translateY(-7px) scale(1.04); }
+  }
+}

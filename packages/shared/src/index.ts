@@ -28,9 +28,14 @@ export type FundDetails = Pick<z.infer<typeof fundInput>, "supporter_name" | "su
 export const routingModeSchema = z.enum(["manual", "auto_saver"]);
 export const routingInput = z.object({ routing_mode: routingModeSchema }).strict();
 export type RoutingMode = z.infer<typeof routingModeSchema>;
+const codiTotals = z.object({
+  confirmed_topups_mxn: moneySchema,
+  estimated_savings_mxn: moneySchema,
+});
 export const accountSchema = z.object({
   handle: z.string(),
   routing_mode: routingModeSchema.default("manual"),
+  codi: codiTotals.optional(),
   balance_mxn: moneySchema,
   low_balance_threshold_mxn: moneySchema,
   recent: z.array(z.object({
@@ -62,13 +67,14 @@ export const threadInput = z.object({
   title: z.string().trim().min(1).max(100).optional(),
 }).strict();
 const moneyEvent = { balance_mxn: moneySchema };
+const topupEvent = { ...moneyEvent, codi: codiTotals.optional() };
 const requestEvent = { request_id: z.string().uuid() };
 export const eventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("WORKING"), ...requestEvent }),
   z.object({ type: z.literal("BALANCE_LOW"), ...moneyEvent }),
   z.object({ type: z.literal("PAYMENT_REQUIRED_402"), ...moneyEvent, charge: chargeSchema.nullable() }),
-  z.object({ type: z.literal("CHARGE_PAID"), ...moneyEvent, charge_id: z.string().uuid(), amount_mxn: moneySchema }),
-  z.object({ type: z.literal("GIFT_RECEIVED"), ...moneyEvent, charge_id: z.string().uuid(),
+  z.object({ type: z.literal("CHARGE_PAID"), ...topupEvent, charge_id: z.string().uuid(), amount_mxn: moneySchema }),
+  z.object({ type: z.literal("GIFT_RECEIVED"), ...topupEvent, charge_id: z.string().uuid(),
     amount_mxn: moneySchema, supporter_name: supporterText, supporter_note: supporterText }),
   z.object({ type: z.literal("THREAD_DONE"), request_id: requestEvent.request_id.optional(),
     title: z.string().optional(), ...moneyEvent, cost_mxn: moneySchema.optional() }),
