@@ -23,13 +23,19 @@ async function errorExcerpt(body: Response["body"], key: string) {
 }
 
 export class PeyHttp implements PaymentProvider {
-  constructor(private readonly url: string, private readonly key: string, private readonly origin?: string) {}
+  constructor(
+    private readonly url: string,
+    private readonly key: string,
+    private readonly origin?: string,
+    private readonly bankAccountId?: string,
+  ) {}
 
   async create(charge: Parameters<PaymentProvider["create"]>[0], concept: string, reference: string, phone?: string) {
     if (charge.method === "link" && !this.origin) throw new Error("Checkout origin unavailable");
     const payload = {
       amount: Number(charge.amount_mxn),
       concept, numRef: reference, expiration: 360,
+      bankAccountId: this.bankAccountId,
       metadata: { refill_charge_id: charge.id },
     };
     const push = charge.method === "push";

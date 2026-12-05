@@ -32,6 +32,8 @@ Espera a que el servicio esté `READY` antes de subir la imagen. El script de su
 
 El gateway usa Moonshot AI directamente. Publica `kimi-k2.6` a USD 0.95 por millón de tokens de entrada y USD 4.00 por millón de salida, antes de convertir a MXN y aplicar el margen. `MOONSHOT_K3_ENABLED=1` habilita `kimi-k3` a USD 3.00 y USD 15.00 respectivamente si la llave puede acceder al modelo.
 
+Para probar con una cuenta receptora autorizada, configura `PEY_BANK_ACCOUNT_ID` con el ULID devuelto por Pey para esa cuenta `ACTIVE`. Usa una llave dedicada que tenga acceso a la cuenta y configura su webhook para el entorno de prueba. El ID se aplica a todos los cobros de ese entorno. Déjalo sin definir para usar la cuenta CoDi vinculada a la llave.
+
 1. Verifica que el despliegue esté `ACTIVE` y que `GET /health` responda 200. Abre la demo pública y verifica que Actividad establezca el flujo SSE y reciba su heartbeat a través del endpoint de Lightsail.
 2. En Desarrollador de pey, actualiza el webhook de la clave de **este proyecto** a `<origen de Lightsail>/webhooks/pey`. Verifica los pagos de QR y notificación push en los registros de pey.
 3. Desde un navegador sin sesión, ejecuta una solicitud hasta ver el 402. Autoriza una recarga propia en la app bancaria. Comprueba que el pago aparece una vez en Actividad y que el navegador reintenta con su misma clave. Prueba también Push con el teléfono del titular y un cliente OpenAI real usando una clave de RefillMX.

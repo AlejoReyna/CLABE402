@@ -9,6 +9,7 @@ const schema = z.object({
   DATABASE_URL: z.string().url().refine((value) => /^postgres(ql)?:\/\//.test(value)),
   PEY_BASE_URL: https.default("https://api.pey.mx"),
   PEY_API_KEY: z.string().trim().min(1),
+  PEY_BANK_ACCOUNT_ID: z.string().trim().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/).optional(),
   PEY_WEBHOOK_SECRET: z.string().regex(/^(whsec_)?[A-Za-z0-9+/]+={0,2}$/)
     .refine((value) => Buffer.from(value.replace(/^whsec_/, ""), "base64").length >= 16),
   UPSTREAM_LLM_BASE_URL: https.default("https://api.moonshot.ai/v1"),

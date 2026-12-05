@@ -13,7 +13,7 @@ import { createApp } from "./http/app.js";
 
 const settings = config(process.env);
 const store = new PostgresStore(settings.DATABASE_URL);
-const pey = new PeyHttp(settings.PEY_BASE_URL, settings.PEY_API_KEY, settings.PUBLIC_ORIGIN);
+const pey = new PeyHttp(settings.PEY_BASE_URL, settings.PEY_API_KEY, settings.PUBLIC_ORIGIN, settings.PEY_BANK_ACCOUNT_ID);
 const upstream = new UpstreamHttp(settings.UPSTREAM_LLM_BASE_URL, settings.UPSTREAM_LLM_API_KEY);
 const models = catalog(settings.fx, settings.markup, settings.MOONSHOT_K3_ENABLED);
 const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);

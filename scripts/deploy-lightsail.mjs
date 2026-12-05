@@ -30,6 +30,15 @@ async function deploy() {
   }
   const k3 = process.env.MOONSHOT_K3_ENABLED ?? "0";
   if (!["0", "1"].includes(k3)) throw new Error("MOONSHOT_K3_ENABLED debe ser 0 o 1.");
+  const rawMaxTokens = process.env.MAX_COMPLETION_TOKENS?.trim() ?? "2048";
+  const maxTokens = Number(rawMaxTokens);
+  if (!/^\d+$/.test(rawMaxTokens) || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 4096) {
+    throw new Error("MAX_COMPLETION_TOKENS debe ser un entero entre 1 y 4096.");
+  }
+  const bankAccountId = process.env.PEY_BANK_ACCOUNT_ID?.trim();
+  if (bankAccountId && !/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(bankAccountId)) {
+    throw new Error("PEY_BANK_ACCOUNT_ID debe ser un ULID válido.");
+  }
 
   const service = aws(["lightsail", "get-container-services", "--region", region,
     "--service-name", serviceName, "--query", "containerServices[0].{url:url,state:state}", "--output", "json"]);
@@ -57,7 +66,9 @@ async function deploy() {
     PUBLIC_ORIGIN: publicOrigin,
     PEY_BASE_URL: "https://api.pey.mx",
     UPSTREAM_LLM_BASE_URL: moonshotUrl,
+    MAX_COMPLETION_TOKENS: String(maxTokens),
     MOONSHOT_K3_ENABLED: k3,
+    ...(bankAccountId ? { PEY_BANK_ACCOUNT_ID: bankAccountId } : {}),
   });
   for (const name of ["USD_TO_MXN_RATE", "MARKUP_MULTIPLIER"]) {
     if (process.env[name]) environment[name] = process.env[name];

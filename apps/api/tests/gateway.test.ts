@@ -49,6 +49,7 @@ test("V-04 returns 402 and a QR at $0.05 without calling upstream", opts, async 
   const body = await raw.json();
   assert.equal(raw.status, 402);
   assert.equal(body.error.charge.qr_payload, "isolated-test-qr-fixture");
+  assert.equal(Object.hasOwn(f.state.peyRequests[0]!.body, "bankAccountId"), false);
   assert.equal(f.state.calls, 0);
   assert.equal((await user.snapshot()).balance_mxn, "0.050000");
 });
@@ -116,7 +117,8 @@ test("V-06/V-07 signed raw body, replay protection and transaction-level dedupli
 });
 
 test("V-08 fixture validates QR and Push HTTP contracts and a CoDi-only share link", opts, async (t) => {
-  const f = await fixture();
+  const bankAccountId = "0".repeat(26);
+  const f = await fixture(false, bankAccountId);
   t.after(f.close);
   const user = await f.session();
   const qr = await f.postCharge(user.headers);
@@ -128,6 +130,9 @@ test("V-08 fixture validates QR and Push HTTP contracts and a CoDi-only share li
   assert.equal(f.state.peyRequests[1]?.path, "/codi/pn");
   assert.equal(f.state.peyRequests[1]?.body.phoneNumber, "5500000000");
   const linked = await f.postCharge(user.headers, "link");
+  assert.deepEqual(f.state.peyRequests.map(({ body }) => body.bankAccountId), [
+    bankAccountId, bankAccountId, bankAccountId,
+  ]);
   assert.equal(new URL(linked.payment_url!).pathname, "/pay/" + linked.id);
   assert.equal((await fetch(f.url + "/v1/public/charges/" + linked.id)).status, 200);
   assert.equal((await fetch(f.url + "/v1/public/charges/" + qr.id)).status, 404);
