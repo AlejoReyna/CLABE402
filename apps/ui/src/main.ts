@@ -241,7 +241,12 @@ function receive(event: DomainEvent) {
       if (event.request_id) liveRequests.delete(event.request_id);
       if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") setStatus("THREAD_DONE");
       addActivity(event.title ?? "Solicitud completada", event.cost_mxn ? "-" + usagePrice.format(Number(event.cost_mxn)) : "Terminada");
-      void notification("RefillMX · Solicitud terminada", event.title ?? "Kubo terminó de procesar tu solicitud.").catch(() => undefined);
+      {
+        const label = event.title ?? "Kubo terminó de procesar tu solicitud.";
+        const cost = event.cost_mxn ? usagePrice.format(Number(event.cost_mxn)) + " MXN" : undefined;
+        if (cost && status === "THREAD_DONE") say("status-detail", label + " · Costo " + cost);
+        void notification("RefillMX · Solicitud terminada", cost ? label + " · Costo " + cost : label).catch(() => undefined);
+      }
       break;
     case "THREAD_FAILED":
       liveRequests.delete(event.request_id);

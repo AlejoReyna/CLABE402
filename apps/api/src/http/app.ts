@@ -3,7 +3,7 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { chargeInput, fundHandle, fundInput, routingInput, threadInput } from "@refillmx/shared";
+import { chargeInput, fundHandle, fundInput, routingInput, threadInput, threadSessionId } from "@refillmx/shared";
 import type { PostgresStore } from "../adapters/postgres.js";
 import type { Charges } from "../application/charges.js";
 import type { PaymentWebhook } from "../application/webhook.js";
@@ -37,7 +37,7 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
   app.use("/v1/*", cors({
     origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin]
       .includes(origin) ? origin : undefined,
-    allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID"],
+    allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session"],
     allowMethods: ["GET", "POST", "OPTIONS"],
     maxAge: 600,
   }));
@@ -146,7 +146,9 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
     const selected = strategy.select(input.data);
     const model = models.find((m) => m.public.id === selected);
     if (!model) return apiError(404, "model_not_found", "El modelo no existe en este catálogo.");
-    return chat.run(account, model, input.data);
+    const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
+    if (!session.success) return apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.");
+    return chat.run(account, model, input.data, session.data);
   });
   authenticated.post("/charges/codi", async (c) => {
     const input = chargeInput.safeParse(await c.req.json().catch(() => null));
@@ -157,9 +159,9 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
     const account = c.get("account");
     if (!await store.rate("notify:" + account, 60)) return limit();
     const input = threadInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return apiError(400, "invalid_thread", "El título debe tener entre 1 y 100 caracteres.");
-    await store.notify(account, input.data.title);
-    return c.json({ ok: true });
+    if (!input.success) return apiError(400, "invalid_thread", "Revisa el título, el UUID y la fecha de inicio.");
+    const cost = await store.notify(account, input.data);
+    return c.json({ ok: true, cost_mxn: cost });
   });
   authenticated.get("/events", async (c) => {
     const account = c.get("account");

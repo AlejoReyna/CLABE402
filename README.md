@@ -38,6 +38,26 @@ El gateway usa Moonshot AI directamente. Publica `kimi-k2.6` a USD 0.95 por mill
 
 Los enlaces compartidos de pago muestran un QR CoDi de RefillMX y vencen en seis minutos. El gateway reserva crédito con un bloqueo por cuenta y liquida el consumo confirmado en micropesos. Los eventos se guardan con la transacción que los origina y se reanudan por cursor. La API admite Chat Completions de texto y herramientas y expone su catálogo en `GET /v1/models`.
 
+## Hilo terminado con costo exacto
+
+Exporta `REFILLMX_ORIGIN` con el origen de RefillMX (sin `/v1`) y `REFILLMX_API_KEY` con tu clave privada. Antes de iniciar la tarea o el editor, exporta `REFILLMX_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`. El hook suma en micropesos los cargos confirmados de esa cuenta desde el inicio. Usa la cuenta para una sola sesión de trabajo en ese intervalo.
+
+Para sesiones simultáneas en una cuenta, genera un UUID por sesión, envíalo como `X-RefillMX-Session` en las llamadas de Chat Completions y pasa ese UUID como `session_id` al notificar. El JSON de respuesta y el evento `THREAD_DONE` incluyen `cost_mxn` con seis decimales. Sin fecha ni UUID se muestra el último consumo confirmado de los últimos 30 minutos, o cero si no hubo ninguno.
+
+**Scripts.** Ejecuta esta línea al terminar. Usa `REFILLMX_SESSION_ID` para el modo con UUID o `REFILLMX_STARTED_AT` para el modo por fecha.
+
+```sh
+curl -fsS --max-time 5 "${REFILLMX_ORIGIN%/}/v1/threads/notify" -H "Authorization: Bearer $REFILLMX_API_KEY" -H 'Content-Type: application/json' --data "$(jq -nc --arg id "${REFILLMX_SESSION_ID:-}" --arg start "${REFILLMX_STARTED_AT:-}" '{title:"Hilo terminado"} + (if $id != "" then {session_id:$id} elif $start != "" then {started_at:$start} else {} end)')"
+```
+
+**Claude Code y Codex CLI.** Agrega este hook `Stop` a `.claude/settings.json` o `.codex/hooks.json`, respectivamente. Requiere `curl`, `jq` y una integración que ya envíe el consumo a RefillMX por Chat Completions. El hook puede usarse con el proveedor habitual del editor para avisar a Kubo, pero solo reporta consumo registrado en RefillMX.
+
+```json
+{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"curl -fsS --max-time 5 \"${REFILLMX_ORIGIN%/}/v1/threads/notify\" -H \"Authorization: Bearer $REFILLMX_API_KEY\" -H 'Content-Type: application/json' --data \"$(jq -nc --arg id \"${REFILLMX_SESSION_ID:-}\" --arg start \"${REFILLMX_STARTED_AT:-}\" '{title:\"Hilo terminado\"} + (if $id != \"\" then {session_id:$id} elif $start != \"\" then {started_at:$start} else {} end)')\" > /dev/null"}]}]}}
+```
+
+Consulta la configuración de hooks de [Claude Code](https://code.claude.com/docs/en/hooks) y [Codex CLI](https://developers.openai.com/codex/hooks).
+
 ## Validación local
 
 ```bash

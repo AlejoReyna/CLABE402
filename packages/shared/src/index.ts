@@ -63,9 +63,13 @@ export const usageSchema = z.object({
   prompt_tokens: z.number().int().nonnegative().max(4_000_000),
   completion_tokens: z.number().int().nonnegative().max(1_000_000),
 }).passthrough();
+export const threadSessionId = z.string().uuid().transform((value) => value.toLowerCase());
 export const threadInput = z.object({
+  session_id: threadSessionId.optional(),
+  started_at: z.string().datetime({ offset: true }).optional(),
   title: z.string().trim().min(1).max(100).optional(),
 }).strict();
+export type ThreadInput = z.infer<typeof threadInput>;
 const moneyEvent = { balance_mxn: moneySchema };
 const topupEvent = { ...moneyEvent, codi: codiTotals.optional() };
 const requestEvent = { request_id: z.string().uuid() };

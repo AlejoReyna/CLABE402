@@ -18,7 +18,7 @@ export interface PaymentProvider {
 
 export interface UsageLedger {
   reserve(id: string, account: string, estimate: bigint): Promise<bigint | null>;
-  settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint): Promise<void>;
+  settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint, sessionId?: string): Promise<void>;
   release(id: string, account: string): Promise<void>;
   emit(account: string, event: DomainEvent): Promise<void>;
 }

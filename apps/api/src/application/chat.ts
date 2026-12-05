@@ -34,7 +34,7 @@ export class ChatGateway {
     private readonly markup: bigint,
   ) {}
 
-  async run(account: string, model: Model, input: ChatRequest) {
+  async run(account: string, model: Model, input: ChatRequest, sessionId?: string) {
     const id = randomUUID();
     const maxTokens = input.max_completion_tokens ?? input.max_tokens ?? 1024;
     const promptBudget = Buffer.byteLength(JSON.stringify(input)) * 2 + 512;
@@ -51,7 +51,7 @@ export class ChatGateway {
 
     const settle = (usage: Usage) => {
       const price = quote(model.price, usage.prompt_tokens, usage.completion_tokens, this.exchange, this.markup);
-      return this.ledger.settle(id, account, model.public.id, usage, price.mxn, price.usdMicros);
+      return this.ledger.settle(id, account, model.public.id, usage, price.mxn, price.usdMicros, sessionId);
     };
     const release = () => this.ledger.release(id, account);
     try {

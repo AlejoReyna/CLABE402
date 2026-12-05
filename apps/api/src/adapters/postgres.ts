@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
-import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, Usage } from "@refillmx/shared";
+import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
 import type { ChargeStore, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
@@ -74,7 +74,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
   }
 
   async health() {
-    await this.db.execute(sql`SELECT 1 FROM schema_migrations WHERE name = '003_routing.sql'`)
+    await this.db.execute(sql`SELECT 1 FROM schema_migrations WHERE name = '004_thread_usage.sql'`)
       .then(({ rowCount }) => { if (!rowCount) throw new Error("Missing migration"); });
   }
 
@@ -162,10 +162,25 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
     });
   }
 
-  async notify(account: string, title?: string) {
-    await this.db.transaction(async (tx) => {
+  async notify(account: string, input: ThreadInput) {
+    return this.db.transaction(async (tx) => {
       const row = await lock(tx, account);
-      await event(tx, account, { type: "THREAD_DONE", title, balance_mxn: money(BigInt(row.balance_micros)) });
+      const { session_id: sessionId, started_at: startedAt } = input;
+      const { rows: [usage] } = sessionId || startedAt
+        ? await tx.execute<{ cost: string }>(sql`
+            SELECT COALESCE(sum(cost_mxn_micros), 0) AS cost FROM usage_logs
+            WHERE account_id = ${account} AND http_status = 200
+            ${sessionId ? sql`AND session_id = ${sessionId}` : sql``}
+            ${startedAt ? sql`AND created_at >= ${startedAt}::timestamptz` : sql``}`)
+        : await tx.execute<{ cost: string }>(sql`
+            SELECT cost_mxn_micros AS cost FROM usage_logs
+            WHERE account_id = ${account} AND http_status = 200 AND created_at >= now() - interval '30 minutes'
+            ORDER BY created_at DESC, id DESC LIMIT 1`);
+      const cost = money(BigInt(usage?.cost ?? 0));
+      await event(tx, account, {
+        type: "THREAD_DONE", title: input.title, balance_mxn: money(BigInt(row.balance_micros)), cost_mxn: cost,
+      });
+      return cost;
     });
   }
 
@@ -182,7 +197,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
     });
   }
 
-  async settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint) {
+  async settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint, sessionId?: string) {
     await this.db.transaction(async (tx) => {
       const row = await lock(tx, account);
       const { rowCount } = await tx.execute(sql`DELETE FROM reservations
@@ -197,8 +212,8 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
           ${JSON.stringify({ model, prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens })}::jsonb)`);
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${after} WHERE id = ${account}`);
       await tx.execute(sql`INSERT INTO usage_logs
-        (id, account_id, model_id, prompt_tokens, completion_tokens, cost_usd_micros, cost_mxn_micros, http_status)
-        VALUES (${id}, ${account}, ${model}, ${usage.prompt_tokens}, ${usage.completion_tokens}, ${usd}, ${mxn}, 200)`);
+        (id, account_id, model_id, prompt_tokens, completion_tokens, cost_usd_micros, cost_mxn_micros, http_status, session_id)
+        VALUES (${id}, ${account}, ${model}, ${usage.prompt_tokens}, ${usage.completion_tokens}, ${usd}, ${mxn}, 200, ${sessionId ?? null})`);
       const balanceEvent = { balance_mxn: money(after) };
       await event(tx, account, { type: "THREAD_DONE", request_id: id, cost_mxn: money(mxn), ...balanceEvent });
       if (after < BigInt(row.low_balance_micros)) await event(tx, account, { type: "BALANCE_LOW", ...balanceEvent });

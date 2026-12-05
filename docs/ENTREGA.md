@@ -16,6 +16,12 @@ Cada cobro corresponde a créditos utilizables en el propio gateway de RefillMX.
 4. Observa **Recarga CoDi confirmada** en Actividad. La demo reenvía el mensaje al proveedor con la misma clave, muestra el texto recibido y registra su costo.
 5. Si quieres probar un editor, abre **Conectar editor** y usa la URL base y la clave privada de la sesión en un proveedor compatible con OpenAI. La demo no requiere invitación ni credenciales compartidas.
 
+## Créditos compartidos y fin de hilo
+
+Comparte `/fund/@handle` para que otra persona compre $10, $20 o $50 MXN en créditos de cómputo no retirables en efectivo. Tras confirmar el pago, Kubo muestra el importe y la nota opcional. El ahorro acumulado aplica el 5.5% estimado al monto confirmado. El cargo fijo de tarjeta varía y queda fuera del cálculo.
+
+Para mostrar el costo de una tarea en Kubo, usa el [hook de una línea para Claude Code, Codex CLI y scripts](../README.md#hilo-terminado-con-costo-exacto). Indica la fecha de inicio o el UUID de sesión para sumar los cargos confirmados.
+
 ## Guion del video · 2 min 30 s
 
 | Tiempo | Pantalla y narración |
