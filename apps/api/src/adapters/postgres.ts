@@ -198,25 +198,35 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
   }
 
   async settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint, sessionId?: string) {
-    await this.db.transaction(async (tx) => {
+    const deficit = await this.db.transaction(async (tx) => {
       const row = await lock(tx, account);
       const { rowCount } = await tx.execute(sql`DELETE FROM reservations
         WHERE id = ${id} AND account_id = ${account} AND expires_at > now()`);
       if (!rowCount) throw new Error("Usage reservation missing");
       const balance = BigInt(row.balance_micros);
-      if (balance - await outstanding(tx, account) < mxn) throw new Error("Upstream usage exceeded available credit");
-      const after = balance - mxn;
+      const unreserved = balance - await outstanding(tx, account);
+      const available = unreserved > 0n ? unreserved : 0n;
+      const debit = mxn > available ? available : mxn;
+      const deficit = mxn - debit;
+      const after = balance - debit;
       await tx.execute(sql`INSERT INTO ledger_entries
         (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
-        VALUES (${account}, 'USAGE_LLM', ${-mxn}, 'USAGE_REVENUE', ${after}, ${"usage:" + id},
-          ${JSON.stringify({ model, prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens })}::jsonb)`);
+        VALUES (${account}, 'USAGE_LLM', ${-debit}, 'USAGE_REVENUE', ${after}, ${"usage:" + id},
+          ${JSON.stringify({
+            model, prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens,
+            ...(deficit > 0n ? { deficit_micro_mxn: deficit.toString() } : {}),
+          })}::jsonb)`);
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${after} WHERE id = ${account}`);
       await tx.execute(sql`INSERT INTO usage_logs
         (id, account_id, model_id, prompt_tokens, completion_tokens, cost_usd_micros, cost_mxn_micros, http_status, session_id)
-        VALUES (${id}, ${account}, ${model}, ${usage.prompt_tokens}, ${usage.completion_tokens}, ${usd}, ${mxn}, 200, ${sessionId ?? null})`);
+        VALUES (${id}, ${account}, ${model}, ${usage.prompt_tokens}, ${usage.completion_tokens}, ${usd}, ${debit}, 200, ${sessionId ?? null})`);
       const balanceEvent = { balance_mxn: money(after) };
-      await event(tx, account, { type: "THREAD_DONE", request_id: id, cost_mxn: money(mxn), ...balanceEvent });
+      await event(tx, account, { type: "THREAD_DONE", request_id: id, cost_mxn: money(debit), ...balanceEvent });
       if (after < BigInt(row.low_balance_micros)) await event(tx, account, { type: "BALANCE_LOW", ...balanceEvent });
+      return deficit;
+    });
+    if (deficit > 0n) console.warn({
+      event: "usage_credit_deficit", request_id: id, model, deficit_micro_mxn: deficit.toString(),
     });
   }
 

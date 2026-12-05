@@ -5,7 +5,7 @@ import type { chatInput } from "../domain/chat.js";
 export type ChatRequest = z.infer<typeof chatInput>;
 
 export interface LlmProvider {
-  complete(request: ChatRequest, upstreamModel: string, maxTokens: number): Promise<Response>;
+  complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal): Promise<Response>;
 }
 
 export interface PaymentProvider {

@@ -38,7 +38,9 @@ export async function fixture(enableK3 = false) {
     gate: undefined as undefined | Promise<void>,
     timeout: false,
     omitUsage: false,
+    k3Status: undefined as number | undefined,
     upstreamBody: {} as Record<string, unknown>,
+    upstreamModels: [] as unknown[],
     peyRequests: [] as { path: string; body: Record<string, unknown> }[],
   };
   const provider = new Hono();
@@ -47,14 +49,21 @@ export async function fixture(enableK3 = false) {
   provider.post("/chat/completions", async (c) => {
     state.calls++;
     state.upstreamBody = await c.req.json();
+    state.upstreamModels.push(state.upstreamBody.model);
     await state.gate;
     if (state.timeout) return c.json({ error: "timeout" }, 504);
+    if (state.upstreamBody.model === "kimi-k3" && state.k3Status) {
+      return Response.json({ error: "model unavailable" }, { status: state.k3Status });
+    }
     if (!state.upstreamBody.stream) return c.json({
       id: "chatcmpl-fixture", object: "chat.completion", created: 0, model: state.upstreamBody.model, choices, usage,
     });
     const base = { id: "chatcmpl-fixture", object: "chat.completion.chunk", created: 0, model: state.upstreamBody.model };
     const frames = [
-      { ...base, choices: [{ index: 0, delta: { role: "assistant", content: "Listo desde el gateway." }, finish_reason: null }] },
+      { ...base, choices: [{ index: 0, delta: {
+        role: "assistant", content: "Listo desde el gateway.",
+        ...(state.omitUsage ? { reasoning_content: "analizo", tool_calls: [{ function: { arguments: "{}" } }] } : {}),
+      }, finish_reason: null }] },
       ...(state.omitUsage ? [] : [{ ...base, choices: [], usage }]),
     ];
     return c.body(frames.map((value) => "data: " + JSON.stringify(value) + "\n\n").join("") + "data: [DONE]\n\n",
@@ -83,7 +92,15 @@ export async function fixture(enableK3 = false) {
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/", indexPage);
   app.get("/pay/:id", indexPage);
-  const server = await listen(app);
+  const fixtureIp = "2001:db8::" + randomBytes(8).toString("hex").match(/.{4}/g)!.join(":");
+  const server = await listen({
+    fetch(request, ...args) {
+      if (request.headers.has("X-Forwarded-For")) return app.fetch(request, ...args);
+      const headers = new Headers(request.headers);
+      headers.set("X-Forwarded-For", fixtureIp);
+      return app.fetch(new Request(request, { headers }), ...args);
+    },
+  });
   const url = server.url;
 
   async function session() {

@@ -8,11 +8,11 @@ const payment = z.object({
   amount: z.number().positive().max(1_000_000),
   datePaid: z.number().int().min(1).max(9_999_999_999),
   transactionId: z.string().min(1).max(128),
-  codiQrId: z.string().min(1).max(128).optional(),
-  numRef: z.string().regex(/^\d{1,7}$/).optional(),
-  concept: z.string().max(200).optional(),
-  metadata: z.object({ externalMetadata: z.object({ refill_charge_id: z.string().uuid().optional() }).optional() }).optional(),
-}).refine((value) => value.type !== "codi.qr.payment_received" || value.codiQrId !== undefined);
+  codiQrId: z.string().min(1).max(128).nullish(),
+  numRef: z.string().regex(/^\d{1,7}$/).nullish(),
+  concept: z.string().max(200).nullish(),
+  metadata: z.object({ externalMetadata: z.object({ refill_charge_id: z.string().uuid().nullish() }).nullish() }).nullish(),
+}).refine((value) => value.type !== "codi.qr.payment_received" || Boolean(value.codiQrId));
 
 export class PaymentWebhook {
   private readonly verifier: Webhook;
@@ -50,9 +50,9 @@ export class PaymentWebhook {
       method: push ? "push" : "qr",
       amount: decimal(String(value.amount)),
       paidAt: new Date(value.datePaid * 1000),
-      chargeId: value.metadata?.externalMetadata?.refill_charge_id,
-      concept: value.concept,
-      reference: value.numRef,
+      chargeId: value.metadata?.externalMetadata?.refill_charge_id ?? undefined,
+      concept: value.concept ?? undefined,
+      reference: value.numRef ?? undefined,
     });
   }
 }

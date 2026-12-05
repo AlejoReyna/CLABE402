@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
 import { eventSchema, readSse } from "@refillmx/shared";
+import { catalog } from "../src/domain/catalog.js";
+import { money, quote } from "../src/domain/money.js";
 import { fixture } from "./fixture.js";
 
 const chat = { model: "kimi-k2.6", messages: [{ role: "user" as const, content: "Hola" }], max_tokens: 256 };
@@ -178,7 +180,7 @@ test("V-09 ordered, schema-valid SSE events within 500 ms and cursor replay on r
   }
 });
 
-test("V-14 upstream timeout and missing terminal streaming usage leave the wallet intact", opts, async (t) => {
+test("V-14 upstream timeout leaves the wallet intact and missing SSE usage bills the estimate", opts, async (t) => {
   const f = await fixture();
   t.after(f.close);
   const user = await f.session();
@@ -186,14 +188,28 @@ test("V-14 upstream timeout and missing terminal streaming usage leave the walle
   f.state.timeout = true;
   await assert.rejects(user.client.chat.completions.create(chat), (error: unknown) =>
     (error as { status: number }).status === 504);
-  f.state.timeout = false;
-  f.state.omitUsage = true;
-  const response = await fetch(f.url + "/v1/chat/completions", {
-    method: "POST", headers: { ...user.headers, "Content-Type": "application/json" }, body: JSON.stringify({ ...chat, stream: true }),
-  });
-  assert.match(await response.text(), /upstream_stream_error/);
   assert.equal((await user.snapshot()).balance_mxn, "1.000000");
   assert.equal((await user.snapshot()).recent.length, 1);
+  f.state.timeout = false;
+  f.state.omitUsage = true;
+  const input = { ...chat, stream: true };
+  const response = await fetch(f.url + "/v1/chat/completions", {
+    method: "POST", headers: { ...user.headers, "Content-Type": "application/json" }, body: JSON.stringify(input),
+  });
+  assert.equal(response.status, 200);
+  const frames = [];
+  for await (const frame of readSse(response.body!)) frames.push(frame.data);
+  const prompt = Buffer.byteLength(JSON.stringify(input)) + 256;
+  const completion = Math.ceil("Listo desde el gateway.analizo{}".length / 3);
+  assert.deepEqual(JSON.parse(frames.at(-2)!).usage, {
+    prompt_tokens: prompt, completion_tokens: completion, total_tokens: prompt + completion,
+  });
+  assert.equal(frames.at(-1), "[DONE]");
+  const fx = 19_770_000n;
+  const markup = 1_200_000n;
+  const cost = quote(catalog(fx, markup)[0]!.price, prompt, completion, fx, markup).mxn;
+  assert.equal((await user.snapshot()).balance_mxn, money(1_000_000n - cost));
+  assert.equal((await user.snapshot()).recent.length, 2);
 });
 
 test("V-09 sends a heartbeat on an idle SSE connection", { ...opts, timeout: 32_000 }, async (t) => {

@@ -1,4 +1,7 @@
+import { createHash } from "node:crypto";
+import { isIP } from "node:net";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
@@ -9,7 +12,7 @@ import type { Charges } from "../application/charges.js";
 import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
-import { chatInput } from "../domain/chat.js";
+import { createChatInput } from "../domain/chat.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
 import type { catalog } from "../domain/catalog.js";
 
@@ -19,6 +22,7 @@ type Deps = {
   chat: ChatGateway;
   webhook: PaymentWebhook;
   models: ReturnType<typeof catalog>;
+  maxCompletionTokens?: number;
   publicOrigin?: string;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
 };
@@ -27,8 +31,14 @@ const chargeId = z.string().uuid();
 const cursorSchema = z.string().regex(/^\d{1,19}$/).refine((v) => BigInt(v) <= 9_223_372_036_854_775_807n);
 const limit = apiError.bind(null, 429, "rate_limit", "Demasiadas solicitudes. Intenta en un momento.");
 
-export function createApp({ store, charges, chat, webhook, models, publicOrigin, fundPage }: Deps) {
+function clientIp(c: Context) {
+  const ip = c.req.header("X-Forwarded-For")?.split(",").map((value) => value.trim()).find((value) => isIP(value));
+  return ip ? createHash("sha256").update(ip).digest("hex").slice(0, 16) : "unknown";
+}
+
+export function createApp({ store, charges, chat, webhook, models, publicOrigin, fundPage, maxCompletionTokens }: Deps) {
   const app = new Hono();
+  const chatInput = createChatInput(maxCompletionTokens);
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Content-Type-Options", "nosniff");
@@ -64,7 +74,7 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
   });
   app.get("/v1/models", (c) => c.json({ object: "list", data: models.map((m) => m.public) }));
   app.post("/v1/demo/session", async (c) => {
-    if (!await store.rate("demo:global", 80)) return limit();
+    if (!await store.rate("demo:ip:" + clientIp(c), 10, 60) || !await store.rate("demo:global", 80)) return limit();
     return c.json(await store.createSession(), 201);
   });
   app.get("/v1/public/charges/:id", async (c) => {
@@ -80,15 +90,17 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
     return parsed.success && await store.accountForHandle(parsed.data) ? parsed.data : undefined;
   };
   app.get("/fund/:handle", async (c, next) => {
+    if (!await store.rate("fund-lookup:ip:" + clientIp(c), 60, 60)) return limit();
     if (!await lookupHandle(c.req.param("handle"))) return unknownHandle();
     return fundPage ? fundPage(c, next) : c.notFound();
   });
   app.get("/v1/public/fund/:handle", async (c) => {
+    if (!await store.rate("fund-lookup:ip:" + clientIp(c), 60, 60)) return limit();
     const handle = await lookupHandle(c.req.param("handle"));
     return handle ? c.json({ handle }) : unknownHandle();
   });
   app.post("/v1/charges/codi/fund", async (c) => {
-    if (!await store.rate("fund:global", 30)) return limit();
+    if (!await store.rate("fund:ip:" + clientIp(c), 10, 60) || !await store.rate("fund:global", 60)) return limit();
     const input = fundInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_fund", "Revisa el monto, el método y los datos de compra.");
     const account = await store.accountForHandle(input.data.handle);
@@ -136,7 +148,8 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
   });
   authenticated.post("/chat/completions", async (c) => {
     const account = c.get("account");
-    if (!await store.rate("chat:" + account, 60)) return limit();
+    if (!await store.rate("chat:ip:" + clientIp(c), 30, 60) ||
+      !await store.rate("chat:" + account, 60) || !await store.rate("chat:global", 120, 60)) return limit();
     const input = chatInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, mensajes y opciones.", {
       fields: input.error.issues.map((issue) => issue.path.join(".")),
@@ -148,7 +161,11 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
     if (!model) return apiError(404, "model_not_found", "El modelo no existe en este catálogo.");
     const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
     if (!session.success) return apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.");
-    return chat.run(account, model, input.data, session.data);
+    const fallbackModel = mode === "auto_saver" && selected === "kimi-k3"
+      ? models.find((m) => m.public.id === "kimi-k2.6") : undefined;
+    return chat.run(account, model, input.data, {
+      sessionId: session.data, fallbackModel, signal: c.req.raw.signal, maxCompletionTokens,
+    });
   });
   authenticated.post("/charges/codi", async (c) => {
     const input = chargeInput.safeParse(await c.req.json().catch(() => null));

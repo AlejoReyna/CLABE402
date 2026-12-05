@@ -446,7 +446,7 @@ async function fundCheckout(pathHandle: string) {
       <label>Método CoDi <select name="method" id="fund-method"><option value="qr">QR</option>
         <option value="push">Push</option><option value="link">Enlace</option></select></label>
       <label id="fund-phone-row" hidden>Tu celular mexicano
-        <input name="phone" id="fund-phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{10}" maxlength="10">
+        <input name="phone" id="fund-phone" type="tel" inputmode="numeric" autocomplete="tel-national">
       </label>
       <label>Tu nombre (opcional) <input name="supporter" maxlength="140" autocomplete="name"></label>
       <label>Nota (opcional) <textarea name="note" maxlength="140" rows="2"></textarea></label>
@@ -480,22 +480,30 @@ async function fundCheckout(pathHandle: string) {
     say("fund-status", "");
     try {
       const fields = new FormData(form);
-      const payload = fundInput.parse({
+      const payload = fundInput.safeParse({
         handle, method: selector.value, amount_mxn: Number(fields.get("amount")),
         supporter_name: fields.get("supporter"), supporter_note: fields.get("note"),
-        ...(phone.required ? { phone_mx: phone.value } : {}),
+        ...(phone.required ? { phone_mx: phone.value.replaceAll(/\s/g, "") } : {}),
       });
+      if (!payload.success) {
+        const invalidPhone = payload.error.issues.some((issue) => issue.path[0] === "phone_mx");
+        throw new Error(invalidPhone ? "Ingresa los 10 dígitos de tu celular mexicano." : "Revisa los datos de la compra.");
+      }
       const result = chargeSchema.parse(await reply(await fetch(endpoint("/v1/charges/codi/fund"), {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload),
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload.data),
       })));
       await showCharge(result);
       let current = result;
+      let lastStatus = result.status;
       while ((current.status === "PENDING" || current.status === "CREATING") &&
         current.expires_at && Date.parse(current.expires_at) > Date.now()) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         try {
           current = chargeSchema.parse(await reply(await fetch(endpoint("/v1/public/charges/" + result.id))));
-          if (current.status !== result.status) await showCharge(current);
+          if (current.status !== lastStatus) {
+            await showCharge(current);
+            lastStatus = current.status;
+          }
         } catch { /* Retry until expiration. */ }
       }
       if (current.status === "PAID") say("fund-status", "Pago confirmado. Créditos acreditados a @" + handle + ".");
@@ -503,7 +511,8 @@ async function fundCheckout(pathHandle: string) {
         await showCharge({ ...current, status: "EXPIRED" });
       }
     } catch (error) {
-      say("fund-status", humanError(error));
+      say("fund-status", error instanceof Error && error.name === "ZodError"
+        ? "El servicio devolvió datos de cobro inválidos." : humanError(error));
     } finally {
       submit.disabled = false;
     }

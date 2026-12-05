@@ -1,6 +1,27 @@
 import { z } from "zod";
 import type { PaymentProvider } from "../ports/services.js";
 
+const errorWords = new Set(("amount authentication bad charge conflict expired forbidden invalid limit " +
+  "method missing not found payment phone rate rejected required request server timeout too many " +
+  "unauthorized unavailable unsupported validation").split(" "));
+
+async function errorExcerpt(body: Response["body"], key: string) {
+  if (!body) return "";
+  const reader = body.getReader();
+  try {
+    const { value } = await reader.read();
+    const excerpt = new TextDecoder().decode(value?.subarray(0, 1024)).replaceAll(key, "");
+    // Keep only a fixed vocabulary from the provider's untrusted error body.
+    return excerpt.toLowerCase().match(/[a-z0-9_@.-]+/g)
+      ?.filter((word) => errorWords.has(word)).join(" ").slice(0, 300) ?? "";
+  } catch {
+    return "";
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 export class PeyHttp implements PaymentProvider {
   constructor(private readonly url: string, private readonly key: string, private readonly origin?: string) {}
 
@@ -20,7 +41,9 @@ export class PeyHttp implements PaymentProvider {
       signal: AbortSignal.timeout(9000),
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      console.warn({
+        event: "pey_charge_rejected", status: response.status, excerpt: await errorExcerpt(response.body, this.key),
+      });
       throw new Error("Pey rejected the charge");
     }
     const result: unknown = await response.json();

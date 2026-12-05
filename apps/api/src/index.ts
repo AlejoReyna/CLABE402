@@ -24,7 +24,10 @@ const chat = new ChatGateway(store, upstream, async (account) => {
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
-const app = createApp({ store, charges, chat, webhook, models, publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage });
+const app = createApp({
+  store, charges, chat, webhook, models, publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
+  maxCompletionTokens: settings.MAX_COMPLETION_TOKENS,
+});
 app.get("/assets/*", serveStatic({ root: ui }));
 app.get("/kubo.svg", serveStatic({ root: ui }));
 app.get("/", indexPage);

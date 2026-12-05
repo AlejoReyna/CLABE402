@@ -24,6 +24,23 @@ const streamChunk = z.object({
   usage: usageSchema.nullish(),
   choices: z.array(z.unknown()),
 }).passthrough();
+const streamChoice = z.object({
+  delta: z.object({
+    content: z.string().nullish(),
+    reasoning_content: z.string().nullish(),
+    refusal: z.string().nullish(),
+    tool_calls: z.array(z.object({
+      function: z.object({ arguments: z.string().nullish() }).nullish(),
+    })).nullish(),
+  }),
+});
+
+type ChatOptions = {
+  sessionId?: string;
+  fallbackModel?: Model;
+  signal?: AbortSignal;
+  maxCompletionTokens?: number;
+};
 
 export class ChatGateway {
   constructor(
@@ -34,9 +51,9 @@ export class ChatGateway {
     private readonly markup: bigint,
   ) {}
 
-  async run(account: string, model: Model, input: ChatRequest, sessionId?: string) {
+  async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
     const id = randomUUID();
-    const maxTokens = input.max_completion_tokens ?? input.max_tokens ?? 1024;
+    const maxTokens = input.max_completion_tokens ?? input.max_tokens ?? Math.min(1024, options.maxCompletionTokens ?? 1024);
     const promptBudget = Buffer.byteLength(JSON.stringify(input)) * 2 + 512;
     const predicted = quote(model.price, promptBudget, maxTokens, this.exchange, this.markup).mxn;
     const required = predicted > 100_000n ? predicted : 100_000n;
@@ -49,13 +66,21 @@ export class ChatGateway {
       });
     }
 
+    const upstreamAbort = new AbortController();
+    const signal = options.signal ? AbortSignal.any([options.signal, upstreamAbort.signal]) : upstreamAbort.signal;
     const settle = (usage: Usage) => {
       const price = quote(model.price, usage.prompt_tokens, usage.completion_tokens, this.exchange, this.markup);
-      return this.ledger.settle(id, account, model.public.id, usage, price.mxn, price.usdMicros, sessionId);
+      return this.ledger.settle(id, account, model.public.id, usage, price.mxn, price.usdMicros, options.sessionId);
     };
     const release = () => this.ledger.release(id, account);
     try {
-      const response = await this.provider.complete(input, model.upstream, maxTokens);
+      let response = await this.provider.complete(input, model.upstream, maxTokens, signal);
+      if (options.fallbackModel && [403, 404, 429].includes(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        signal.throwIfAborted();
+        model = options.fallbackModel;
+        response = await this.provider.complete(input, model.upstream, maxTokens, signal);
+      }
       if (!response.ok) {
         await response.body?.cancel();
         await release();
@@ -64,9 +89,12 @@ export class ChatGateway {
           : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
       }
       if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
-        return this.stream(response.body, model.public.id, settle, release);
+        return this.stream(response.body, model.public.id, promptBudget, upstreamAbort, settle, release);
       }
-      if (input.stream) throw new Error("Expected an upstream stream");
+      if (input.stream) {
+        upstreamAbort.abort();
+        throw new Error("Expected an upstream stream");
+      }
       const body = providerReply.parse(await response.json());
       await settle(body.usage);
       return Response.json({ ...body, model: model.public.id });
@@ -78,20 +106,36 @@ export class ChatGateway {
     }
   }
 
-  private stream(body: ReadableStream<Uint8Array>, model: string,
+  private stream(body: ReadableStream<Uint8Array>, model: string, promptBudget: number, upstreamAbort: AbortController,
     settle: (usage: Usage) => Promise<void>, release: () => Promise<void>) {
     const encoder = new TextEncoder();
     let disconnected = false;
+    const disconnect = () => {
+      disconnected = true;
+      upstreamAbort.abort();
+    };
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
         const send = (payload: string) => {
-          if (!disconnected) controller.enqueue(encoder.encode("data: " + payload + "\n\n"));
+          if (disconnected) return false;
+          try {
+            controller.enqueue(encoder.encode("data: " + payload + "\n\n"));
+            return true;
+          } catch {
+            disconnect();
+            return false;
+          }
         };
         let usage: Usage | undefined;
         let usageFrame: z.infer<typeof streamChunk> | undefined;
+        let lastChunk: z.infer<typeof streamChunk> | undefined;
+        let streamedChars = 0;
+        let deliveredOutput = false;
         let done = false;
+        let interruption: unknown;
         try {
           for await (const frame of readSse(body)) {
+            if (disconnected) break;
             if (frame.data === "[DONE]") {
               done = true;
               break;
@@ -105,24 +149,58 @@ export class ChatGateway {
                 continue;
               }
             }
-            send(JSON.stringify({ ...chunk, usage: chunk.usage ? null : chunk.usage, model }));
+            if (!send(JSON.stringify({ ...chunk, usage: chunk.usage ? null : chunk.usage, model }))) break;
+            lastChunk = chunk;
+            for (const choice of chunk.choices) {
+              const parsed = streamChoice.safeParse(choice);
+              if (!parsed.success) continue;
+              const { content, reasoning_content, refusal, tool_calls } = parsed.data.delta;
+              streamedChars += (content?.length ?? 0) + (reasoning_content?.length ?? 0);
+              for (const call of tool_calls ?? []) streamedChars += call.function?.arguments?.length ?? 0;
+              if (streamedChars > 0 || refusal || tool_calls?.length) deliveredOutput = true;
+            }
           }
-          if (!done || !usage) throw new Error("Missing terminal provider usage");
-          await settle(usage);
-          send(JSON.stringify({ object: "chat.completion.chunk", ...usageFrame, model, choices: [], usage }));
-          send("[DONE]");
         } catch (error) {
-          await release().catch(() => console.error("No se pudo liberar la reserva"));
-          send(JSON.stringify({ error: {
-            message: "La respuesta se interrumpió antes de registrar el consumo.",
-            type: "server_error", code: timeout(error) ? "upstream_timeout" : "upstream_stream_error",
-          } }));
+          interruption = error;
+        }
+
+        let settled = true;
+        try {
+          if (!usage && deliveredOutput) {
+            const prompt_tokens = Math.max(1, Math.ceil(promptBudget / 2));
+            const completion_tokens = Math.max(1, Math.ceil(streamedChars / 3));
+            usage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+          }
+          if (usage && (done || deliveredOutput)) await settle(usage);
+          else await release();
+        } catch {
+          settled = false;
+          console.error("No se pudo finalizar la reserva de streaming");
+        }
+
+        try {
+          if (done && settled) {
+            if (usage) send(JSON.stringify({
+              object: "chat.completion.chunk", ...(usageFrame ?? lastChunk), model, choices: [], usage,
+            }));
+          } else {
+            send(JSON.stringify({ error: {
+              message: "No se pudo completar la respuesta.",
+              type: "server_error", code: timeout(interruption) ? "upstream_timeout" : "upstream_stream_error",
+            } }));
+          }
           send("[DONE]");
         } finally {
-          if (!disconnected) controller.close();
+          if (!disconnected) {
+            try {
+              controller.close();
+            } catch {
+              disconnect();
+            }
+          }
         }
       },
-      cancel() { disconnected = true; },
+      cancel: disconnect,
     });
     return new Response(stream, { headers: {
       "Content-Type": "text/event-stream; charset=utf-8",

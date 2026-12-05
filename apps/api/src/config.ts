@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { decimal } from "./domain/money.js";
+import { maxCompletionTokensSetting } from "./domain/chat.js";
 
 const https = z.string().url().refine((value) => value.startsWith("https://"), "HTTPS required");
 const decimalSetting = z.string().regex(/^\d{1,4}(\.\d{1,6})?$/).refine((v) => Number(v) > 0);
@@ -15,6 +16,7 @@ const schema = z.object({
   MOONSHOT_K3_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
+  MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
 });
 

@@ -21,12 +21,11 @@ const tool = z.object({
     strict: z.boolean().nullable().optional(),
   }).strict(),
 }).strict();
-const tokenLimit = z.number().int().min(1).max(16384).nullable().optional();
-export const chatInput = z.object({
+export const defaultMaxCompletionTokens = 2048;
+export const maxCompletionTokensSetting = z.coerce.number().int().min(1).max(4096).default(defaultMaxCompletionTokens);
+const chatFields = z.object({
   model: z.string().min(1).max(120),
   messages: z.array(message).min(1).max(512),
-  max_tokens: tokenLimit,
-  max_completion_tokens: tokenLimit,
   stream: z.boolean().nullable().optional(),
   stream_options: z.object({ include_usage: z.boolean().optional() }).nullable().optional(),
   temperature: z.number().min(0).max(2).nullable().optional(),
@@ -48,6 +47,14 @@ export const chatInput = z.object({
   ]).optional(),
   reasoning_effort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).nullable().optional(),
   user: z.string().max(128).optional(),
-}).strict().refine((req) => req.max_tokens == null || req.max_completion_tokens == null, {
-  message: "Usa solo un límite de tokens de salida.",
 });
+
+export function createChatInput(maxCompletionTokens = defaultMaxCompletionTokens) {
+  const tokenLimit = z.number().int().min(1).max(Math.min(maxCompletionTokens, 4096)).nullish();
+  return chatFields.extend({ max_tokens: tokenLimit, max_completion_tokens: tokenLimit }).strict()
+    .refine((req) => req.max_tokens == null || req.max_completion_tokens == null, {
+      message: "Usa solo un límite de tokens de salida.",
+    });
+}
+
+export const chatInput = createChatInput();
