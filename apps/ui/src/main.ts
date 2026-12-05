@@ -1,0 +1,547 @@
+import "./style.css";
+import QRCode from "qrcode";
+import {
+  accountSchema, chargeSchema, eventSchema, modelListSchema, readSse, sessionSchema,
+} from "@refillmx/shared";
+import type { Account, Charge, DomainEvent } from "@refillmx/shared";
+import { icon } from "./icons";
+import { native, notification, setupNative } from "./native";
+
+type Status = "IDLE" | "WORKING" | "THREAD_DONE" | "LOW_BALANCE" | "PAYMENT_PENDING_402" | "RECHARGED";
+type Amount = 10 | 20 | 50;
+
+const statuses: Record<Status, [string, string]> = {
+  IDLE: ["Listo para trabajar", "Kubo te avisa cuando termine tu solicitud o necesites saldo."],
+  WORKING: ["Modelo en marcha", "Recibiendo la respuesta del modelo."],
+  THREAD_DONE: ["Solicitud terminada", "Tu consumo quedó registrado en el saldo."],
+  LOW_BALANCE: ["Saldo bajo", "Recarga antes de tu próxima solicitud."],
+  PAYMENT_PENDING_402: ["Solicitud en pausa", "Recarga para volver a enviar tu solicitud con la misma clave."],
+  RECHARGED: ["Saldo acreditado", "Pago confirmado. Tu mismo acceso ya puede seguir trabajando."],
+};
+const app = document.querySelector<HTMLDivElement>("#app")!;
+const originName = "refillmx-origin";
+const keyName = "refillmx-key";
+let base = native ? (localStorage.getItem(originName) ?? import.meta.env.VITE_API_ORIGIN ?? "") : window.location.origin;
+let key = localStorage.getItem(keyName) ?? "";
+let account: Account | undefined;
+let charge: Charge | null = null;
+let status: Status = "IDLE";
+let amount: Amount = 20;
+let method: Charge["method"] = "qr";
+let paused: { prompt: string; model: string } | null = null;
+let viewer: AbortController | undefined;
+let starting: Promise<void> | undefined;
+let connecting = false;
+let charging = false;
+let renderingQr = 0;
+let chargeExpiry: number | undefined;
+const liveRequests = new Set<string>();
+
+const prices = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
+const peso = (value: string | number) => prices.format(Number(value));
+const usagePrice = new Intl.NumberFormat("es-MX", {
+  style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 6,
+});
+const root = "/kubo.svg";
+const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+const say = (id: string, message: string) => { el(id).textContent = message; };
+const endpoint = (path: string) => base + path;
+
+function humanError(error: unknown) {
+  return error instanceof Error ? error.message : "El servicio no pudo responder.";
+}
+
+function headers(json = false) {
+  return { ...(key ? { Authorization: "Bearer " + key } : {}), ...(json ? { "Content-Type": "application/json" } : {}) };
+}
+
+async function reply(response: Response) {
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error?.message ?? "El servicio no pudo responder.");
+  return data as unknown;
+}
+
+function setStatus(next: Status) {
+  status = next;
+  const [title, subtitle] = statuses[status];
+  say("status-text", title);
+  say("status-detail", subtitle);
+  el("companion-card").dataset.state = status;
+  say("activity-status", status === "PAYMENT_PENDING_402" ? "HTTP 402" : title);
+}
+
+function addActivity(message: string, side: string) {
+  const item = document.createElement("li");
+  const description = document.createElement("span");
+  const detail = document.createElement("span");
+  description.textContent = message;
+  detail.textContent = side;
+  item.append(description, detail);
+  el("activity").prepend(item);
+  while (el("activity").children.length > 4) el("activity").lastElementChild?.remove();
+}
+
+async function showCharge(next: Charge | null): Promise<void> {
+  if (chargeExpiry !== undefined) window.clearTimeout(chargeExpiry);
+  chargeExpiry = undefined;
+  if (next?.status === "PENDING" && next.expires_at) {
+    const remaining = Date.parse(next.expires_at) - Date.now();
+    if (remaining <= 0) return showCharge({ ...next, status: "EXPIRED" });
+    const pending = next;
+    chargeExpiry = window.setTimeout(() => void showCharge({ ...pending, status: "EXPIRED" }), remaining);
+  }
+  charge = next;
+  const revision = ++renderingQr;
+  const display = el("charge");
+  display.hidden = !next;
+  if (!next) return;
+  say("charge-caption", next.status === "PAID" ? "Pago confirmado" :
+    next.status === "CREATING" ? "Estamos preparando el cobro…" :
+    next.status === "EXPIRED" ? "El cobro expiró. Genera otro." :
+    next.method === "push" ? "Abre la notificación CoDi de tu banco y autoriza el pago." :
+    "Abre CoDi en tu app bancaria, escanea y autoriza el pago.");
+  say("charge-amount", peso(next.amount_mxn) + " MXN");
+  const qrImage = el<HTMLImageElement>("charge-qr");
+  const share = el<HTMLAnchorElement>("share-link");
+  qrImage.hidden = true;
+  share.hidden = !next.payment_url || next.status !== "PENDING";
+  if (next.payment_url) share.href = next.payment_url;
+  if (next.status !== "PENDING" || !next.qr_payload) return;
+  try {
+    const image = await QRCode.toDataURL(next.qr_payload, { width: 236, margin: 3, errorCorrectionLevel: "M" });
+    if (revision !== renderingQr) return;
+    qrImage.src = image;
+    qrImage.hidden = false;
+  } catch {
+    if (revision === renderingQr) say("charge-caption", "No se pudo mostrar el QR. Prueba con CoDi Push.");
+  }
+}
+
+function setBalance(value: string) {
+  say("balance", peso(value));
+  const indicator = el("balance-indicator");
+  indicator.classList.toggle("empty", Number(value) === 0);
+}
+
+function applyAccount(result: Account) {
+  account = result;
+  setBalance(result.balance_mxn);
+  say("session-label", "@" + result.handle);
+  el("start-session").hidden = true;
+  el("integration").hidden = false;
+  if (result.recent.length) {
+    el("activity").replaceChildren();
+    for (const entry of [...result.recent.slice(0, 4)].reverse()) {
+      const topup = entry.type === "TOPUP_CODI";
+      const label = topup ? "Recarga CoDi confirmada" : entry.type === "USAGE_LLM" ? "Solicitud completada" : "Ajuste";
+      addActivity(label, (topup ? "+" : "") + usagePrice.format(Number(entry.amount_mxn)));
+    }
+  }
+  void showCharge(result.pending_charge);
+  if (Number(result.balance_mxn) < Number(result.low_balance_threshold_mxn) && status === "IDLE") setStatus("LOW_BALANCE");
+}
+
+async function loadModels() {
+  const response = await fetch(endpoint("/v1/models"));
+  const { data } = modelListSchema.parse(await reply(response));
+  const list = el<HTMLSelectElement>("models");
+  const prior = list.value;
+  list.replaceChildren(...data.map((model) => {
+    const entry = new Option(model.label, model.id);
+    entry.dataset.input = model.pricing_mxn_per_million.input;
+    entry.dataset.output = model.pricing_mxn_per_million.output;
+    return entry;
+  }));
+  if ([...list.options].some((entry) => entry.value === prior)) list.value = prior;
+  modelPricing();
+}
+
+function modelPricing() {
+  const selected = el<HTMLSelectElement>("models").selectedOptions[0];
+  if (!selected?.dataset.input || !selected.dataset.output) return;
+  say("pricing", peso(selected.dataset.input) + " entrada · " + peso(selected.dataset.output) + " salida por millón de tokens");
+}
+
+async function connectAccount() {
+  const result = await fetch(endpoint("/v1/account/balance"), { headers: headers() });
+  if (result.status === 401) {
+    key = "";
+    localStorage.removeItem(keyName);
+    throw new Error("La clave de acceso es inválida.");
+  }
+  applyAccount(accountSchema.parse(await reply(result)));
+  if (!account) return;
+  viewer?.abort();
+  viewer = new AbortController();
+  void watchEvents(account.event_cursor, viewer.signal);
+}
+
+async function ensureSession() {
+  if (!base) {
+    el<HTMLDialogElement>("settings-dialog").showModal();
+    throw new Error("Configura la dirección HTTPS de tu servidor.");
+  }
+  if (account) return;
+  if (starting) return starting;
+  starting = (async () => {
+    if (!key) {
+      const result = await fetch(endpoint("/v1/demo/session"), { method: "POST" });
+      key = sessionSchema.parse(await reply(result)).api_key;
+      localStorage.setItem(keyName, key);
+    }
+    await connectAccount();
+  })().finally(() => { starting = undefined; });
+  return starting;
+}
+
+function receive(event: DomainEvent) {
+  if ("balance_mxn" in event) setBalance(event.balance_mxn);
+  switch (event.type) {
+    case "WORKING":
+      liveRequests.add(event.request_id);
+      if (status !== "PAYMENT_PENDING_402") setStatus("WORKING");
+      break;
+    case "PAYMENT_REQUIRED_402":
+      setStatus("PAYMENT_PENDING_402");
+      if (event.charge && (!charge || charge.id === event.charge.id || charge.status !== "PENDING")) void showCharge(event.charge);
+      break;
+    case "BALANCE_LOW":
+      if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") {
+        setStatus("LOW_BALANCE");
+        if (!charge || charge.status !== "PENDING" || (charge.expires_at && Date.parse(charge.expires_at) <= Date.now())) {
+          void createCharge("qr", 20);
+        }
+      }
+      break;
+    case "THREAD_DONE":
+      if (event.request_id) liveRequests.delete(event.request_id);
+      if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") setStatus("THREAD_DONE");
+      addActivity(event.title ?? "Solicitud completada", event.cost_mxn ? "-" + usagePrice.format(Number(event.cost_mxn)) : "Terminada");
+      void notification("RefillMX · Solicitud terminada", event.title ?? "Kubo terminó de procesar tu solicitud.").catch(() => undefined);
+      break;
+    case "THREAD_FAILED":
+      liveRequests.delete(event.request_id);
+      if (status === "WORKING" && !liveRequests.size) setStatus("IDLE");
+      break;
+    case "CHARGE_PAID": {
+      setStatus("RECHARGED");
+      addActivity("Recarga CoDi confirmada", "+" + peso(event.amount_mxn));
+      if (charge?.id === event.charge_id) void showCharge({ ...charge, status: "PAID" });
+      void notification("RefillMX · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
+      if (paused) {
+        const retry = paused;
+        paused = null;
+        void runPrompt(retry.prompt, retry.model);
+      }
+      break;
+    }
+  }
+}
+
+async function watchEvents(cursor: string, signal: AbortSignal) {
+  let backoff = 300;
+  while (!signal.aborted) {
+    try {
+      const response = await fetch(endpoint("/v1/events"), {
+        headers: { ...headers(), "Last-Event-ID": cursor }, signal,
+      });
+      if (response.status === 401) {
+        say("live-text", "Sesión vencida");
+        return;
+      }
+      if (!response.ok || !response.body) throw new Error("Conexión interrumpida");
+      el("live").dataset.online = "true";
+      say("live-text", "En vivo");
+      backoff = 300;
+      for await (const frame of readSse(response.body)) {
+        if (signal.aborted) return;
+        const event = eventSchema.safeParse(JSON.parse(frame.data));
+        if (event.success) receive(event.data);
+        cursor = frame.id ?? cursor;
+      }
+    } catch {
+      if (signal.aborted) return;
+    }
+    if (signal.aborted) return;
+    el("live").dataset.online = "false";
+    say("live-text", "Reconectando");
+    await new Promise<void>((resolve) => setTimeout(resolve, backoff));
+    backoff = Math.min(backoff * 2, 5000);
+  }
+}
+
+async function createCharge(target = method, total = amount) {
+  if (charging) return;
+  charging = true;
+  const button = el<HTMLButtonElement>("create-charge");
+  button.disabled = true;
+  say("checkout-error", "");
+  try {
+    const phone = el<HTMLInputElement>("phone").value.replaceAll(/\s/g, "");
+    if (target === "push" && !/^\d{10}$/.test(phone)) throw new Error("Escribe un celular de 10 dígitos.");
+    await ensureSession();
+    const response = await fetch(endpoint("/v1/charges/codi"), {
+      method: "POST", headers: headers(true),
+      body: JSON.stringify({ method: target, amount_mxn: total, ...(target === "push" ? { phone_mx: phone } : {}) }),
+    });
+    const result = chargeSchema.parse(await reply(response));
+    await showCharge(result);
+    if (result.status === "CREATING") {
+      say("checkout-error", "El cobro se está generando. Vuelve a consultar en unos segundos.");
+    }
+  } catch (error) {
+    say("checkout-error", humanError(error));
+  } finally {
+    charging = false;
+    button.disabled = false;
+  }
+}
+
+async function runPrompt(prompt: string, model: string) {
+  const button = el<HTMLButtonElement>("run-prompt");
+  if (button.disabled) return;
+  button.disabled = true;
+  say("prompt-error", "");
+  const output = el("output");
+  output.hidden = false;
+  output.textContent = "Conectando…";
+  try {
+    await ensureSession();
+    const response = await fetch(endpoint("/v1/chat/completions"), {
+      method: "POST", headers: headers(true),
+      body: JSON.stringify({
+        model, messages: [{ role: "user", content: prompt }], max_tokens: 256, stream: true,
+      }),
+    });
+    if (response.status === 402) {
+      const data = await response.json();
+      paused = { prompt, model };
+      setStatus("PAYMENT_PENDING_402");
+      setBalance(data.error.balance_mxn);
+      const parsed = chargeSchema.safeParse(data.error.charge);
+      if (parsed.success && (!charge || charge.status !== "PAID")) void showCharge(parsed.data);
+      addActivity("Solicitud pausada", "HTTP 402");
+      output.textContent = "Saldo insuficiente. RefillMX volverá a enviar esta solicitud al confirmar tu recarga.";
+      return;
+    }
+    if (!response.ok || !response.body) { await reply(response); throw new Error("Respuesta vacía."); }
+    paused = null;
+    setStatus("WORKING");
+    output.textContent = "";
+    for await (const frame of readSse(response.body)) {
+      if (frame.data === "[DONE]") break;
+      const chunk = JSON.parse(frame.data);
+      if (chunk.error) throw new Error(chunk.error.message);
+      const content = chunk.choices?.[0]?.delta?.content;
+      if (typeof content === "string") output.append(content);
+    }
+    if (!output.textContent) output.textContent = "El modelo terminó sin devolver texto.";
+  } catch (error) {
+    say("prompt-error", humanError(error));
+    if (status === "WORKING") setStatus("IDLE");
+    if (output.textContent === "Conectando…") output.hidden = true;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderCheckout() {
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-amount]")) {
+    button.setAttribute("aria-pressed", String(Number(button.dataset.amount) === amount));
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-method]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.method === method));
+  }
+  el("phone-row").hidden = method !== "push";
+  say("charge-action", method === "push" ? "Enviar notificación" : method === "link" ? "Crear enlace CoDi" : "Generar QR CoDi");
+  say("checkout-error", "");
+}
+
+async function shareCheckout(id: string) {
+  app.innerHTML = `<main class="public-payment"><img src="${root}" width="104" height="96" alt="">
+    <h1>Recarga RefillMX</h1><p id="public-status" role="status">Consultando el cobro…</p>
+    <strong id="public-amount"></strong><img id="public-qr" hidden alt="Código QR CoDi"></main>`;
+  try {
+    const result = chargeSchema.parse(await reply(await fetch(endpoint("/v1/public/charges/" + encodeURIComponent(id)))));
+    say("public-amount", peso(result.amount_mxn) + " MXN");
+    if (result.status === "PAID") { say("public-status", "Pago confirmado."); return; }
+    if (result.status !== "PENDING" || !result.qr_payload) { say("public-status", "Este cobro ya no está disponible."); return; }
+    say("public-status", "Escanea desde CoDi en tu app bancaria y autoriza el pago.");
+    const qr = el<HTMLImageElement>("public-qr");
+    qr.src = await QRCode.toDataURL(result.qr_payload, { width: 256, margin: 3, errorCorrectionLevel: "M" });
+    qr.hidden = false;
+    const timer = setInterval(async () => {
+      try {
+        const current = chargeSchema.parse(await reply(await fetch(endpoint("/v1/public/charges/" + encodeURIComponent(id)))));
+        if (current.status === "PENDING") return;
+        clearInterval(timer);
+        qr.hidden = true;
+        say("public-status", current.status === "PAID" ? "Pago confirmado." : "Este cobro ya expiró.");
+      } catch { /* Retry while the page is open. */ }
+    }, 2500);
+  } catch (error) { say("public-status", humanError(error)); }
+}
+
+function launch() {
+  document.body.classList.toggle("native", native);
+  app.innerHTML = `
+    <header class="site-header" data-tauri-drag-region>
+      <div class="brand"><span class="brand-mark">${icon.zap}</span><span>Refill<span>MX</span></span></div>
+      <nav class="header-controls" aria-label="Sesión">
+        <span id="live" class="live"><i></i><span id="live-text">Sin conexión</span></span>
+        <button id="integration" class="secondary" type="button" hidden>${icon.code} Conectar editor</button>
+        <button id="start-session" class="secondary" type="button">Iniciar demo</button>
+        <button id="native-settings" class="icon-button" type="button" aria-label="Configuración" ${native ? "" : "hidden"}>${icon.settings}</button>
+        <button id="hide-window" class="icon-button" type="button" aria-label="Ocultar ventana" ${native ? "" : "hidden"}>${icon.x}</button>
+      </nav>
+    </header>
+    <main class="shell">
+      <section class="intro">
+        <div><h1>Que no se corte el hilo<span>.</span></h1>
+        <p>Créditos de IA en pesos mexicanos para tu editor. Recarga con CoDi y sigue donde te quedaste.</p></div>
+        <span id="session-label" class="session-label">Demo pública</span>
+      </section>
+      <div class="dashboard">
+        <section id="companion-card" class="card companion" aria-labelledby="companion-title">
+          <div class="card-heading"><span class="section-icon">${icon.panel}</span><h2 id="companion-title">Tu companion</h2></div>
+          <div class="kubo-stage"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
+            <span class="spark spark-one">+</span><span class="spark spark-two">+</span><span class="spark spark-three">+</span>
+            <img src="${root}" width="166" height="154" alt="Kubo, un robot amarillo"></div>
+          <div class="companion-status" role="status"><strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p></div>
+          <div class="balance-box"><div><span>${icon.wallet} Saldo disponible</span><strong id="balance">$0.00</strong> <small>MXN</small></div>
+            <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span></div>
+        </section>
+        <section class="card checkout" aria-labelledby="checkout-title">
+          <div class="card-heading"><span class="section-icon">${icon.qr}</span><h2 id="checkout-title">Recargar créditos</h2></div>
+          <p class="section-description">Recarga con CoDi desde tu app bancaria.</p>
+          <div class="field-label">Monto en MXN</div>
+          <div class="amounts" aria-label="Monto en MXN">
+            <button type="button" data-amount="10" aria-pressed="false">$10</button>
+            <button type="button" data-amount="20" aria-pressed="true">$20</button>
+            <button type="button" data-amount="50" aria-pressed="false">$50</button>
+          </div>
+          <div class="field-label">Método de pago</div>
+          <div class="methods" aria-label="Método de pago">
+            <button type="button" data-method="qr" aria-pressed="true">${icon.qr} QR</button>
+            <button type="button" data-method="push" aria-pressed="false">${icon.phone} Push</button>
+            <button type="button" data-method="link" aria-pressed="false">${icon.link} Enlace</button>
+          </div>
+          <label id="phone-row" class="phone-field" hidden>Celular mexicano
+            <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" maxlength="13">
+            <span class="subtle">Envía el cobro a quien lo solicitó.</span>
+          </label>
+          <button id="create-charge" class="primary" type="button">${icon.zap} <span id="charge-action">Generar QR CoDi</span></button>
+          <p class="subtle payment-note">${icon.lock} El pago se autoriza en tu banco.</p>
+          <p id="checkout-error" class="error" role="status"></p>
+          <div id="charge" class="charge" hidden>
+            <strong id="charge-amount"></strong><p id="charge-caption"></p>
+            <img id="charge-qr" width="196" height="196" alt="Código QR CoDi para escanear" hidden>
+            <a id="share-link" target="_blank" rel="noopener noreferrer" hidden>Abrir enlace de pago</a>
+          </div>
+        </section>
+        <section class="card console" aria-labelledby="console-title">
+          <div class="card-heading"><span class="section-icon">${icon.code}</span><h2 id="console-title">Prueba el gateway</h2></div>
+          <p class="section-description">Envía una solicitud y sigue el consumo en vivo.</p>
+          <form id="playground">
+            <label>Modelo <select id="models"><option value="kimi-k2.6">Kimi K2.6</option></select></label>
+            <p id="pricing" class="subtle pricing"></p>
+            <label for="prompt">Mensaje</label>
+            <textarea id="prompt" rows="3" maxlength="6000" required>Escribe una función TypeScript que convierta centavos a pesos mexicanos.</textarea>
+            <button id="run-prompt" class="secondary" type="submit">${icon.play} Ejecutar solicitud</button>
+          </form>
+          <p id="prompt-error" class="error" role="status"></p>
+          <pre id="output" aria-live="polite" hidden></pre>
+        </section>
+        <section class="card history" aria-labelledby="history-title">
+          <div class="card-heading"><span class="section-icon">${icon.radio}</span><h2 id="history-title">Actividad en vivo</h2></div>
+          <p id="activity-status" class="section-description">Listo para trabajar</p>
+          <ul id="activity"><li><span>Companion listo</span><span>Inicio</span></li></ul>
+        </section>
+      </div>
+      <footer><span>RefillMX</span> · Integrado con CoDi a través del API de pey</footer>
+    </main>
+    <dialog id="editor-dialog"><form method="dialog" class="dialog-close"><button class="icon-button" aria-label="Cerrar">${icon.x}</button></form>
+      <h2>Conecta tu editor</h2><p>Agrega esta URL y tu clave al configurar un proveedor compatible con OpenAI.</p>
+      <label>URL base<input id="editor-url" readonly></label>
+      <label>Clave de acceso<input id="editor-key" type="password" readonly></label>
+      <button class="secondary" id="copy-config" type="button">${icon.copy} Copiar configuración</button>
+      <p id="copy-status" role="status"></p>
+    </dialog>
+    <dialog id="settings-dialog"><form method="dialog" class="dialog-close"><button class="icon-button" aria-label="Cerrar">${icon.x}</button></form>
+      <h2>Conectar RefillMX</h2><p>Conecta el companion con la misma sesión que usas en el navegador o en tu editor.</p>
+      <form id="connect-form">
+        <label>URL HTTPS del servidor<input id="server-url" type="url" placeholder="https://refill.example" required></label>
+        <label>Clave de acceso<input id="server-key" type="password" autocomplete="off"></label>
+        <button class="primary" type="submit">Conectar</button><p id="settings-error" class="error" role="status"></p>
+      </form>
+    </dialog>`;
+  setStatus("IDLE");
+  renderCheckout();
+  el("start-session").addEventListener("click", async () => {
+    if (connecting) return;
+    connecting = true;
+    try { await ensureSession(); } catch (error) { say("prompt-error", humanError(error)); }
+    finally { connecting = false; }
+  });
+  el("create-charge").addEventListener("click", () => void createCharge());
+  el("models").addEventListener("change", modelPricing);
+  el("playground").addEventListener("submit", (event) => {
+    event.preventDefault();
+    void runPrompt(el<HTMLTextAreaElement>("prompt").value, el<HTMLSelectElement>("models").value);
+  });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-amount]")) {
+    button.addEventListener("click", () => { amount = Number(button.dataset.amount) as Amount; renderCheckout(); });
+  }
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-method]")) {
+    button.addEventListener("click", () => { method = button.dataset.method as Charge["method"]; renderCheckout(); });
+  }
+  el("integration").addEventListener("click", () => {
+    el<HTMLInputElement>("editor-url").value = endpoint("/v1");
+    el<HTMLInputElement>("editor-key").value = key;
+    say("copy-status", "");
+    el<HTMLDialogElement>("editor-dialog").showModal();
+  });
+  el("copy-config").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText('OPENAI_BASE_URL="' + endpoint("/v1") + '"\nOPENAI_API_KEY="' + key + '"');
+      say("copy-status", "Configuración copiada.");
+    } catch {
+      el<HTMLInputElement>("editor-key").type = "text";
+      say("copy-status", "Puedes copiar la URL y la clave desde los campos.");
+    }
+  });
+  el("native-settings").addEventListener("click", () => {
+    el<HTMLInputElement>("server-url").value = base;
+    el<HTMLDialogElement>("settings-dialog").showModal();
+  });
+  el("connect-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    try {
+      const value = new URL(el<HTMLInputElement>("server-url").value);
+      if (value.protocol !== "https:" || value.username || value.password) throw new Error("Escribe una URL HTTPS válida.");
+      viewer?.abort();
+      account = undefined;
+      key = el<HTMLInputElement>("server-key").value.trim();
+      base = value.origin;
+      await ensureSession();
+      await loadModels();
+      localStorage.setItem(originName, base);
+      localStorage.setItem(keyName, key);
+      el<HTMLDialogElement>("settings-dialog").close();
+    } catch (error) { say("settings-error", humanError(error)); }
+  });
+  if (base) {
+    void loadModels().catch(() => say("pricing", "El catálogo se cargará al conectar el gateway."));
+    if (key) void connectAccount().catch((error) => say("prompt-error", humanError(error)));
+  }
+  void setupNative(() => {
+    amount = 20;
+    method = "qr";
+    renderCheckout();
+    void createCharge();
+  }).catch(() => undefined);
+}
+
+const checkoutId = location.pathname.match(/^\/pay\/([^/]+)$/)?.[1];
+if (checkoutId) void shareCheckout(checkoutId);
+else launch();

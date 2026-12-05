@@ -1,0 +1,46 @@
+import type { Charge, DomainEvent, Usage } from "@refillmx/shared";
+import type { z } from "zod";
+import type { chatInput } from "../domain/chat.js";
+
+export type ChatRequest = z.infer<typeof chatInput>;
+
+export interface LlmProvider {
+  complete(request: ChatRequest, upstreamModel: string, maxTokens: number): Promise<Response>;
+}
+
+export interface PaymentProvider {
+  create(charge: Charge, concept: string, reference: string, phone?: string): Promise<{
+    providerId: string;
+    qrPayload?: string;
+    paymentUrl?: string;
+  }>;
+}
+
+export interface UsageLedger {
+  reserve(id: string, account: string, estimate: bigint): Promise<bigint | null>;
+  settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint): Promise<void>;
+  release(id: string, account: string): Promise<void>;
+  emit(account: string, event: DomainEvent): Promise<void>;
+}
+
+export interface ChargeStore {
+  prepare(account: string, amount: bigint, method: Charge["method"],
+    phoneDigest?: string): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
+  getCharge(id: string): Promise<Charge | null>;
+  completeCharge(charge: Charge, provider: Awaited<ReturnType<PaymentProvider["create"]>>): Promise<Charge>;
+  markChargeFailed(id: string): Promise<void>;
+}
+
+export interface PaymentLedger {
+  applyPayment(event: {
+    transactionId: string;
+    deliveryId: string;
+    providerId: string;
+    method: Charge["method"];
+    amount: bigint;
+    paidAt: Date;
+    chargeId?: string;
+    concept?: string;
+    reference?: string;
+  }): Promise<"credited" | "duplicate" | "unmatched" | "mismatch">;
+}

@@ -1,0 +1,272 @@
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
+import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/node-postgres";
+import { Pool } from "pg";
+import { chargeSchema } from "@refillmx/shared";
+import type { Account, Charge, DomainEvent, Usage } from "@refillmx/shared";
+import { money } from "../domain/money.js";
+import type { ChargeStore, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+
+type Db = ReturnType<typeof drizzle>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type AccountRow = { id: string; handle: string; balance_micros: string; low_balance_micros: string };
+type ChargeRow = {
+  id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
+  method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
+  qr_payload: string | null; payment_url: string | null; expires_at: string | null;
+};
+type LedgerRow = {
+  type: Account["recent"][number]["type"]; amount_micros: string;
+  balance_after_micros: string; created_at: string;
+};
+
+function hash(key: string) {
+  return createHash("sha256").update(key).digest("hex");
+}
+
+function toCharge(row: ChargeRow) {
+  return chargeSchema.parse({
+    id: row.id,
+    method: row.method,
+    amount_mxn: money(BigInt(row.amount_micros)),
+    status: row.status === "PENDING" && row.expires_at && Date.parse(row.expires_at) <= Date.now()
+      ? "EXPIRED" : row.status,
+    qr_payload: row.qr_payload,
+    payment_url: row.payment_url,
+    expires_at: row.expires_at ? new Date(row.expires_at).toISOString() : null,
+  });
+}
+
+async function lock(tx: Tx, account: string) {
+  const { rows: [row] } = await tx.execute<AccountRow>(sql`SELECT * FROM accounts WHERE id = ${account} FOR UPDATE`);
+  if (!row) throw new Error("Account missing");
+  return row;
+}
+
+async function event(tx: Tx, account: string, payload: DomainEvent) {
+  await tx.execute(sql`INSERT INTO account_events (account_id, payload) VALUES (${account}, ${JSON.stringify(payload)}::jsonb)`);
+}
+
+async function outstanding(tx: Tx, account: string) {
+  const { rows: [row] } = await tx.execute<{ reserved: string }>(sql`
+    SELECT COALESCE(sum(amount_micros), 0) AS reserved FROM reservations
+    WHERE account_id = ${account} AND expires_at > now()`);
+  return BigInt(row?.reserved ?? 0);
+}
+
+export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
+  readonly db: Db;
+  readonly pool: Pool;
+
+  constructor(connectionString: string) {
+    this.pool = new Pool({ connectionString, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
+    this.pool.on("error", () => console.error("Conexión de PostgreSQL interrumpida"));
+    this.db = drizzle(this.pool);
+  }
+
+  async health() {
+    await this.db.execute(sql`SELECT 1 FROM schema_migrations WHERE name = '001_initial.sql'`)
+      .then(({ rowCount }) => { if (!rowCount) throw new Error("Missing migration"); });
+  }
+
+  async createSession() {
+    const id = randomUUID();
+    const key = "sk-refill-" + randomBytes(32).toString("base64url");
+    const handle = "dev-" + randomBytes(8).toString("hex");
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`INSERT INTO accounts (id, handle) VALUES (${id}, ${handle})`);
+      await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix)
+        VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
+    });
+    return { api_key: key, handle };
+  }
+
+  async authenticate(key: string) {
+    const { rows: [row] } = await this.db.execute<{ account_id: string }>(sql`
+      SELECT account_id FROM api_keys WHERE key_hash = ${hash(key)} AND revoked_at IS NULL`);
+    return row?.account_id;
+  }
+
+  async rate(scope: string, maximum: number, seconds = 60) {
+    const bucket = Math.floor(Date.now() / 1000 / seconds);
+    const { rows: [row] } = await this.db.execute<{ hits: number }>(sql`
+      INSERT INTO rate_limits (scope, bucket, hits) VALUES (${scope}, ${bucket}, 1)
+      ON CONFLICT (scope, bucket) DO UPDATE SET hits = rate_limits.hits + 1
+      WHERE rate_limits.hits < ${maximum}
+      RETURNING hits`);
+    return Boolean(row);
+  }
+
+  async snapshot(account: string): Promise<Account> {
+    return this.db.transaction(async (tx) => {
+      const row = await lock(tx, account);
+      const { rows: ledger } = await tx.execute<LedgerRow>(sql`
+        SELECT * FROM ledger_entries WHERE account_id = ${account} ORDER BY id DESC LIMIT 8`);
+      const { rows: [charge] } = await tx.execute<ChargeRow>(sql`
+        SELECT * FROM codi_charges WHERE account_id = ${account} AND status = 'PENDING'
+          AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at DESC LIMIT 1`);
+      const { rows: [last] } = await tx.execute<{ cursor: string }>(sql`
+        SELECT COALESCE(max(id), 0) AS cursor FROM account_events WHERE account_id = ${account}`);
+      return {
+        handle: row.handle,
+        balance_mxn: money(BigInt(row.balance_micros)),
+        low_balance_threshold_mxn: money(BigInt(row.low_balance_micros)),
+        recent: ledger.map((v) => ({
+          type: v.type, amount_mxn: money(BigInt(v.amount_micros)),
+          balance_after_mxn: money(BigInt(v.balance_after_micros)), created_at: new Date(v.created_at).toISOString(),
+        })),
+        pending_charge: charge ? toCharge(charge) : null,
+        event_cursor: last?.cursor ?? "0",
+      };
+    });
+  }
+
+  async events(account: string, cursor: string) {
+    const { rows } = await this.db.execute<{ id: string; payload: DomainEvent }>(sql`
+      SELECT id, payload FROM account_events WHERE account_id = ${account} AND id > ${cursor}::bigint
+      ORDER BY id LIMIT 100`);
+    return rows;
+  }
+
+  async emit(account: string, payload: DomainEvent) {
+    await this.db.transaction(async (tx) => {
+      await lock(tx, account);
+      await event(tx, account, payload);
+    });
+  }
+
+  async notify(account: string, title?: string) {
+    await this.db.transaction(async (tx) => {
+      const row = await lock(tx, account);
+      await event(tx, account, { type: "THREAD_DONE", title, balance_mxn: money(BigInt(row.balance_micros)) });
+    });
+  }
+
+  async reserve(id: string, account: string, estimate: bigint) {
+    return this.db.transaction(async (tx) => {
+      const row = await lock(tx, account);
+      const balance = BigInt(row.balance_micros);
+      await tx.execute(sql`DELETE FROM reservations WHERE account_id = ${account} AND expires_at <= now()`);
+      if (balance - await outstanding(tx, account) < estimate) return balance;
+      await tx.execute(sql`INSERT INTO reservations (id, account_id, amount_micros, expires_at)
+        VALUES (${id}, ${account}, ${estimate}, now() + interval '5 minutes')`);
+      await event(tx, account, { type: "WORKING", request_id: id });
+      return null;
+    });
+  }
+
+  async settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint) {
+    await this.db.transaction(async (tx) => {
+      const row = await lock(tx, account);
+      const { rowCount } = await tx.execute(sql`DELETE FROM reservations
+        WHERE id = ${id} AND account_id = ${account} AND expires_at > now()`);
+      if (!rowCount) throw new Error("Usage reservation missing");
+      const balance = BigInt(row.balance_micros);
+      if (balance - await outstanding(tx, account) < mxn) throw new Error("Upstream usage exceeded available credit");
+      const after = balance - mxn;
+      await tx.execute(sql`INSERT INTO ledger_entries
+        (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+        VALUES (${account}, 'USAGE_LLM', ${-mxn}, 'USAGE_REVENUE', ${after}, ${"usage:" + id},
+          ${JSON.stringify({ model, prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens })}::jsonb)`);
+      await tx.execute(sql`UPDATE accounts SET balance_micros = ${after} WHERE id = ${account}`);
+      await tx.execute(sql`INSERT INTO usage_logs
+        (id, account_id, model_id, prompt_tokens, completion_tokens, cost_usd_micros, cost_mxn_micros, http_status)
+        VALUES (${id}, ${account}, ${model}, ${usage.prompt_tokens}, ${usage.completion_tokens}, ${usd}, ${mxn}, 200)`);
+      const balanceEvent = { balance_mxn: money(after) };
+      await event(tx, account, { type: "THREAD_DONE", request_id: id, cost_mxn: money(mxn), ...balanceEvent });
+      if (after < BigInt(row.low_balance_micros)) await event(tx, account, { type: "BALANCE_LOW", ...balanceEvent });
+    });
+  }
+
+  async release(id: string, account: string) {
+    await this.db.transaction(async (tx) => {
+      const row = await lock(tx, account);
+      const { rowCount } = await tx.execute(sql`DELETE FROM reservations WHERE id = ${id} AND account_id = ${account}`);
+      if (rowCount) await event(tx, account, {
+        type: "THREAD_FAILED", request_id: id, balance_mxn: money(BigInt(row.balance_micros)),
+      });
+    });
+  }
+
+  async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string) {
+    return this.db.transaction(async (tx) => {
+      await lock(tx, account);
+      const { rows: [existing] } = await tx.execute<ChargeRow>(sql`
+        SELECT * FROM codi_charges WHERE account_id = ${account} AND method = ${method}
+          AND amount_micros = ${amount} AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
+          AND status IN ('CREATING', 'PENDING')
+          AND (expires_at > now() OR (expires_at IS NULL AND
+            (status = 'PENDING' OR created_at > now() - interval '30 seconds')))
+        ORDER BY created_at DESC LIMIT 1`);
+      if (existing) return {
+        charge: toCharge(existing), concept: existing.concept, reference: existing.reference, created: false,
+      };
+      const id = randomUUID();
+      const concept = "RefillMX " + id.replaceAll("-", "").slice(0, 24);
+      const reference = String(randomInt(1, 10_000_000));
+      const expires = new Date(Date.now() + 360_000);
+      const { rows: [row] } = await tx.execute<ChargeRow>(sql`
+        INSERT INTO codi_charges (id, account_id, amount_micros, method, status, concept, reference, phone_digest, expires_at)
+        VALUES (${id}, ${account}, ${amount}, ${method}, 'CREATING', ${concept}, ${reference},
+          ${phoneDigest ?? null}, ${expires?.toISOString() ?? null}::timestamptz) RETURNING *`);
+      if (!row) throw new Error("Charge was not saved");
+      return { charge: toCharge(row), concept, reference, created: true };
+    });
+  }
+
+  async getCharge(id: string) {
+    const { rows: [row] } = await this.db.execute<ChargeRow>(sql`SELECT * FROM codi_charges WHERE id = ${id}`);
+    return row ? toCharge(row) : null;
+  }
+
+  async publicCharge(id: string) {
+    const { rows: [row] } = await this.db.execute<ChargeRow>(sql`
+      SELECT * FROM codi_charges WHERE id = ${id} AND method = 'link' AND status IN ('PENDING', 'PAID')`);
+    return row ? toCharge(row) : null;
+  }
+
+  async completeCharge(charge: Charge, provider: Awaited<ReturnType<PaymentProvider["create"]>>) {
+    const { rows: [row] } = await this.db.execute<ChargeRow>(sql`
+      UPDATE codi_charges SET pey_charge_id = ${provider.providerId}, qr_payload = ${provider.qrPayload ?? null},
+        payment_url = ${provider.paymentUrl ?? null}, status = CASE WHEN status = 'PAID' THEN status ELSE 'PENDING' END
+      WHERE id = ${charge.id} AND (pey_charge_id IS NULL OR pey_charge_id = ${provider.providerId}) RETURNING *`);
+    if (!row) throw new Error("Charge provider ID does not match");
+    return toCharge(row);
+  }
+
+  async markChargeFailed(id: string) {
+    await this.db.execute(sql`UPDATE codi_charges SET status = 'FAILED' WHERE id = ${id} AND status = 'CREATING'`);
+  }
+
+  async applyPayment(payment: Parameters<PaymentLedger["applyPayment"]>[0]) {
+    return this.db.transaction(async (tx) => {
+      const match = sql`(method = ${payment.method} OR (method = 'link' AND ${payment.method} = 'qr')) AND
+        (pey_charge_id = ${payment.providerId} OR (pey_charge_id IS NULL AND
+          (id = ${payment.chargeId ?? null}::uuid OR
+          (concept = ${payment.concept ?? null} AND reference = ${payment.reference ?? null}))))`;
+      const { rows: [candidate] } = await tx.execute<ChargeRow>(sql`
+        SELECT * FROM codi_charges WHERE ${match} ORDER BY pey_charge_id IS NULL LIMIT 1`);
+      if (!candidate) return "unmatched";
+      const account = await lock(tx, candidate.account_id);
+      const { rows: [charge] } = await tx.execute<ChargeRow>(sql`
+        SELECT * FROM codi_charges WHERE id = ${candidate.id} AND ${match} FOR UPDATE`);
+      if (!charge) return "unmatched";
+      if (BigInt(charge.amount_micros) !== payment.amount) return "mismatch";
+      if (payment.method === "push" && charge.concept !== payment.concept && payment.concept !== undefined) return "mismatch";
+      const balance = BigInt(account.balance_micros) + payment.amount;
+      const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
+        (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+        VALUES (${account.id}, 'TOPUP_CODI', ${payment.amount}, 'CODI_CLEARING', ${balance},
+          ${"pey:" + payment.transactionId},
+          ${JSON.stringify({ charge_id: charge.id, delivery_id: payment.deliveryId })}::jsonb)
+        ON CONFLICT (idempotency_key) DO NOTHING`);
+      if (!rowCount) return "duplicate";
+      await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance} WHERE id = ${account.id}`);
+      await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = COALESCE(paid_at, ${payment.paidAt.toISOString()}::timestamptz),
+        pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
+      await event(tx, account.id, { type: "CHARGE_PAID", charge_id: charge.id, balance_mxn: money(balance),
+        amount_mxn: money(payment.amount) });
+      return "credited";
+    });
+  }
+}

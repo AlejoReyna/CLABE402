@@ -1,0 +1,10 @@
+.git
+.env
+.env.*
+kimi_api_key.rtf
+**/node_modules
+**/dist
+**/target
+apps/desktop/src-tauri/gen
+test-results
+.DS_Store

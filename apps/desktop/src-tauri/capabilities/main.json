@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "Controls for the RefillMX companion window and its native notifications",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-hide", "core:window:allow-start-dragging", "notification:default"]
+}

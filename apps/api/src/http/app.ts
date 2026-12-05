@@ -1,0 +1,159 @@
+import { Hono } from "hono";
+import { cors } from "hono/cors";
+import { bodyLimit } from "hono/body-limit";
+import { streamSSE } from "hono/streaming";
+import { z } from "zod";
+import { chargeInput, threadInput } from "@refillmx/shared";
+import type { PostgresStore } from "../adapters/postgres.js";
+import type { Charges } from "../application/charges.js";
+import type { PaymentWebhook } from "../application/webhook.js";
+import { apiError } from "../application/chat.js";
+import type { ChatGateway } from "../application/chat.js";
+import { chatInput } from "../domain/chat.js";
+import type { catalog } from "../domain/catalog.js";
+
+type Deps = {
+  store: PostgresStore;
+  charges: Charges;
+  chat: ChatGateway;
+  webhook: PaymentWebhook;
+  models: ReturnType<typeof catalog>;
+  publicOrigin?: string;
+};
+
+const chargeId = z.string().uuid();
+const cursorSchema = z.string().regex(/^\d{1,19}$/).refine((v) => BigInt(v) <= 9_223_372_036_854_775_807n);
+const limit = apiError.bind(null, 429, "rate_limit", "Demasiadas solicitudes. Intenta en un momento.");
+
+export function createApp({ store, charges, chat, webhook, models, publicOrigin }: Deps) {
+  const app = new Hono<{ Variables: { account: string } }>();
+  app.use("*", async (c, next) => {
+    await next();
+    c.header("X-Content-Type-Options", "nosniff");
+    c.header("Referrer-Policy", "no-referrer");
+  });
+  app.use("/v1/*", cors({
+    origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin]
+      .includes(origin) ? origin : undefined,
+    allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID"],
+    allowMethods: ["GET", "POST", "OPTIONS"],
+    maxAge: 600,
+  }));
+  app.use("/v1/*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    await next();
+  });
+  app.use("*", bodyLimit({
+    maxSize: 384 * 1024,
+    onError: () => apiError(413, "payload_too_large", "La solicitud supera el tamaño permitido."),
+  }));
+  app.onError((_error, c) => {
+    console.error("Error interno", c.req.method, c.req.routePath);
+    return apiError(500, "internal_error", "El servicio no pudo completar la solicitud.");
+  });
+
+  app.get("/health", async (c) => {
+    try {
+      await store.health();
+      return c.json({ status: "ok" });
+    } catch {
+      return c.json({ status: "unavailable" }, 503);
+    }
+  });
+  app.get("/v1/models", (c) => c.json({ object: "list", data: models.map((m) => m.public) }));
+  app.post("/v1/demo/session", async (c) => {
+    if (!await store.rate("demo:global", 80)) return limit();
+    return c.json(await store.createSession(), 201);
+  });
+  app.get("/v1/public/charges/:id", async (c) => {
+    const id = chargeId.safeParse(c.req.param("id"));
+    const charge = id.success ? await store.publicCharge(id.data) : null;
+    if (!charge) return apiError(404, "not_found", "No se encontró este cobro.");
+    return c.json(charge);
+  });
+
+  const authenticated = new Hono<{ Variables: { account: string } }>();
+  authenticated.use("*", async (c, next) => {
+    const key = /^Bearer (sk-refill-[\w-]{43})$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+    const account = key ? await store.authenticate(key) : undefined;
+    if (!account) return apiError(401, "invalid_api_key", "Proporciona una clave válida de RefillMX.");
+    c.set("account", account);
+    await next();
+  });
+
+  authenticated.get("/account/balance", async (c) => c.json(await store.snapshot(c.get("account"))));
+  authenticated.post("/chat/completions", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("chat:" + account, 60)) return limit();
+    const input = chatInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, mensajes y opciones.", {
+      fields: input.error.issues.map((issue) => issue.path.join(".")),
+    });
+    const model = models.find((m) => m.public.id === input.data.model);
+    if (!model) return apiError(404, "model_not_found", "El modelo no existe en este catálogo.");
+    return chat.run(account, model, input.data);
+  });
+  authenticated.post("/charges/codi", async (c) => {
+    const input = chargeInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_charge", "Elige un método, un monto y un teléfono válido si usas Push.");
+    const account = c.get("account");
+    if (input.data.method === "link" && !publicOrigin) {
+      return apiError(503, "link_unavailable", "El enlace requiere una URL pública configurada.");
+    }
+    if (!await store.rate("charge:" + account, 12)) return limit();
+    if (input.data.method === "push" && (
+      !await store.rate("push:global", 12) || !await store.rate("push:" + account, 2, 360) ||
+      !await store.rate("push:recipient:" + charges.recipientKey(input.data.phone_mx!), 2, 600)
+    )) return limit();
+    try {
+      const charge = await charges.create(account, input.data);
+      return c.json(charge, charge.status === "CREATING" ? 202 : 201);
+    } catch {
+      return apiError(502, "pey_unavailable", "No se pudo crear el cobro. Intenta nuevamente.");
+    }
+  });
+  authenticated.post("/threads/notify", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("notify:" + account, 60)) return limit();
+    const input = threadInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_thread", "El título debe tener entre 1 y 100 caracteres.");
+    await store.notify(account, input.data.title);
+    return c.json({ ok: true });
+  });
+  authenticated.get("/events", async (c) => {
+    const account = c.get("account");
+    const result = cursorSchema.safeParse(c.req.header("Last-Event-ID") ?? c.req.query("cursor") ?? "0");
+    if (!result.success) return apiError(400, "invalid_cursor", "El cursor de eventos es inválido.");
+    c.header("Cache-Control", "no-cache, no-transform");
+    c.header("X-Accel-Buffering", "no");
+    return streamSSE(c, async (stream) => {
+      let cursor = result.data;
+      let lastHeartbeat = Date.now();
+      await stream.write(": connected\n\n");
+      while (!stream.aborted && !stream.closed) {
+        const records = await store.events(account, cursor);
+        for (const { id, payload } of records) {
+          await stream.writeSSE({ event: payload.type, data: JSON.stringify(payload), id });
+          cursor = id;
+        }
+        if (Date.now() - lastHeartbeat >= 25_000) {
+          await stream.write(": heartbeat\n\n");
+          lastHeartbeat = Date.now();
+        }
+        await stream.sleep(records.length === 100 ? 0 : 150);
+      }
+    }, () => console.error("Flujo de eventos interrumpido"));
+  });
+
+  app.route("/v1", authenticated);
+
+  app.post("/webhooks/pey", async (c) => {
+    const raw = new Uint8Array(await c.req.arrayBuffer());
+    const result = await webhook.process(raw, c.req.header());
+    if (result === "unauthorized") return c.json({ error: "signature_invalid" }, 401);
+    if (result === "invalid") return c.json({ error: "invalid_event" }, 400);
+    if (result === "mismatch") return c.json({ error: "charge_mismatch" }, 422);
+    return c.json({ ok: true });
+  });
+  return app;
+}

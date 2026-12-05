@@ -1,0 +1,38 @@
+import { fileURLToPath } from "node:url";
+import { serve } from "@hono/node-server";
+import { serveStatic } from "@hono/node-server/serve-static";
+import { config } from "./config.js";
+import { PostgresStore } from "./adapters/postgres.js";
+import { PeyHttp } from "./adapters/pey.js";
+import { UpstreamHttp } from "./adapters/upstream.js";
+import { catalog } from "./domain/catalog.js";
+import { Charges } from "./application/charges.js";
+import { ChatGateway } from "./application/chat.js";
+import { PaymentWebhook } from "./application/webhook.js";
+import { createApp } from "./http/app.js";
+
+const settings = config(process.env);
+const store = new PostgresStore(settings.DATABASE_URL);
+const pey = new PeyHttp(settings.PEY_BASE_URL, settings.PEY_API_KEY, settings.PUBLIC_ORIGIN);
+const upstream = new UpstreamHttp(settings.UPSTREAM_LLM_BASE_URL, settings.UPSTREAM_LLM_API_KEY);
+const models = catalog(settings.fx, settings.markup, settings.MOONSHOT_K3_ENABLED);
+const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
+const chat = new ChatGateway(store, upstream, async (account) => {
+  if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
+  return charges.create(account, { method: "qr", amount_mxn: 20 });
+}, settings.fx, settings.markup);
+const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
+const app = createApp({ store, charges, chat, webhook, models, publicOrigin: settings.PUBLIC_ORIGIN });
+const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
+app.get("/assets/*", serveStatic({ root: ui }));
+app.get("/kubo.svg", serveStatic({ root: ui }));
+app.get("/", serveStatic({ path: ui + "index.html" }));
+app.get("/pay/:id", serveStatic({ path: ui + "index.html" }));
+
+const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("RefillMX · puerto", port));
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    server.close(() => void store.pool.end());
+    setTimeout(() => process.exit(0), 5000).unref();
+  });
+}

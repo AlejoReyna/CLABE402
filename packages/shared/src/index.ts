@@ -1,0 +1,101 @@
+import { z } from "zod";
+
+export const moneySchema = z.string().regex(/^-?\d+\.\d{6}$/);
+export const chargeMethod = z.enum(["qr", "push", "link"]);
+export const chargeSchema = z.object({
+  id: z.string().uuid(),
+  method: chargeMethod,
+  amount_mxn: moneySchema,
+  status: z.enum(["CREATING", "PENDING", "PAID", "FAILED", "EXPIRED"]),
+  qr_payload: z.string().nullable(),
+  payment_url: z.string().url().nullable(),
+  expires_at: z.string().datetime().nullable(),
+});
+export const chargeInput = z.object({
+  method: chargeMethod,
+  amount_mxn: z.union([z.literal(10), z.literal(20), z.literal(50)]),
+  phone_mx: z.string().regex(/^\d{10}$/).optional(),
+}).strict().refine((value) => (value.method === "push") === Boolean(value.phone_mx), {
+  message: "Indica un número mexicano de 10 dígitos para CoDi Push.",
+});
+export const accountSchema = z.object({
+  handle: z.string(),
+  balance_mxn: moneySchema,
+  low_balance_threshold_mxn: moneySchema,
+  recent: z.array(z.object({
+    type: z.enum(["TOPUP_CODI", "USAGE_LLM", "ADJUSTMENT"]),
+    amount_mxn: moneySchema,
+    balance_after_mxn: moneySchema,
+    created_at: z.string().datetime(),
+  })),
+  pending_charge: chargeSchema.nullable(),
+  event_cursor: z.string().regex(/^\d+$/),
+});
+export const sessionSchema = z.object({ api_key: z.string(), handle: z.string() });
+export const modelListSchema = z.object({
+  object: z.literal("list"),
+  data: z.array(z.object({
+    id: z.string(),
+    object: z.literal("model"),
+    created: z.number(),
+    owned_by: z.string(),
+    label: z.string(),
+    pricing_mxn_per_million: z.object({ input: moneySchema, output: moneySchema }),
+  })),
+});
+export const usageSchema = z.object({
+  prompt_tokens: z.number().int().nonnegative().max(4_000_000),
+  completion_tokens: z.number().int().nonnegative().max(1_000_000),
+}).passthrough();
+export const threadInput = z.object({
+  title: z.string().trim().min(1).max(100).optional(),
+}).strict();
+const moneyEvent = { balance_mxn: moneySchema };
+const requestEvent = { request_id: z.string().uuid() };
+export const eventSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("WORKING"), ...requestEvent }),
+  z.object({ type: z.literal("BALANCE_LOW"), ...moneyEvent }),
+  z.object({ type: z.literal("PAYMENT_REQUIRED_402"), ...moneyEvent, charge: chargeSchema.nullable() }),
+  z.object({ type: z.literal("CHARGE_PAID"), ...moneyEvent, charge_id: z.string().uuid(), amount_mxn: moneySchema }),
+  z.object({ type: z.literal("THREAD_DONE"), request_id: requestEvent.request_id.optional(),
+    title: z.string().optional(), ...moneyEvent, cost_mxn: moneySchema.optional() }),
+  z.object({ type: z.literal("THREAD_FAILED"), ...requestEvent, ...moneyEvent }),
+]);
+export type Charge = z.infer<typeof chargeSchema>;
+export type ChargeInput = z.infer<typeof chargeInput>;
+export type Account = z.infer<typeof accountSchema>;
+export type DomainEvent = z.infer<typeof eventSchema>;
+export type Usage = z.infer<typeof usageSchema>;
+
+export async function* readSse(body: ReadableStream<Uint8Array>) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let data: string[] = [];
+  let id: string | undefined;
+  let event: string | undefined;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let end: number;
+      while ((end = buffer.indexOf("\n")) >= 0) {
+        const line = buffer.slice(0, end).replace(/\r$/, "");
+        buffer = buffer.slice(end + 1);
+        if (line === "") {
+          if (data.length) yield { data: data.join("\n"), id, event };
+          [data, id, event] = [[], undefined, undefined];
+          continue;
+        }
+        if (line.startsWith("data:")) data.push(line.slice(5).replace(/^ /, ""));
+        if (line.startsWith("id:")) id = line.slice(3).trimStart();
+        if (line.startsWith("event:")) event = line.slice(6).trimStart();
+      }
+      if (buffer.length > 4_000_000 || data.length > 5000) throw new Error("SSE frame exceeds limits");
+    }
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
