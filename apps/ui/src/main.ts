@@ -6,7 +6,7 @@ import {
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
-import { native, notification, setupNative } from "./native";
+import { native, notification, setupNative, type PopoverAnchor } from "./native";
 
 type Status = "IDLE" | "WORKING" | "THREAD_DONE" | "LOW_BALANCE" | "PAYMENT_PENDING_402" | "RECHARGED";
 type Amount = 10 | 20 | 50;
@@ -62,6 +62,99 @@ async function reply(response: Response) {
   return data as unknown;
 }
 
+function prefersReducedMotion() {
+  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function scrollOptions(): ScrollIntoViewOptions {
+  return { behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" };
+}
+
+let lastDialogTrigger: HTMLElement | null = null;
+
+function openDialog(id: "settings-dialog" | "editor-dialog", focusId: string) {
+  lastDialogTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const dialog = el<HTMLDialogElement>(id);
+  if (!dialog.open) dialog.showModal();
+  requestAnimationFrame(() => {
+    document.getElementById(focusId)?.focus();
+  });
+}
+
+function setLiveStatus(text: string, online: boolean) {
+  const live = el("live");
+  live.dataset.online = String(online);
+  live.title = text;
+  live.setAttribute("aria-label", text);
+  say("live-text", text);
+}
+
+function applyAnchor(anchor: PopoverAnchor) {
+  const bar = document.querySelector<SVGSVGElement>("#popover-caret-bar");
+  const group = document.querySelector<SVGGElement>("#popover-caret-group");
+  const panel = document.querySelector<HTMLElement>("#popover-panel");
+  if (!bar || !group || !panel) return;
+  if (anchor.caretX === null) {
+    bar.toggleAttribute("hidden", true);
+    panel.dataset.anchored = "false";
+    return;
+  }
+  const width = Math.max(320, Math.round(anchor.panelWidth));
+  bar.toggleAttribute("hidden", false);
+  panel.dataset.anchored = "true";
+  bar.setAttribute("width", String(width));
+  bar.setAttribute("viewBox", "0 0 " + width + " 12");
+  const offset = Math.max(4, Math.min(width - 26, anchor.caretX - 11));
+  group.setAttribute("transform", "translate(" + offset.toFixed(2) + ", 0)");
+}
+
+function syncPrimaryAction() {
+  if (!native) return;
+  const start = document.getElementById("start-session") as HTMLButtonElement | null;
+  const action = document.getElementById("primary-action") as HTMLButtonElement | null;
+  const label = document.getElementById("primary-action-label");
+  if (!start || !action || !label) return;
+  if (!account) {
+    start.hidden = false;
+    action.hidden = true;
+    return;
+  }
+  start.hidden = true;
+  action.hidden = false;
+  if (charge && (charge.status === "PENDING" || charge.status === "CREATING")) {
+    action.disabled = false;
+    action.dataset.intent = "view-charge";
+    label.textContent = (charge.method === "qr" ? "Ver QR CoDi (" : "Ver cobro CoDi (") + peso(charge.amount_mxn) + ")";
+    return;
+  }
+  const low = status === "PAYMENT_PENDING_402"
+    || status === "LOW_BALANCE"
+    || Number(account.balance_mxn) < Number(account.low_balance_threshold_mxn);
+  if (low) {
+    action.disabled = charging;
+    action.dataset.intent = "recharge-now";
+    label.textContent = method === "push"
+      ? "Enviar CoDi Push ($" + amount + ")"
+      : method === "link"
+        ? "Crear enlace CoDi ($" + amount + ")"
+        : "Recargar $" + amount + " MXN";
+    return;
+  }
+  action.disabled = false;
+  if (status === "RECHARGED") {
+    action.dataset.intent = "connect-editor";
+    label.textContent = "Conectar editor";
+    return;
+  }
+  action.dataset.intent = "open-checkout";
+  label.textContent = "Recargar créditos";
+}
+
+function setHeroError(message: string) {
+  const heroError = document.getElementById("hero-error");
+  if (heroError) heroError.textContent = message;
+}
+
 function setStatus(next: Status) {
   status = next;
   const [title, subtitle] = statuses[status];
@@ -70,6 +163,7 @@ function setStatus(next: Status) {
   el("companion-card").dataset.state = status;
   if (next !== "RECHARGED") el("gift-note").hidden = true;
   say("activity-status", status === "PAYMENT_PENDING_402" ? "HTTP 402" : title);
+  syncPrimaryAction();
 }
 
 function addActivity(message: string, side: string) {
@@ -83,7 +177,7 @@ function addActivity(message: string, side: string) {
   while (el("activity").children.length > 4) el("activity").lastElementChild?.remove();
 }
 
-async function showCharge(next: Charge | null): Promise<void> {
+async function showCharge(next: Charge | null, reveal = false): Promise<void> {
   if (chargeExpiry !== undefined) window.clearTimeout(chargeExpiry);
   chargeExpiry = undefined;
   if (next?.status === "PENDING" && next.expires_at) {
@@ -93,6 +187,7 @@ async function showCharge(next: Charge | null): Promise<void> {
     chargeExpiry = window.setTimeout(() => void showCharge({ ...pending, status: "EXPIRED" }), remaining);
   }
   charge = next;
+  syncPrimaryAction();
   const revision = ++renderingQr;
   const display = el("charge");
   display.hidden = !next;
@@ -109,21 +204,27 @@ async function showCharge(next: Charge | null): Promise<void> {
   qrImage.hidden = true;
   share.hidden = !next.payment_url || next.status !== "PENDING";
   if (next.payment_url) share.href = next.payment_url;
+  if (native && reveal && (next.status === "PENDING" || next.status === "CREATING")) {
+    display.scrollIntoView(scrollOptions());
+  }
   if (next.status !== "PENDING" || !next.qr_payload) return;
   try {
     const image = await QRCode.toDataURL(next.qr_payload, { width: 236, margin: 3, errorCorrectionLevel: "M" });
     if (revision !== renderingQr) return;
     qrImage.src = image;
     qrImage.hidden = false;
+    if (native && reveal) display.scrollIntoView(scrollOptions());
   } catch {
     if (revision === renderingQr) say("charge-caption", "No se pudo mostrar el QR. Prueba con CoDi Push.");
   }
 }
 
 function setBalance(value: string) {
+  if (account) account.balance_mxn = value;
   say("balance", peso(value));
   const indicator = el("balance-indicator");
   indicator.classList.toggle("empty", Number(value) === 0);
+  syncPrimaryAction();
 }
 
 function showSavings(totals?: Account["codi"]) {
@@ -157,6 +258,8 @@ function applyAccount(result: Account) {
   }
   void showCharge(result.pending_charge);
   if (Number(result.balance_mxn) < Number(result.low_balance_threshold_mxn) && status === "IDLE") setStatus("LOW_BALANCE");
+  setHeroError("");
+  syncPrimaryAction();
 }
 
 async function loadModels() {
@@ -207,7 +310,7 @@ async function connectAccount() {
 
 async function ensureSession() {
   if (!base) {
-    el<HTMLDialogElement>("settings-dialog").showModal();
+    openDialog("settings-dialog", "server-url");
     throw new Error("Configura la dirección HTTPS de tu servidor.");
   }
   if (account) return;
@@ -232,7 +335,9 @@ function receive(event: DomainEvent) {
       break;
     case "PAYMENT_REQUIRED_402":
       setStatus("PAYMENT_PENDING_402");
-      if (event.charge && (!charge || charge.id === event.charge.id || charge.status !== "PENDING")) void showCharge(event.charge);
+      if (event.charge && (!charge || charge.id === event.charge.id || charge.status !== "PENDING")) {
+        void showCharge(event.charge, true);
+      }
       break;
     case "BALANCE_LOW":
       if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") {
@@ -279,6 +384,12 @@ function receive(event: DomainEvent) {
         void notification("RefillMX · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
       }
       if (charge?.id === event.charge_id) void showCharge({ ...charge, status: "PAID" });
+      if (native) {
+        document.querySelector(".native .shell")?.scrollTo({
+          top: 0,
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+        });
+      }
       if (paused) {
         const retry = paused;
         paused = null;
@@ -297,12 +408,11 @@ async function watchEvents(cursor: string, signal: AbortSignal) {
         headers: { ...headers(), "Last-Event-ID": cursor }, signal,
       });
       if (response.status === 401) {
-        say("live-text", "Sesión vencida");
+        setLiveStatus("Sesión vencida", false);
         return;
       }
       if (!response.ok || !response.body) throw new Error("Conexión interrumpida");
-      el("live").dataset.online = "true";
-      say("live-text", "En vivo");
+      setLiveStatus("En vivo", true);
       backoff = 300;
       for await (const frame of readSse(response.body)) {
         if (signal.aborted) return;
@@ -314,19 +424,20 @@ async function watchEvents(cursor: string, signal: AbortSignal) {
       if (signal.aborted) return;
     }
     if (signal.aborted) return;
-    el("live").dataset.online = "false";
-    say("live-text", "Reconectando");
+    setLiveStatus("Reconectando", false);
     await new Promise<void>((resolve) => setTimeout(resolve, backoff));
     backoff = Math.min(backoff * 2, 5000);
   }
 }
 
-async function createCharge(target = method, total = amount) {
+async function createCharge(target = method, total = amount, reveal = true) {
   if (charging) return;
   charging = true;
   const button = el<HTMLButtonElement>("create-charge");
   button.disabled = true;
+  syncPrimaryAction();
   say("checkout-error", "");
+  setHeroError("");
   try {
     const phone = el<HTMLInputElement>("phone").value.replaceAll(/\s/g, "");
     if (target === "push" && !/^\d{10}$/.test(phone)) throw new Error("Escribe un celular de 10 dígitos.");
@@ -336,15 +447,18 @@ async function createCharge(target = method, total = amount) {
       body: JSON.stringify({ method: target, amount_mxn: total, ...(target === "push" ? { phone_mx: phone } : {}) }),
     });
     const result = chargeSchema.parse(await reply(response));
-    await showCharge(result);
+    await showCharge(result, reveal);
     if (result.status === "CREATING") {
       say("checkout-error", "El cobro se está generando. Vuelve a consultar en unos segundos.");
     }
   } catch (error) {
-    say("checkout-error", humanError(error));
+    const message = humanError(error);
+    say("checkout-error", message);
+    setHeroError(message);
   } finally {
     charging = false;
     button.disabled = false;
+    syncPrimaryAction();
   }
 }
 
@@ -370,7 +484,7 @@ async function runPrompt(prompt: string, model: string) {
       setStatus("PAYMENT_PENDING_402");
       setBalance(data.error.balance_mxn);
       const parsed = chargeSchema.safeParse(data.error.charge);
-      if (parsed.success && (!charge || charge.status !== "PAID")) void showCharge(parsed.data);
+      if (parsed.success && (!charge || charge.status !== "PAID")) void showCharge(parsed.data, true);
       addActivity("Solicitud pausada", "HTTP 402");
       output.textContent = "Saldo insuficiente. RefillMX volverá a enviar esta solicitud al confirmar tu recarga.";
       return;
@@ -406,6 +520,7 @@ function renderCheckout() {
   el("phone-row").hidden = method !== "push";
   say("charge-action", method === "push" ? "Enviar notificación" : method === "link" ? "Crear enlace CoDi" : "Generar QR CoDi");
   say("checkout-error", "");
+  syncPrimaryAction();
 }
 
 async function shareCheckout(id: string) {
@@ -524,94 +639,93 @@ async function fundCheckout(pathHandle: string) {
 }
 
 function launch() {
+  document.documentElement.classList.toggle("native", native);
   document.body.classList.toggle("native", native);
-  app.innerHTML = `
-    <header class="site-header" data-tauri-drag-region>
-      <div class="brand"><span class="brand-mark">${icon.zap}</span><span>Refill<span>MX</span></span></div>
-      <nav class="header-controls" aria-label="Sesión">
-        <button id="audio-toggle" class="secondary" type="button" aria-pressed="false">Silenciar</button>
-        <span id="live" class="live"><i></i><span id="live-text">Sin conexión</span></span>
-        <button id="integration" class="secondary" type="button" hidden>${icon.code} Conectar editor</button>
-        <button id="start-session" class="secondary" type="button">Iniciar demo</button>
-        <button id="native-settings" class="icon-button" type="button" aria-label="Configuración" ${native ? "" : "hidden"}>${icon.settings}</button>
-        <button id="hide-window" class="icon-button" type="button" aria-label="Ocultar ventana" ${native ? "" : "hidden"}>${icon.x}</button>
-      </nav>
-    </header>
-    <main class="shell">
-      <section class="intro">
-        <div><h1>Que no se corte el hilo<span>.</span></h1>
-        <p>Créditos de IA en pesos mexicanos para tu editor. Recarga con CoDi y sigue donde te quedaste.</p></div>
-        <span id="session-label" class="session-label">Demo pública</span>
-      </section>
-      <div class="dashboard">
-        <section id="companion-card" class="card companion" aria-labelledby="companion-title">
-          <div class="card-heading"><span class="section-icon">${icon.panel}</span><h2 id="companion-title">Tu companion</h2></div>
-          <div class="kubo-stage"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
-            <span class="spark spark-one">+</span><span class="spark spark-two">+</span><span class="spark spark-three">+</span>
-            <img src="${root}" width="166" height="154" alt="Kubo, un robot amarillo"></div>
-          <div class="companion-status" role="status"><strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p></div>
-          <p id="gift-note" class="gift-note" role="status" hidden></p>
-          <div class="balance-box"><div><span>${icon.wallet} Saldo disponible</span><strong id="balance">$0.00</strong> <small>MXN</small></div>
-            <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span></div>
-          <p class="subtle codi-savings">Comisión pagada con CoDi: $0.00 MXN<br>
-            Recargas confirmadas: <strong id="codi-total">$0.00 MXN</strong><br>
-            Ahorrado vs. tarjeta/agregador (~5.5% + fijo): <strong id="codi-savings">$0.00 MXN</strong> estimado al 5.5%.</p>
-          <div id="fund-share" class="fund-share" hidden>
-            <div class="fund-share-actions">
-              <button id="copy-fund-link" class="secondary" type="button">Copiar enlace de créditos</button>
-              <a id="fund-link" target="_blank" rel="noopener noreferrer">Ver página de créditos</a>
-            </div>
-            <input id="fund-share-url" type="url" aria-label="Enlace público para recibir créditos de API" readonly hidden>
-            <p id="fund-share-status" class="subtle" role="status"></p>
-          </div>
-        </section>
-        <section class="card checkout" aria-labelledby="checkout-title">
-          <div class="card-heading"><span class="section-icon">${icon.qr}</span><h2 id="checkout-title">Recargar créditos</h2></div>
-          <p class="section-description">Recarga con CoDi desde tu app bancaria.</p>
-          <div class="field-label">Monto en MXN</div>
-          <div class="amounts" aria-label="Monto en MXN">
-            <button type="button" data-amount="10" aria-pressed="false">$10</button>
-            <button type="button" data-amount="20" aria-pressed="true">$20</button>
-            <button type="button" data-amount="50" aria-pressed="false">$50</button>
-          </div>
-          <div class="field-label">Método de pago</div>
-          <div class="methods" aria-label="Método de pago">
-            <button type="button" data-method="qr" aria-pressed="true">${icon.qr} QR</button>
-            <button type="button" data-method="push" aria-pressed="false">${icon.phone} Push</button>
-            <button type="button" data-method="link" aria-pressed="false">${icon.link} Enlace</button>
-          </div>
-          <label id="phone-row" class="phone-field" hidden>Celular mexicano
-            <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" maxlength="13">
-            <span class="subtle">Envía el cobro a quien lo solicitó.</span>
-          </label>
-          <button id="create-charge" class="primary" type="button">${icon.zap} <span id="charge-action">Generar QR CoDi</span></button>
-          <p class="subtle payment-note">${icon.lock} El pago se autoriza en tu banco.</p>
-          <p id="checkout-error" class="error" role="status"></p>
-          ${chargePanel}
-        </section>
-        <section class="card console" aria-labelledby="console-title">
-          <div class="card-heading"><span class="section-icon">${icon.code}</span><h2 id="console-title">Prueba el gateway</h2></div>
-          <p class="section-description">Envía una solicitud y sigue el consumo en vivo.</p>
-          <form id="playground">
-            <label>Selección de modelo <select id="routing"><option value="manual">Manual</option>
-              <option value="auto_saver">Ahorro automático</option></select></label>
-            <label>Modelo <select id="models"><option value="kimi-k2.6">Kimi K2.6</option></select></label>
-            <p id="pricing" class="subtle pricing"></p>
-            <label for="prompt">Mensaje</label>
-            <textarea id="prompt" rows="3" maxlength="6000" required>Escribe una función TypeScript que convierta centavos a pesos mexicanos.</textarea>
-            <button id="run-prompt" class="secondary" type="submit">${icon.play} Ejecutar solicitud</button>
-          </form>
-          <p id="prompt-error" class="error" role="status"></p>
-          <pre id="output" aria-live="polite" hidden></pre>
-        </section>
-        <section class="card history" aria-labelledby="history-title">
-          <div class="card-heading"><span class="section-icon">${icon.radio}</span><h2 id="history-title">Actividad en vivo</h2></div>
-          <p id="activity-status" class="section-description">Listo para trabajar</p>
-          <ul id="activity"><li><span>Companion listo</span><span>Inicio</span></li></ul>
-        </section>
+
+  const savingsBlock = `<p class="subtle codi-savings">Comisión pagada con CoDi: $0.00 MXN<br>
+    Recargas confirmadas: <strong id="codi-total">$0.00 MXN</strong><br>
+    Ahorrado vs. tarjeta/agregador (~5.5% + fijo): <strong id="codi-savings">$0.00 MXN</strong> estimado al 5.5%.</p>`;
+
+  const companionCard = `<section id="companion-card" class="card companion" aria-labelledby="companion-title">
+    <div class="hero-top">
+      <div class="card-heading"><span class="section-icon">${icon.panel}</span><h2 id="companion-title">Tu companion</h2></div>
+      ${native ? `<span id="session-label" class="session-label">Demo pública</span>` : ""}
+    </div>
+    <div class="kubo-stage"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
+      <span class="spark spark-one">+</span><span class="spark spark-two">+</span><span class="spark spark-three">+</span>
+      <img src="${root}" width="166" height="154" alt="Kubo, un robot amarillo"></div>
+    <div class="companion-status" role="status"><strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p></div>
+    <p id="gift-note" class="gift-note" role="status" hidden></p>
+    <div class="balance-box"><div><span>${icon.wallet} Saldo disponible</span><strong id="balance">$0.00</strong> <small>MXN</small></div>
+      <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span></div>
+    ${native ? `<div class="hero-actions">
+      <button id="start-session" class="primary" type="button">${icon.play}<span>Iniciar demo</span></button>
+      <button id="primary-action" class="primary" type="button" hidden>${icon.zap}<span id="primary-action-label">Recargar $20 MXN</span></button>
+      <p id="hero-error" class="error" role="status"></p>
+    </div>` : savingsBlock}
+    <div id="fund-share" class="fund-share" hidden>
+      <div class="fund-share-actions">
+        <button id="copy-fund-link" class="secondary" type="button">Copiar enlace de créditos</button>
+        <a id="fund-link" target="_blank" rel="noopener noreferrer">Ver página de créditos</a>
       </div>
-      <footer><span>RefillMX</span> · Integrado con CoDi a través del API de pey</footer>
-    </main>
+      <input id="fund-share-url" type="url" aria-label="Enlace público para recibir créditos de API" readonly hidden>
+      <p id="fund-share-status" class="subtle" role="status"></p>
+    </div>
+  </section>`;
+
+  const checkoutCard = `<section id="checkout-card" class="card checkout" aria-labelledby="checkout-title">
+    <div class="card-heading"><span class="section-icon">${icon.qr}</span><h2 id="checkout-title">Recargar créditos</h2></div>
+    <p class="section-description">Recarga con CoDi desde tu app bancaria.</p>
+    <div class="field-label">Monto en MXN</div>
+    <div class="amounts" aria-label="Monto en MXN">
+      <button type="button" data-amount="10" aria-pressed="false">$10</button>
+      <button type="button" data-amount="20" aria-pressed="true">$20</button>
+      <button type="button" data-amount="50" aria-pressed="false">$50</button>
+    </div>
+    <div class="field-label">Método de pago</div>
+    <div class="methods" aria-label="Método de pago">
+      <button type="button" data-method="qr" aria-pressed="true">${icon.qr} QR</button>
+      <button type="button" data-method="push" aria-pressed="false">${icon.phone} Push</button>
+      <button type="button" data-method="link" aria-pressed="false">${icon.link} Enlace</button>
+    </div>
+    <label id="phone-row" class="phone-field" hidden>Celular mexicano
+      <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" maxlength="13">
+      <span class="subtle">Envía el cobro a quien lo solicitó.</span>
+    </label>
+    <button id="create-charge" class="primary" type="button">${icon.zap} <span id="charge-action">Generar QR CoDi</span></button>
+    <p class="subtle payment-note">${icon.lock} El pago se autoriza en tu banco.</p>
+    <p id="checkout-error" class="error" role="status"></p>
+    ${chargePanel}
+  </section>`;
+
+  const consoleCard = `<section id="console-card" class="card console" aria-labelledby="console-title">
+    <div class="card-heading"><span class="section-icon">${icon.code}</span><h2 id="console-title">Prueba el gateway</h2></div>
+    <p class="section-description">Envía una solicitud y sigue el consumo en vivo.</p>
+    <form id="playground">
+      <label>Selección de modelo <select id="routing"><option value="manual">Manual</option>
+        <option value="auto_saver">Ahorro automático</option></select></label>
+      <label>Modelo <select id="models"><option value="kimi-k2.6">Kimi K2.6</option></select></label>
+      <p id="pricing" class="subtle pricing"></p>
+      <label for="prompt">Mensaje</label>
+      <textarea id="prompt" rows="3" maxlength="6000" required>Escribe una función TypeScript que convierta centavos a pesos mexicanos.</textarea>
+      <button id="run-prompt" class="secondary" type="submit">${icon.play} Ejecutar solicitud</button>
+    </form>
+    <p id="prompt-error" class="error" role="status"></p>
+    <pre id="output" aria-live="polite" hidden></pre>
+  </section>`;
+
+  const historyCard = `<section id="history-card" class="card history" aria-labelledby="history-title">
+    <div class="card-heading"><span class="section-icon">${icon.radio}</span><h2 id="history-title">Actividad en vivo</h2></div>
+    <p id="activity-status" class="section-description">Listo para trabajar</p>
+    <ul id="activity"><li><span>Companion listo</span><span>Inicio</span></li></ul>
+  </section>`;
+
+  const savingsCard = `<section id="savings-card" class="card savings" aria-labelledby="savings-title">
+    <div class="card-heading"><span class="section-icon">${icon.wallet}</span><h2 id="savings-title">Detalles de ahorro</h2></div>
+    ${savingsBlock}
+  </section>`;
+
+  const dialogs = `
     <dialog id="editor-dialog"><form method="dialog" class="dialog-close"><button class="icon-button" aria-label="Cerrar">${icon.x}</button></form>
       <h2>Conecta tu editor</h2><p>Agrega esta URL y tu clave al configurar un proveedor compatible con OpenAI.</p>
       <label>URL base<input id="editor-url" readonly></label>
@@ -627,6 +741,75 @@ function launch() {
         <button class="primary" type="submit">Conectar</button><p id="settings-error" class="error" role="status"></p>
       </form>
     </dialog>`;
+
+  if (native) {
+    app.innerHTML = `
+      <div id="popover-shell" class="popover-shell">
+        <svg id="popover-caret-bar" class="popover-caret-bar" width="396" height="12" viewBox="0 0 396 12" aria-hidden="true">
+          <g id="popover-caret-group" transform="translate(187, 0)">
+            <path d="M0.5 12 L11 1.5 L21.5 12 Z" fill="#191c1c" />
+            <path d="M0.5 11.2 L11 1.5 L21.5 11.2" fill="none" stroke="#343838" stroke-width="1" stroke-linejoin="round" />
+          </g>
+        </svg>
+        <div id="popover-panel" class="popover-panel" data-anchored="true">
+          <header class="site-header">
+            <div class="brand">
+              <span class="brand-mark">${icon.zap}</span>
+              <span>Refill<span>MX</span></span>
+              <span id="live" class="live" title="Sin conexión" aria-label="Sin conexión"><i aria-hidden="true"></i><span id="live-text">Sin conexión</span></span>
+            </div>
+            <nav class="header-controls" aria-label="Sesión">
+              <button id="integration" class="secondary header-chip" type="button" aria-label="Conectar editor" title="Conectar editor" hidden>${icon.code}<span>Editor</span></button>
+              <button id="audio-toggle" class="icon-button" type="button" data-icon-only="true" aria-pressed="false" aria-label="Silenciar" title="Silenciar">
+                <span class="audio-on">${icon.volumeOn}</span>
+                <span class="audio-off" hidden>${icon.volumeOff}</span>
+              </button>
+              <button id="native-settings" class="icon-button" type="button" aria-label="Configuración" title="Configuración">${icon.settings}</button>
+              <button id="hide-window" class="icon-button" type="button" aria-label="Ocultar panel" title="Ocultar panel">${icon.x}</button>
+            </nav>
+          </header>
+          <main class="shell">
+            <div class="dashboard">
+              ${companionCard}
+              ${checkoutCard}
+              ${historyCard}
+              ${savingsCard}
+              ${consoleCard}
+            </div>
+          </main>
+        </div>
+      </div>
+      ${dialogs}`;
+  } else {
+    app.innerHTML = `
+      <header class="site-header" data-tauri-drag-region>
+        <div class="brand"><span class="brand-mark">${icon.zap}</span><span>Refill<span>MX</span></span></div>
+        <nav class="header-controls" aria-label="Sesión">
+          <button id="audio-toggle" class="secondary" type="button" aria-pressed="false">Silenciar</button>
+          <span id="live" class="live"><i></i><span id="live-text">Sin conexión</span></span>
+          <button id="integration" class="secondary" type="button" hidden>${icon.code} Conectar editor</button>
+          <button id="start-session" class="secondary" type="button">Iniciar demo</button>
+          <button id="native-settings" class="icon-button" type="button" aria-label="Configuración" hidden>${icon.settings}</button>
+          <button id="hide-window" class="icon-button" type="button" aria-label="Ocultar ventana" hidden>${icon.x}</button>
+        </nav>
+      </header>
+      <main class="shell">
+        <section class="intro">
+          <div><h1>Que no se corte el hilo<span>.</span></h1>
+          <p>Créditos de IA en pesos mexicanos para tu editor. Recarga con CoDi y sigue donde te quedaste.</p></div>
+          <span id="session-label" class="session-label">Demo pública</span>
+        </section>
+        <div class="dashboard">
+          ${companionCard}
+          ${checkoutCard}
+          ${consoleCard}
+          ${historyCard}
+        </div>
+        <footer><span>RefillMX</span> · Integrado con CoDi a través del API de pey</footer>
+      </main>
+      ${dialogs}`;
+  }
+
   initAudio(el<HTMLButtonElement>("audio-toggle"));
   setStatus("IDLE");
   renderCheckout();
@@ -646,8 +829,42 @@ function launch() {
   el("start-session").addEventListener("click", async () => {
     if (connecting) return;
     connecting = true;
-    try { await ensureSession(); } catch (error) { say("prompt-error", humanError(error)); }
-    finally { connecting = false; }
+    setHeroError("");
+    try { await ensureSession(); } catch (error) {
+      const message = humanError(error);
+      say("prompt-error", message);
+      setHeroError(message);
+    } finally { connecting = false; }
+  });
+  document.getElementById("primary-action")?.addEventListener("click", () => {
+    const intent = document.getElementById("primary-action")?.dataset.intent;
+    if (intent === "view-charge") {
+      const chargeEl = el("charge");
+      chargeEl.scrollIntoView(scrollOptions());
+      const link = el<HTMLAnchorElement>("share-link");
+      if (!link.hidden) link.focus();
+      return;
+    }
+    if (intent === "recharge-now") {
+      const phoneInput = el<HTMLInputElement>("phone");
+      if (method === "push" && !/^\d{10}$/.test(phoneInput.value.replaceAll(/\s/g, ""))) {
+        el("checkout-card").scrollIntoView(scrollOptions());
+        phoneInput.focus();
+        say("checkout-error", "Escribe un celular de 10 dígitos.");
+        return;
+      }
+      void createCharge(method, amount, true);
+      return;
+    }
+    if (intent === "connect-editor") {
+      el<HTMLInputElement>("editor-url").value = endpoint("/v1");
+      el<HTMLInputElement>("editor-key").value = key;
+      say("copy-status", "");
+      openDialog("editor-dialog", "copy-config");
+      return;
+    }
+    el("checkout-card").scrollIntoView(scrollOptions());
+    document.querySelector<HTMLButtonElement>('[data-amount][aria-pressed="true"]')?.focus();
   });
   el("create-charge").addEventListener("click", () => void createCharge());
   const routing = el<HTMLSelectElement>("routing");
@@ -684,7 +901,7 @@ function launch() {
     el<HTMLInputElement>("editor-url").value = endpoint("/v1");
     el<HTMLInputElement>("editor-key").value = key;
     say("copy-status", "");
-    el<HTMLDialogElement>("editor-dialog").showModal();
+    openDialog("editor-dialog", "copy-config");
   });
   el("copy-config").addEventListener("click", async () => {
     try {
@@ -697,13 +914,24 @@ function launch() {
   });
   el("native-settings").addEventListener("click", () => {
     el<HTMLInputElement>("server-url").value = base;
-    el<HTMLDialogElement>("settings-dialog").showModal();
+    el<HTMLInputElement>("server-key").value = key;
+    say("settings-error", "");
+    openDialog("settings-dialog", "server-url");
   });
+  for (const dialogId of ["editor-dialog", "settings-dialog"] as const) {
+    el<HTMLDialogElement>(dialogId).addEventListener("close", () => {
+      if (lastDialogTrigger?.isConnected) lastDialogTrigger.focus();
+      lastDialogTrigger = null;
+    });
+  }
   el("connect-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     try {
-      const value = new URL(el<HTMLInputElement>("server-url").value);
-      if (value.protocol !== "https:" || value.username || value.password) throw new Error("Escribe una URL HTTPS válida.");
+      const value = new URL(el<HTMLInputElement>("server-url").value.trim());
+      const loopback = value.hostname === "127.0.0.1" || value.hostname === "localhost" || value.hostname === "[::1]";
+      if ((value.protocol !== "https:" && !(loopback && value.protocol === "http:")) || value.username || value.password) {
+        throw new Error("Escribe una URL HTTPS válida.");
+      }
       viewer?.abort();
       account = undefined;
       el("fund-share").hidden = true;
@@ -718,14 +946,18 @@ function launch() {
   });
   if (base) {
     void loadModels().catch(() => say("pricing", "El catálogo se cargará al conectar el gateway."));
-    if (key) void connectAccount().catch((error) => say("prompt-error", humanError(error)));
+    if (key) void connectAccount().catch((error) => {
+      const message = humanError(error);
+      say("prompt-error", message);
+      setHeroError(message);
+    });
   }
   void setupNative(() => {
     amount = 20;
     method = "qr";
     renderCheckout();
-    void createCharge();
-  }).catch(() => undefined);
+    void createCharge("qr", 20, true);
+  }, applyAnchor).catch(() => undefined);
 }
 
 const checkoutId = location.pathname.match(/^\/pay\/([^/]+)$/)?.[1];

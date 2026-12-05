@@ -3,5 +3,5 @@
   "identifier": "main",
   "description": "Controls for the RefillMX companion window and its native notifications",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-hide", "core:window:allow-start-dragging", "notification:default"]
+  "permissions": ["core:default", "core:window:allow-hide", "core:window:allow-set-focus", "notification:default"]
 }

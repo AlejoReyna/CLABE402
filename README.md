@@ -15,6 +15,12 @@ pnpm dev
 
 Abre `http://127.0.0.1:5173`. Ejecuta `pnpm --filter desktop tauri dev` para el companion o `pnpm --filter desktop tauri build` para generar el instalador del equipo. En el companion, conecta la URL pública HTTPS y copia la clave de la sesión de la demo. La bandeja permite abrir u ocultar la ventana y generar un QR de $20 MXN.
 
+## Probar el companion en Windows
+
+En GitHub, ejecuta **Actions → Build RefillMX desktop → Run workflow** en la rama que quieres probar. Descarga el artefacto del job `windows-latest` y abre el instalador `.msi` o `-setup.exe`. El workflow compila el cliente de escritorio sin credenciales de Pey, Moonshot ni PostgreSQL.
+
+En la app instalada, abre Kubo desde la bandeja de Windows y abre **Configuración**. Usa la URL pública HTTPS de RefillMX y una clave de sesión de la demo. Para compilar directamente en la PC, instala los [requisitos de Tauri para Windows](https://v2.tauri.app/start/prerequisites/#windows) y ejecuta `pnpm install --frozen-lockfile` seguido de `pnpm --filter desktop tauri build --bundles nsis`.
+
 ## Despliegue en Lightsail
 
 Usa la región asignada al proyecto en AWS Settings. El [Dockerfile](Dockerfile) empaqueta API y UI en un contenedor, aplica las migraciones al iniciar y expone `/health` en el puerto 8787. Lightsail termina HTTPS en su endpoint público.

@@ -13,8 +13,18 @@ function enableAudio() {
 export function initAudio(button: HTMLButtonElement) {
   try { muted = localStorage.getItem(storageKey) === "true"; } catch { /* Conserva la preferencia en memoria. */ }
   const render = () => {
+    const label = muted ? "Activar sonido" : "Silenciar";
     button.setAttribute("aria-pressed", String(muted));
-    button.textContent = muted ? "Activar sonido" : "Silenciar";
+    button.setAttribute("aria-label", label);
+    if (button.dataset.iconOnly === "true") {
+      button.title = label;
+      const on = button.querySelector<HTMLElement>(".audio-on");
+      const off = button.querySelector<HTMLElement>(".audio-off");
+      if (on) on.hidden = muted;
+      if (off) off.hidden = !muted;
+    } else {
+      button.textContent = label;
+    }
   };
   button.addEventListener("click", () => {
     muted = !muted;

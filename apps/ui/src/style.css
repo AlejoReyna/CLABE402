@@ -116,12 +116,87 @@ dialog p { margin: .6rem 0 .85rem; color: var(--muted); }
 dialog label, dialog form .primary { margin-top: .65rem; }
 .dialog-close { float: right; }
 .public-payment { padding: 1.8rem; text-align: center; display: grid; justify-items: center; gap: .8rem; margin: 10vh auto; max-width: 34rem; }
-.native .shell { padding: .8rem; } .native .intro, .native footer { display: none; }
-.native .site-header { padding: .55rem .8rem; } .native .dashboard { grid-template-columns: 1fr; }
+html.native, body.native {
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+  min-width: 0;
+}
+.native #app { height: 100%; }
+.popover-shell { display: flex; flex-direction: column; width: 100%; height: 100%; background: transparent; }
+.popover-caret-bar {
+  display: block; flex: 0 0 auto; width: 100%; height: 12px;
+  margin-bottom: -2px; position: relative; z-index: 2; pointer-events: none;
+}
+.popover-panel {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  background: var(--background); border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+}
+.native .site-header {
+  flex: 0 0 auto; padding: .52rem .75rem; background: #191c1c;
+  border-bottom: 1px solid #2d3131; gap: .5rem; flex-wrap: nowrap;
+}
+.native .brand { font-size: 1.02rem; gap: .45rem; white-space: nowrap; min-width: 0; }
+.native .brand-mark { width: 1.65rem; height: 1.65rem; border-radius: .42rem; }
+.native .brand-mark svg { width: 1rem; height: 1rem; }
+.native .live { gap: 0; margin-left: .1rem; }
+.native .live i { width: .48rem; height: .48rem; }
+.native #live-text {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap;
+}
+.native .header-controls { flex-wrap: nowrap; gap: .34rem; flex: 0 0 auto; }
+.native .header-controls .icon-button { width: 1.9rem; height: 1.9rem; padding: 0; border-radius: .48rem; }
+.native .header-controls .icon-button svg { width: 1rem; height: 1rem; }
+.native .header-chip { padding: .34rem .58rem; font-size: .8rem; gap: .32rem; white-space: nowrap; border-radius: .48rem; }
+.native .header-chip svg { width: .92rem; height: .92rem; }
+.native .shell {
+  flex: 1 1 auto; min-height: 0; max-width: none; width: 100%; margin: 0;
+  padding: .72rem .75rem .9rem; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-width: thin; scrollbar-color: #3a3f3f transparent;
+}
+.native .shell::-webkit-scrollbar { width: 6px; }
+.native .shell::-webkit-scrollbar-thumb { background: #3a3f3f; border-radius: 999px; }
+.native .shell::-webkit-scrollbar-track { background: transparent; }
+.native .dashboard { grid-template-columns: 1fr; gap: .7rem; }
+.native .card { padding: .85rem; border-radius: .88rem; }
 .native .companion, .native .checkout { min-height: auto; }
-.native .companion { padding: .8rem; }
-.native .live { display: none; }
-.native #integration { width: auto; }
+.native .companion { padding: .82rem .85rem .9rem; }
+.native .hero-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+.native .hero-top h2 { font-size: 1rem; }
+.native .hero-top .section-icon { width: 1.7rem; height: 1.7rem; border-radius: .45rem; }
+.native .hero-top .section-icon svg { width: .95rem; height: .95rem; }
+.native .kubo-stage { min-height: 8.1rem; margin-top: .35rem; }
+.native .kubo-stage img { width: 6.9rem; height: auto; }
+.native .orbit { width: 10rem; height: 5.7rem; }
+.native .orbit-two { width: 13.2rem; height: 7.4rem; }
+.native .companion-status { margin-bottom: .7rem; }
+.native .companion-status strong { font-size: 1.02rem; }
+.native .companion-status p { min-height: 2.3em; font-size: .84rem; }
+.native .balance-box { padding: .65rem .8rem; }
+.native .balance-box strong { font-size: 1.62rem; }
+.native .hero-actions { margin-top: .72rem; display: grid; gap: .45rem; }
+.native .hero-actions .primary { padding: .66rem .75rem; font-size: .95rem; }
+.native a, .native button, .native input, .native textarea, .native select { outline-offset: 2px; }
+.native .session-label { overflow: hidden; text-overflow: ellipsis; max-width: 11.5rem; }
+.native .codi-savings { margin-top: .55rem; font-size: .84rem; }
+.native dialog {
+  border-radius: .95rem;
+  max-width: calc(100% - 1.5rem);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.72);
+}
+.native dialog::backdrop { background: transparent; }
+.popover-panel { position: relative; }
+.popover-shell:has(~ dialog[open]) .popover-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.62);
+  z-index: 20;
+  pointer-events: none;
+}
 @media (max-width: 650px) {
   .shell { padding-top: 1.6rem; }
   .dashboard { grid-template-columns: 1fr; gap: .7rem; }
@@ -129,7 +204,9 @@ dialog label, dialog form .primary { margin-top: .65rem; }
   .companion, .checkout { min-height: auto; }
 }
 @media (max-width: 380px) { .header-controls > .live { display: none; } }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
 
 .fund-payment { width: min(100% - 2rem, 32rem); margin-inline: auto; }
 .fund-payment form { display: grid; gap: .8rem; text-align: left; }
