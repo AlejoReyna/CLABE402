@@ -3,13 +3,13 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
-import type { Account, Charge, DomainEvent, FundDetails, Usage } from "@refillmx/shared";
+import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, Usage } from "@refillmx/shared";
 import { money } from "../domain/money.js";
 import type { ChargeStore, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-type AccountRow = { id: string; handle: string; balance_micros: string; low_balance_micros: string };
+type AccountRow = { id: string; handle: string; balance_micros: string; low_balance_micros: string; routing_mode: RoutingMode };
 type ChargeRow = {
   id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
   method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
@@ -66,7 +66,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
   }
 
   async health() {
-    await this.db.execute(sql`SELECT 1 FROM schema_migrations WHERE name = '002_funding.sql'`)
+    await this.db.execute(sql`SELECT 1 FROM schema_migrations WHERE name = '003_routing.sql'`)
       .then(({ rowCount }) => { if (!rowCount) throw new Error("Missing migration"); });
   }
 
@@ -104,6 +104,16 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
     return Boolean(row);
   }
 
+  async routingMode(account: string) {
+    const { rows: [row] } = await this.db.execute<Pick<AccountRow, "routing_mode">>(sql`
+      SELECT routing_mode FROM accounts WHERE id = ${account}`);
+    return row?.routing_mode ?? "manual";
+  }
+
+  async updateRouting(account: string, mode: RoutingMode) {
+    await this.db.execute(sql`UPDATE accounts SET routing_mode = ${mode} WHERE id = ${account}`);
+  }
+
   async snapshot(account: string): Promise<Account> {
     return this.db.transaction(async (tx) => {
       const row = await lock(tx, account);
@@ -116,6 +126,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
         SELECT COALESCE(max(id), 0) AS cursor FROM account_events WHERE account_id = ${account}`);
       return {
         handle: row.handle,
+        routing_mode: row.routing_mode,
         balance_mxn: money(BigInt(row.balance_micros)),
         low_balance_threshold_mxn: money(BigInt(row.low_balance_micros)),
         recent: ledger.map((v) => ({

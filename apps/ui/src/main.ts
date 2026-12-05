@@ -1,7 +1,7 @@
 import "./style.css";
 import QRCode from "qrcode";
 import {
-  accountSchema, chargeSchema, eventSchema, fundHandle, fundInput, modelListSchema, readSse, sessionSchema,
+  accountSchema, chargeSchema, eventSchema, fundHandle, fundInput, modelListSchema, readSse, routingInput, sessionSchema,
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
@@ -126,6 +126,7 @@ function setBalance(value: string) {
 function applyAccount(result: Account) {
   account = result;
   setBalance(result.balance_mxn);
+  showRouting();
   say("session-label", "@" + result.handle);
   const fundLink = el<HTMLAnchorElement>("fund-link");
   fundLink.href = endpoint("/fund/@" + encodeURIComponent(result.handle));
@@ -160,7 +161,18 @@ async function loadModels() {
   modelPricing();
 }
 
+function showRouting() {
+  const mode = account?.routing_mode ?? "manual";
+  el<HTMLSelectElement>("routing").value = mode;
+  el<HTMLSelectElement>("models").disabled = mode === "auto_saver";
+  modelPricing();
+}
+
 function modelPricing() {
+  if (account?.routing_mode === "auto_saver") {
+    say("pricing", "El gateway elige el modelo según cada solicitud.");
+    return;
+  }
   const selected = el<HTMLSelectElement>("models").selectedOptions[0];
   if (!selected?.dataset.input || !selected.dataset.output) return;
   say("pricing", peso(selected.dataset.input) + " entrada · " + peso(selected.dataset.output) + " salida por millón de tokens");
@@ -537,6 +549,8 @@ function launch() {
           <div class="card-heading"><span class="section-icon">${icon.code}</span><h2 id="console-title">Prueba el gateway</h2></div>
           <p class="section-description">Envía una solicitud y sigue el consumo en vivo.</p>
           <form id="playground">
+            <label>Selección de modelo <select id="routing"><option value="manual">Manual</option>
+              <option value="auto_saver">Ahorro automático</option></select></label>
             <label>Modelo <select id="models"><option value="kimi-k2.6">Kimi K2.6</option></select></label>
             <p id="pricing" class="subtle pricing"></p>
             <label for="prompt">Mensaje</label>
@@ -578,6 +592,25 @@ function launch() {
     finally { connecting = false; }
   });
   el("create-charge").addEventListener("click", () => void createCharge());
+  const routing = el<HTMLSelectElement>("routing");
+  routing.addEventListener("change", async () => {
+    const requested = routing.value;
+    routing.disabled = true;
+    say("prompt-error", "");
+    try {
+      await ensureSession();
+      const current = account!;
+      const saved = routingInput.parse(await reply(await fetch(endpoint("/v1/account/routing"), {
+        method: "POST", headers: headers(true), body: JSON.stringify({ routing_mode: requested }),
+      })));
+      if (current === account) current.routing_mode = saved.routing_mode;
+    } catch (error) {
+      say("prompt-error", humanError(error));
+    } finally {
+      routing.disabled = false;
+      showRouting();
+    }
+  });
   el("models").addEventListener("change", modelPricing);
   el("playground").addEventListener("submit", (event) => {
     event.preventDefault();

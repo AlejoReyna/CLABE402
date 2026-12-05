@@ -28,7 +28,7 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export async function fixture() {
+export async function fixture(enableK3 = false) {
   const database = process.env.TEST_DATABASE_URL;
   if (!database) throw new Error("Set TEST_DATABASE_URL to a migrated test database");
   const store = new PostgresStore(database);
@@ -70,7 +70,7 @@ export async function fixture() {
   const upstream = await listen(provider);
   const secret = randomBytes(32).toString("base64");
   const signer = new Webhook(secret);
-  const models = catalog(19_770_000n, 1_200_000n);
+  const models = catalog(19_770_000n, 1_200_000n, enableK3);
   const charges = new Charges(store, new PeyHttp(upstream.url, "fixture-only", "https://refill.example"), secret);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
   const gateway = new ChatGateway(store, llm, async (account) =>

@@ -25,8 +25,12 @@ export const fundInput = z.object({
   ...chargeFields, handle: fundHandle, supporter_name: supporterText, supporter_note: supporterText,
 }).strict().refine(hasPushPhone);
 export type FundDetails = Pick<z.infer<typeof fundInput>, "supporter_name" | "supporter_note">;
+export const routingModeSchema = z.enum(["manual", "auto_saver"]);
+export const routingInput = z.object({ routing_mode: routingModeSchema }).strict();
+export type RoutingMode = z.infer<typeof routingModeSchema>;
 export const accountSchema = z.object({
   handle: z.string(),
+  routing_mode: routingModeSchema.default("manual"),
   balance_mxn: moneySchema,
   low_balance_threshold_mxn: moneySchema,
   recent: z.array(z.object({

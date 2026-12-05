@@ -3,13 +3,14 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { chargeInput, fundHandle, fundInput, threadInput } from "@refillmx/shared";
+import { chargeInput, fundHandle, fundInput, routingInput, threadInput } from "@refillmx/shared";
 import type { PostgresStore } from "../adapters/postgres.js";
 import type { Charges } from "../application/charges.js";
 import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
 import { chatInput } from "../domain/chat.js";
+import { modelRoutingStrategy } from "../domain/model-routing.js";
 import type { catalog } from "../domain/catalog.js";
 
 type Deps = {
@@ -125,6 +126,14 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
   });
 
   authenticated.get("/account/balance", async (c) => c.json(await store.snapshot(c.get("account"))));
+  authenticated.post("/account/routing", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("routing:" + account, 30)) return limit();
+    const input = routingInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_routing", "Elige un modo de selección de modelo válido.");
+    await store.updateRouting(account, input.data.routing_mode);
+    return c.json(input.data);
+  });
   authenticated.post("/chat/completions", async (c) => {
     const account = c.get("account");
     if (!await store.rate("chat:" + account, 60)) return limit();
@@ -132,7 +141,10 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
     if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, mensajes y opciones.", {
       fields: input.error.issues.map((issue) => issue.path.join(".")),
     });
-    const model = models.find((m) => m.public.id === input.data.model);
+    const mode = await store.routingMode(account);
+    const strategy = modelRoutingStrategy(mode, models.some((m) => m.public.id === "kimi-k3"));
+    const selected = strategy.select(input.data);
+    const model = models.find((m) => m.public.id === selected);
     if (!model) return apiError(404, "model_not_found", "El modelo no existe en este catálogo.");
     return chat.run(account, model, input.data);
   });
