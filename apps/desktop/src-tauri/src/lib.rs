@@ -114,18 +114,18 @@ pub fn run() {
                     MenuItem::with_id(app, "recharge", "Recargar $20 MXN", true, None::<&str>)?;
                 let quit = MenuItem::with_id(app, "quit", "Salir", true, None::<&str>)?;
                 let menu = Menu::with_items(app, &[&toggle, &switch_view, &recharge, &quit])?;
+                let builder = TrayIconBuilder::new();
                 // macOS: monochrome template glyph so the menu bar tints it white/black with the theme.
                 #[cfg(target_os = "macos")]
-                let icon = tauri::include_image!("icons/tray-template.png");
+                let builder =
+                    builder.icon_templated(tauri::include_image!("icons/tray-template.png"));
                 #[cfg(not(target_os = "macos"))]
-                let icon = app
-                    .default_window_icon()
-                    .cloned()
-                    .ok_or("Missing RefillMX icon")?;
-
-                let builder = TrayIconBuilder::new()
-                    .icon(icon)
-                    .icon_as_template(cfg!(target_os = "macos"))
+                let builder = builder.icon(
+                    app.default_window_icon()
+                        .cloned()
+                        .ok_or("Missing RefillMX icon")?,
+                );
+                let builder = builder
                     .tooltip("RefillMX")
                     .menu(&menu)
                     .show_menu_on_left_click(false)
