@@ -6,7 +6,7 @@ import { catalog } from "../src/domain/catalog.js";
 import { money, quote } from "../src/domain/money.js";
 import { fixture } from "./fixture.js";
 
-const chat = { model: "kimi-k2.6", messages: [{ role: "user" as const, content: "Hola" }], max_tokens: 256 };
+const chat = { model: "qwen3.6-35b-a3b", messages: [{ role: "user" as const, content: "Hola" }], max_tokens: 256 };
 const opts = { skip: !process.env.TEST_DATABASE_URL, timeout: 12_000 };
 
 test("V-03 official OpenAI client, models and metered JSON/SSE", opts, async (t) => {
@@ -15,7 +15,7 @@ test("V-03 official OpenAI client, models and metered JSON/SSE", opts, async (t)
   const user = await f.session();
   await f.seed(user.id, 1_000_000n);
   const models = await user.client.models.list();
-  assert.deepEqual(models.data.map((model) => model.id), ["kimi-k2.6"]);
+  assert.deepEqual(models.data.map((model) => model.id), ["qwen3.6-35b-a3b"]);
   const result = await user.client.chat.completions.create(chat);
   assert.equal(result.model, chat.model);
   assert.equal(result.usage?.prompt_tokens, 220);
@@ -30,12 +30,25 @@ test("V-03 official OpenAI client, models and metered JSON/SSE", opts, async (t)
   assert.equal(content, "Listo desde el gateway.");
   assert.equal(tokens, 100);
   assert.deepEqual(f.state.upstreamBody.stream_options, { include_usage: true });
-  assert.deepEqual(f.state.upstreamBody.thinking, { type: "disabled" });
-  assert.equal(f.state.upstreamBody.model, "kimi-k2.6");
+  assert.equal(f.state.upstreamBody.model, "Qwen/Qwen3.6-35B-A3B-FP8");
+  assert.deepEqual(f.state.upstreamBody.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(f.state.upstreamBody.reasoning_effort, undefined);
   const { rows } = await f.store.pool.query<{ count: number }>(
     "SELECT count(*)::int AS count FROM usage_logs WHERE account_id = $1 AND completion_tokens = 100", [user.id]);
   assert.equal(rows[0]?.count, 2);
-  assert.equal((await user.snapshot()).balance_mxn, "0.971104");
+  const expectedCost = quote(catalog(19_770_000n, 1_200_000n)[0]!.price, 220, 100, 19_770_000n, 1_200_000n).mxn;
+  assert.equal((await user.snapshot()).balance_mxn, money(1_000_000n - expectedCost * 2n));
+});
+
+test("thinking is off unless the client asks for medium+ reasoning_effort", opts, async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const user = await f.session();
+  await f.seed(user.id, 1_000_000n);
+  for (const [effort, thinking] of [["low", false], ["none", false], ["high", true]] as const) {
+    await user.client.chat.completions.create({ ...chat, reasoning_effort: effort } as typeof chat);
+    assert.deepEqual(f.state.upstreamBody.chat_template_kwargs, { enable_thinking: thinking });
+  }
 });
 
 test("V-04 returns 402 and a QR at $0.05 without calling upstream", opts, async (t) => {
@@ -192,7 +205,8 @@ test("V-14 upstream timeout leaves the wallet intact and missing SSE usage bills
   await f.seed(user.id, 1_000_000n);
   f.state.timeout = true;
   await assert.rejects(user.client.chat.completions.create(chat), (error: unknown) =>
-    (error as { status: number }).status === 504);
+    (error as { status: number; code?: string }).status === 503 &&
+    (error as { code?: string }).code === "gpu_warming_up");
   assert.equal((await user.snapshot()).balance_mxn, "1.000000");
   assert.equal((await user.snapshot()).recent.length, 1);
   f.state.timeout = false;

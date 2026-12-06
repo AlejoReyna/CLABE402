@@ -1,10 +1,16 @@
 # RefillMX
 
-Créditos de IA en MXN para editores y clientes compatibles con OpenAI. Cuando falta saldo, Kubo muestra una recarga CoDi, recibe la confirmación y permite continuar con la misma clave.
+Servicio de créditos de cómputo en pesos mexicanos (MXN) sobre inferencia propia de un modelo de pesos abiertos con licencia **Apache 2.0** (`Qwen/Qwen3.6-35B-A3B-FP8` servido con **vLLM** en **Modal**), expuesto mediante una API compatible con OpenAI para editores y agentes. Cuando falta saldo, Kubo muestra una recarga CoDi (integrada a través del API de pey), recibe la confirmación firmada y permite continuar con la misma clave.
+
+## Inferencia propia en Modal (vLLM)
+
+La inferencia corre en nuestra propia infraestructura GPU en Modal usando vLLM y pesos abiertos bajo licencia Apache 2.0. Consulta [infra/modal/README.md](infra/modal/README.md) para crear el secreto `VLLM_API_KEY`, desplegar `infra/modal/vllm_server.py` y conectar `UPSTREAM_LLM_BASE_URL`, `UPSTREAM_LLM_API_KEY`, `UPSTREAM_MODEL_ID` y `UPSTREAM_TIMEOUT_MS=180000`.
+
+El catálogo activo expone `qwen3.6-35b-a3b` mapeado a `UPSTREAM_MODEL_ID` con tarifa transparente en MXN (referencia configurable de USD 0.40 por millón de tokens de entrada y USD 1.20 por millón de salida, multiplicada por `USD_TO_MXN_RATE` y `MARKUP_MULTIPLIER`). Para eliminar fricción por arranque en frío (*cold start*), la demo web y Kubo disparan automáticamente `POST /v1/warmup` en segundo plano al abrirse, y si la GPU aún está encendiendo el gateway libera la reserva ($0.00 MXN cobrados) y responde `503` (`gpu_warming_up`).
 
 ## Desarrollo local
 
-Requiere Node.js 22+, pnpm 10 y PostgreSQL 16. Crea una base de datos vacía y copia `env.example` a `.env`. La integración en ejecución usa Pey y el proveedor de modelos configurados. Las pruebas automatizadas proporcionan sus propios servicios aislados.
+Requiere Node.js 22+, pnpm 10 y PostgreSQL 16. Crea una base de datos vacía y copia `env.example` a `.env`. La integración en ejecución usa pey y tu endpoint de inferencia vLLM en Modal. Las pruebas automatizadas proporcionan sus propios servicios aislados.
 
 ```bash
 pnpm install --frozen-lockfile
@@ -17,7 +23,7 @@ Abre `http://127.0.0.1:5173`. Ejecuta `pnpm --filter desktop tauri dev` para el 
 
 ## Probar el companion en Windows
 
-En GitHub, ejecuta **Actions → Release desktop → Run workflow** en la rama que quieres probar. Descarga el artefacto del job `windows-latest` y abre el instalador `.msi` o `-setup.exe`. El workflow compila el cliente de escritorio sin credenciales de Pey, Moonshot ni PostgreSQL.
+En GitHub, ejecuta **Actions → Release desktop → Run workflow** en la rama que quieres probar. Descarga el artefacto del job `windows-latest` y abre el instalador `.msi` o `-setup.exe`. El workflow compila el cliente de escritorio sin credenciales de pey, Modal ni PostgreSQL.
 
 En la app instalada, abre Kubo desde la bandeja de Windows y abre **Configuración**. Usa la URL pública HTTPS de RefillMX y una clave de sesión de la demo. Para compilar directamente en la PC, instala los [requisitos de Tauri para Windows](https://v2.tauri.app/start/prerequisites/#windows) y ejecuta `pnpm install --frozen-lockfile` seguido de `pnpm --filter desktop tauri build --bundles nsis`.
 
@@ -34,11 +40,9 @@ node scripts/push-lightsail.mjs "$REGION" refillmx:lightsail
 node --env-file=.env.production scripts/deploy-lightsail.mjs "$REGION" "$IMAGE_REF"
 ```
 
-Espera a que el servicio esté `READY` antes de subir la imagen. El script de subida pasa al plugin la sesión temporal de AWS y el socket del contexto de Docker activo. Usa la referencia versionada del registro de Lightsail como `IMAGE_REF`. En el archivo ignorado `.env.production`, configura `DATABASE_URL` para un PostgreSQL 16 accesible desde el contenedor, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET` y `UPSTREAM_LLM_API_KEY`. Para la base privada de Lightsail, usa los parámetros `sslmode=verify-full&sslrootcert=/app/ca/aws-rds-global.pem` en la URL. Restringe el acceso a la configuración del despliegue en Lightsail, que almacena estas variables. El script de despliegue obtiene `PUBLIC_ORIGIN` directamente de AWS y valida el catálogo con `GET https://api.moonshot.ai/v1/models` antes de publicar.
+Espera a que el servicio esté `READY` antes de subir la imagen. El script de subida pasa al plugin la sesión temporal de AWS y el socket del contexto de Docker activo. Usa la referencia versionada del registro de Lightsail como `IMAGE_REF`. En el archivo ignorado `.env.production`, configura `DATABASE_URL` para un PostgreSQL 16 accesible desde el contenedor, `PEY_API_KEY`, `PEY_WEBHOOK_SECRET`, `UPSTREAM_LLM_BASE_URL`, `UPSTREAM_LLM_API_KEY`, `UPSTREAM_MODEL_ID` y `UPSTREAM_TIMEOUT_MS=180000`. Para la base privada de Lightsail, usa los parámetros `sslmode=verify-full&sslrootcert=/app/ca/aws-rds-global.pem` en la URL. Restringe el acceso a la configuración del despliegue en Lightsail, que almacena estas variables. El script de despliegue obtiene `PUBLIC_ORIGIN` directamente de AWS y sondea `GET ${UPSTREAM_LLM_BASE_URL}/models` antes de publicar.
 
-El gateway usa Moonshot AI directamente. Publica `kimi-k2.6` a USD 0.95 por millón de tokens de entrada y USD 4.00 por millón de salida, antes de convertir a MXN y aplicar el margen. `MOONSHOT_K3_ENABLED=1` habilita `kimi-k3` a USD 3.00 y USD 15.00 respectivamente si la llave puede acceder al modelo.
-
-Para probar con una cuenta receptora autorizada, configura `PEY_BANK_ACCOUNT_ID` con el ULID devuelto por Pey para esa cuenta `ACTIVE`. Usa una llave dedicada que tenga acceso a la cuenta y configura su webhook para el entorno de prueba. El ID se aplica a todos los cobros de ese entorno. Déjalo sin definir para usar la cuenta CoDi vinculada a la llave.
+Para probar con una cuenta receptora autorizada, configura `PEY_BANK_ACCOUNT_ID` con el ULID devuelto por pey para esa cuenta `ACTIVE`. Usa una llave dedicada que tenga acceso a la cuenta y configura su webhook para el entorno de prueba. El ID se aplica a todos los cobros de ese entorno. Déjalo sin definir para usar la cuenta CoDi vinculada a la llave.
 
 1. Verifica que el despliegue esté `ACTIVE` y que `GET /health` responda 200. Abre la demo pública y verifica que Actividad establezca el flujo SSE y reciba su heartbeat a través del endpoint de Lightsail.
 2. En Desarrollador de pey, actualiza el webhook de la clave de **este proyecto** a `<origen de Lightsail>/webhooks/pey`. Verifica los pagos de QR y notificación push en los registros de pey.
@@ -78,11 +82,12 @@ cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 Exporta `TEST_DATABASE_URL` con una base PostgreSQL aislada. Para ejecutar la prueba de navegador, exporta también `TEST_BROWSER` con la ruta del ejecutable de Chrome o Chromium. Con `TEST_SCREENSHOT` puedes guardar una captura de la prueba web. Las pruebas realizan cobros únicamente contra el servicio aislado de pruebas.
 
-Consulta la [especificación](therealmasterprompt.md) y el [material de entrega](docs/ENTREGA.md).
+Consulta la [especificación](therealmasterprompt.md), el [despliegue vLLM en Modal](infra/modal/README.md) y el [material de entrega](docs/ENTREGA.md).
 
 - [Reglas oficiales de Hackatón México](https://hackatonmexico.com/reglas)
 - [API CoDi de pey](https://docs.pey.mx/docs/api/codi-api/)
 - [Webhook firmado](https://docs.pey.mx/docs/webhooks/introduction/)
 - [Registro de cuenta de cobro y credenciales de pey](https://docs.pey.mx/docs/tutorials/getting-started/create-an-api-key/)
 - [Despliegues en Lightsail](https://docs.aws.amazon.com/lightsail/latest/userguide/amazon-lightsail-container-services-deployments.html)
-- [Modelos de Moonshot AI](https://platform.kimi.ai/docs/models)
+- [Documentación de vLLM](https://docs.vllm.ai/)
+- [Documentación de Modal](https://modal.com/docs)

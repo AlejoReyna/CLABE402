@@ -81,9 +81,11 @@ jobs:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PEY_API_KEY: ${{ secrets.PEY_API_KEY }}
           PEY_WEBHOOK_SECRET: ${{ secrets.PEY_WEBHOOK_SECRET }}
+          UPSTREAM_LLM_BASE_URL: ${{ vars.UPSTREAM_LLM_BASE_URL }}
           UPSTREAM_LLM_API_KEY: ${{ secrets.UPSTREAM_LLM_API_KEY }}
+          UPSTREAM_MODEL_ID: ${{ vars.UPSTREAM_MODEL_ID || 'Qwen/Qwen3.6-35B-A3B-FP8' }}
+          UPSTREAM_TIMEOUT_MS: ${{ vars.UPSTREAM_TIMEOUT_MS || '180000' }}
           PEY_BANK_ACCOUNT_ID: ${{ vars.PEY_BANK_ACCOUNT_ID }}
-          MOONSHOT_K3_ENABLED: ${{ vars.MOONSHOT_K3_ENABLED || '0' }}
           MAX_COMPLETION_TOKENS: ${{ vars.MAX_COMPLETION_TOKENS || '2048' }}
           USD_TO_MXN_RATE: ${{ vars.USD_TO_MXN_RATE }}
           MARKUP_MULTIPLIER: ${{ vars.MARKUP_MULTIPLIER }}
