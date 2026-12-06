@@ -33,6 +33,9 @@ const say = (id: string, text: string) => {
   if (target) target.textContent = text;
 };
 
+/** The receipt is kept in code for later; flip to true to render it in the Companion view again. */
+export const SHOW_RECEIPT = false;
+
 export function renderLiveAccount() {
   return `<div class="live-account" id="live-account" data-working="false">
     <div class="live-tiles">
@@ -47,15 +50,19 @@ export function renderLiveAccount() {
         <span class="live-tile-sub" id="live-autonomy-sub">Se calcula con tu uso</span>
       </div>
     </div>
-    <div class="ticket" id="ticket" role="group" aria-labelledby="ticket-title" data-empty="true">
+    ${SHOW_RECEIPT ? renderReceipt() : ""}
+  </div>`;
+}
+
+function renderReceipt() {
+  return `<div class="ticket" id="ticket" role="group" aria-labelledby="ticket-title" data-empty="true">
       <div class="ticket-head"><span id="ticket-title">${icon.receipt}<span>Último recibo</span></span><span id="ticket-time">--:--</span></div>
       <dl class="ticket-lines">
         <div><dt>Modelo</dt><dd id="ticket-model">—</dd></div>
         <div><dt>Tokens</dt><dd id="ticket-tokens">—</dd></div>
         <div class="ticket-total"><dt>Total</dt><dd id="ticket-cost">—</dd></div>
       </dl>
-    </div>
-  </div>`;
+    </div>`;
 }
 
 /** Requests left at the recent average cost; null until there is history. */
@@ -86,21 +93,21 @@ function paintAutonomy() {
 }
 
 function paintReceipt() {
-  const ticket = document.getElementById("ticket");
-  if (!ticket) return;
-  ticket.dataset.empty = String(!lastReceipt);
   if (!lastReceipt) return;
   const { model, prompt, completion, cost, at } = lastReceipt;
-  say("ticket-time", clock.format(at));
-  say("ticket-model", model ?? "—");
-  say("ticket-tokens", prompt !== undefined && completion !== undefined
-    ? count.format(prompt) + " ent · " + count.format(completion) + " sal" : "—");
-  say("ticket-cost", money.format(cost) + " MXN");
   if (!live.size) {
     say("live-request-label", "Última petición");
     say("live-request-value", money.format(cost));
     say("live-request-sub", model ?? "Cobrada a tu saldo");
   }
+  const ticket = document.getElementById("ticket");
+  if (!ticket) return;
+  ticket.dataset.empty = "false";
+  say("ticket-time", clock.format(at));
+  say("ticket-model", model ?? "—");
+  say("ticket-tokens", prompt !== undefined && completion !== undefined
+    ? count.format(prompt) + " ent · " + count.format(completion) + " sal" : "—");
+  say("ticket-cost", money.format(cost) + " MXN");
 }
 
 function elapsed(since: number) {
