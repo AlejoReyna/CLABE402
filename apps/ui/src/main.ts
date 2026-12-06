@@ -239,7 +239,8 @@ async function showCharge(next: Charge | null, reveal = false): Promise<void> {
   qrImage.hidden = true;
   share.hidden = !next.payment_url || next.status !== "PENDING";
   if (next.payment_url) share.href = next.payment_url;
-  if (native && reveal && (next.status === "PENDING" || next.status === "CREATING")) {
+  const autoReveal = native && reveal && status !== "RECHARGED";
+  if (autoReveal && (next.status === "PENDING" || next.status === "CREATING")) {
     setPanelView("recharge");
   }
   if (next.status !== "PENDING" || !next.qr_payload) return;
@@ -249,7 +250,7 @@ async function showCharge(next: Charge | null, reveal = false): Promise<void> {
     qrImage.src = image;
     qrImage.hidden = false;
     display.dataset.hasQr = "true";
-    if (native && reveal) setPanelView("recharge");
+    if (autoReveal && status !== "RECHARGED") setPanelView("recharge");
   } catch {
     if (revision === renderingQr) say("charge-caption", "No se pudo mostrar el QR. Prueba con CoDi Push.");
   }
@@ -401,34 +402,35 @@ async function ensureSession() {
 }
 
 function handlePaymentRequired402(incomingCharge: Charge | null) {
+  // Only jump on the transition into 402 so repeated 402s don't keep pulling the user away from Companion.
+  const entering = status !== "PAYMENT_PENDING_402";
   setStatus("PAYMENT_PENDING_402");
-  if (native) setPanelView("recharge");
+  if (native && entering) setPanelView("recharge");
   const validIncoming = incomingCharge && (incomingCharge.status === "PENDING" || incomingCharge.status === "CREATING");
   if (validIncoming) {
+    const sameCharge = charge?.id === incomingCharge.id;
+    const shouldReplace = !charge
+      || sameCharge
+      || charge.status !== "PENDING"
+      || (native && !charge.qr_payload && Boolean(incomingCharge.qr_payload));
+    // Leave the user's amount/method selection alone unless the incoming charge is the one we show.
+    if (!shouldReplace) return;
     const incomingAmount = Number(incomingCharge.amount_mxn);
     if (incomingAmount === 0.01 || incomingAmount === 10 || incomingAmount === 20 || incomingAmount === 50) {
       amount = incomingAmount;
     }
     method = incomingCharge.method;
     renderCheckout();
-    const shouldReplace = !charge
-      || charge.id === incomingCharge.id
-      || charge.status !== "PENDING"
-      || (native && !charge.qr_payload && Boolean(incomingCharge.qr_payload));
-    if (shouldReplace) {
-      void showCharge(incomingCharge, true);
-    }
+    void showCharge(incomingCharge, entering || !sameCharge);
     return;
   }
-  if (native) {
-    amount = 20;
-    method = "qr";
-    renderCheckout();
-    const hasPendingQr = charge?.status === "PENDING" && charge.method === "qr" && Boolean(charge.qr_payload);
-    if (!hasPendingQr) {
-      void createCharge("qr", 20, true);
-    }
-  }
+  if (!native || charging) return;
+  const hasPendingQr = charge?.status === "PENDING" && charge.method === "qr" && Boolean(charge.qr_payload);
+  if (hasPendingQr) return;
+  amount = 20;
+  method = "qr";
+  renderCheckout();
+  void createCharge("qr", 20, true);
 }
 
 function receive(event: DomainEvent) {
