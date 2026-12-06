@@ -33,7 +33,8 @@ export class PeyHttp implements PaymentProvider {
   async create(charge: Parameters<PaymentProvider["create"]>[0], concept: string, reference: string, phone?: string) {
     if (charge.method === "link" && !this.origin) throw new Error("Checkout origin unavailable");
     const payload = {
-      amount: Number(charge.amount_mxn),
+      // DEMO_CENT_MODE: pey only collects charged_mxn (0.01); amount_mxn is the nominal package credited later.
+      amount: Number(charge.charged_mxn ?? charge.amount_mxn),
       concept, numRef: reference, expiration: 360,
       bankAccountId: this.bankAccountId,
       metadata: { refill_charge_id: charge.id },

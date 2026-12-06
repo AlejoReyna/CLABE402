@@ -23,8 +23,11 @@ export interface UsageLedger {
   emit(account: string, event: DomainEvent): Promise<void>;
 }
 
+export type ChargeAmount = { nominal: bigint; charged: bigint; demoCent: boolean };
+
 export interface ChargeStore {
-  prepare(account: string, amount: bigint, method: Charge["method"],
+  /** nominal = credited to the ledger; charged = collected by pey (differs only in DEMO_CENT_MODE). */
+  prepare(account: string, amount: ChargeAmount, method: Charge["method"],
     phoneDigest?: string, fund?: FundDetails): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
   getCharge(id: string): Promise<Charge | null>;
   completeCharge(charge: Charge, provider: Awaited<ReturnType<PaymentProvider["create"]>>): Promise<Charge>;
@@ -37,6 +40,7 @@ export interface PaymentLedger {
     deliveryId: string;
     providerId: string;
     method: Charge["method"];
+    /** Amount pey reports as paid; must equal the charge's charged amount. */
     amount: bigint;
     paidAt: Date;
     chargeId?: string;

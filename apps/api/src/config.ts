@@ -32,6 +32,10 @@ const schema = z.object({
   MIN_CHAT_RESERVE_MXN: decimalSetting.default("0.10"),
   // "1" accepts 0.01 MXN self top-ups and shows the $0.01 option in the web demo. Testing only.
   ALLOW_TEST_CENT: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // DEMO_CENT_MODE=1: pey cobra siempre $0.01 por CoDi y el ledger acredita el paquete nominal (10/20/50).
+  // Indicación de soporte de pey (6 dic 2026) mientras la CLABE no esté validada; ver src/domain/demo-cent.ts.
+  // "0" (predeterminado) = cobros reales por el monto completo.
+  DEMO_CENT_MODE: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
   GIFT_EMAIL_LAMBDA_NAME: optionalString,

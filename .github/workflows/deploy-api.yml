@@ -89,6 +89,8 @@ jobs:
           MAX_COMPLETION_TOKENS: ${{ vars.MAX_COMPLETION_TOKENS || '2048' }}
           USD_TO_MXN_RATE: ${{ vars.USD_TO_MXN_RATE }}
           MARKUP_MULTIPLIER: ${{ vars.MARKUP_MULTIPLIER }}
+          # "1" = cobro simbólico de $0.01 con crédito nominal (ver README). Vacío o "0" = cobros reales.
+          DEMO_CENT_MODE: ${{ vars.DEMO_CENT_MODE }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log
