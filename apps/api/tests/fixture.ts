@@ -28,7 +28,7 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export async function fixture(enableSecondary = false, bankAccountId?: string) {
+export async function fixture(enableSecondary = false, bankAccountId?: string, minReservation?: bigint) {
   const database = process.env.TEST_DATABASE_URL;
   if (!database) throw new Error("Set TEST_DATABASE_URL to a migrated test database");
   const store = new PostgresStore(database);
@@ -101,12 +101,12 @@ export async function fixture(enableSecondary = false, bankAccountId?: string) {
     new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
   const gateway = new ChatGateway(store, llm, async (account) =>
-    charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n);
+    charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n, minReservation);
   const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
   const indexPage = serveStatic({ path: ui + "index.html" });
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
-    publicOrigin: "https://refill.example", fundPage: indexPage });
+    publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/", indexPage);

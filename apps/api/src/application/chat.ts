@@ -49,6 +49,7 @@ export class ChatGateway {
     private readonly suggestCharge: (account: string) => Promise<Charge | null>,
     private readonly exchange: bigint,
     private readonly markup: bigint,
+    private readonly minReservation = 100_000n,
   ) {}
 
   async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
@@ -56,7 +57,7 @@ export class ChatGateway {
     const maxTokens = input.max_completion_tokens ?? input.max_tokens ?? Math.min(1024, options.maxCompletionTokens ?? 1024);
     const promptBudget = Buffer.byteLength(JSON.stringify(input)) * 2 + 512;
     const predicted = quote(model.price, promptBudget, maxTokens, this.exchange, this.markup).mxn;
-    const required = predicted > 100_000n ? predicted : 100_000n;
+    const required = predicted > this.minReservation ? predicted : this.minReservation;
     const balance = await this.ledger.reserve(id, account, required);
     if (balance !== null) {
       const charge = await this.suggestCharge(account).catch(() => null);
