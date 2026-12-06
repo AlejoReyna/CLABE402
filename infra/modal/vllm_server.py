@@ -19,6 +19,9 @@ SERVED_MODEL_NAME = os.environ.get("SERVED_MODEL_NAME", MODEL_ID)
 GPU_TYPE = os.environ.get("MODAL_GPU_TYPE", "L40S")
 TOOL_CALL_PARSER = os.environ.get("VLLM_TOOL_CALL_PARSER", "hermes")
 MAX_MODEL_LEN = os.environ.get("VLLM_MAX_MODEL_LEN", "16384")
+# Qwen3.6-35B-A3B is a hybrid (Mamba-style) model: on an L40S only ~222 Mamba
+# cache blocks fit after the weights, so vLLM's default of 256 seqs fails boot.
+MAX_NUM_SEQS = os.environ.get("VLLM_MAX_NUM_SEQS", "64")
 SECRET_NAME = os.environ.get("MODAL_SECRET_NAME", "refillmx-vllm-secret")
 
 VLLM_PORT = 8000
@@ -77,6 +80,7 @@ def serve() -> None:
     served_name = os.environ.get("SERVED_MODEL_NAME", SERVED_MODEL_NAME)
     tool_parser = os.environ.get("VLLM_TOOL_CALL_PARSER", TOOL_CALL_PARSER)
     max_model_len = os.environ.get("VLLM_MAX_MODEL_LEN", MAX_MODEL_LEN)
+    max_num_seqs = os.environ.get("VLLM_MAX_NUM_SEQS", MAX_NUM_SEQS)
 
     cmd = [
         "vllm",
@@ -92,6 +96,8 @@ def serve() -> None:
         api_key,
         "--max-model-len",
         str(max_model_len),
+        "--max-num-seqs",
+        str(max_num_seqs),
         "--enable-auto-tool-choice",
         "--tool-call-parser",
         tool_parser,
