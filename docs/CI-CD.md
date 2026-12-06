@@ -19,7 +19,8 @@ Tres workflows en `.github/workflows/`:
 3. En el mismo environment, agrega estas **variables**:
    - `AWS_REGION` (la región del servicio `refillmx`)
    - `AWS_DEPLOY_ROLE_ARN` (ver la siguiente sección)
-   - Opcionales: `PEY_BANK_ACCOUNT_ID`, `MOONSHOT_K3_ENABLED`, `MAX_COMPLETION_TOKENS`, `USD_TO_MXN_RATE`, `MARKUP_MULTIPLIER`
+   - `UPSTREAM_LLM_BASE_URL` (URL HTTPS `/v1` del servidor vLLM en Modal)
+   - Opcionales: `UPSTREAM_MODEL_ID`, `UPSTREAM_TIMEOUT_MS`, `PEY_BANK_ACCOUNT_ID`, `MAX_COMPLETION_TOKENS`, `USD_TO_MXN_RATE`, `MARKUP_MULTIPLIER`
 
 El workflow nunca escribe los secretos en disco ni en los logs. El script de despliegue los pasa a Lightsail y los quita del entorno de cada llamada a `aws`.
 

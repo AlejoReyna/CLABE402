@@ -12,7 +12,7 @@ test("thread hook totals exact settled usage for the requested account and sessi
     const other = await f.session();
     const session = randomUUID();
     const unrelated = randomUUID();
-    const input = { model: "kimi-k2.6", messages: [{ role: "user" as const, content: "Hola" }] };
+    const input = { model: "qwen3.6-35b-a3b", messages: [{ role: "user" as const, content: "Hola" }] };
     const run = (client: typeof account.client, id: string) =>
       client.chat.completions.create(input, { headers: { "X-RefillMX-Session": id } });
     const started = new Date().toISOString();
@@ -23,7 +23,7 @@ test("thread hook totals exact settled usage for the requested account and sessi
     await run(account.client, session);
     await run(other.client, session);
     f.state.timeout = true;
-    await assert.rejects(run(account.client, session), { status: 504 });
+    await assert.rejects(run(account.client, session), { status: 503 });
 
     const usage = (await f.store.events(account.id, "0")).map(({ payload }) => payload)
       .filter((event) => event.type === "THREAD_DONE");

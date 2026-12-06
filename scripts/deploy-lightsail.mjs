@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const serviceName = "refillmx";
-const moonshotUrl = "https://api.moonshot.ai/v1";
+const defaultModelId = "Qwen/Qwen3.6-35B-A3B-FP8";
 const [region, image] = process.argv.slice(2);
 const secretNames = ["PEY_API_KEY", "PEY_WEBHOOK_SECRET", "DATABASE_URL", "UPSTREAM_LLM_API_KEY"];
 
@@ -25,11 +25,16 @@ async function deploy() {
   }
   const missing = secretNames.filter((name) => !process.env[name]?.trim());
   if (missing.length) throw new Error("Variables sin configurar: " + missing.join(", ") + ".");
-  if (process.env.UPSTREAM_LLM_BASE_URL && process.env.UPSTREAM_LLM_BASE_URL !== moonshotUrl) {
-    throw new Error("UPSTREAM_LLM_BASE_URL debe apuntar a Moonshot AI.");
+  const upstreamUrl = process.env.UPSTREAM_LLM_BASE_URL?.trim().replace(/\/$/, "");
+  if (!upstreamUrl || !upstreamUrl.startsWith("https://")) {
+    throw new Error("UPSTREAM_LLM_BASE_URL debe ser una URL HTTPS válida del servidor vLLM.");
   }
-  const k3 = process.env.MOONSHOT_K3_ENABLED ?? "0";
-  if (!["0", "1"].includes(k3)) throw new Error("MOONSHOT_K3_ENABLED debe ser 0 o 1.");
+  const upstreamModelId = process.env.UPSTREAM_MODEL_ID?.trim() || defaultModelId;
+  const rawTimeout = process.env.UPSTREAM_TIMEOUT_MS?.trim() ?? "180000";
+  const timeoutMs = Number(rawTimeout);
+  if (!/^\d+$/.test(rawTimeout) || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 600_000) {
+    throw new Error("UPSTREAM_TIMEOUT_MS debe ser un entero entre 1000 y 600000.");
+  }
   const rawMaxTokens = process.env.MAX_COMPLETION_TOKENS?.trim() ?? "2048";
   const maxTokens = Number(rawMaxTokens);
   if (!/^\d+$/.test(rawMaxTokens) || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 4096) {
@@ -47,30 +52,41 @@ async function deploy() {
   }
   const publicOrigin = new URL(service.url).origin;
 
-  const response = await fetch(moonshotUrl + "/models", {
-    headers: { Authorization: "Bearer " + process.env.UPSTREAM_LLM_API_KEY },
-    redirect: "error",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (!response.ok) throw new Error("Moonshot rechazó GET /v1/models con HTTP " + response.status + ".");
-  const catalog = await response.json();
-  const expectedModels = k3 === "1" ? ["kimi-k2.6", "kimi-k3"] : ["kimi-k2.6"];
-  if (!Array.isArray(catalog.data) || expectedModels.some((id) => !catalog.data.some((model) => model?.id === id))) {
-    throw new Error("La llave de Moonshot no ofrece todos los modelos configurados: " + expectedModels.join(", ") + ".");
+  try {
+    const response = await fetch(upstreamUrl + "/models", {
+      headers: { Authorization: "Bearer " + process.env.UPSTREAM_LLM_API_KEY },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.ok) {
+      const catalog = await response.json();
+      const hasModel = Array.isArray(catalog.data) && catalog.data.some((model) => model?.id === upstreamModelId);
+      if (hasModel) console.log("Modelo confirmado en vLLM:", upstreamModelId);
+      else console.warn("Aviso: GET /models no listó", upstreamModelId, "(verifica UPSTREAM_MODEL_ID).");
+    } else {
+      console.warn("Aviso: el servidor vLLM respondió HTTP", response.status, "(posible arranque en frío de GPU).");
+    }
+  } catch {
+    console.warn("Aviso: no se recibió respuesta inmediata de GET /models (la GPU dedicada puede estar arrancando).");
   }
-  console.log("Modelos confirmados en Moonshot", expectedModels.join(", "));
 
   const environment = Object.fromEntries(secretNames.map((name) => [name, process.env[name]]));
   Object.assign(environment, {
     PORT: "8787",
     PUBLIC_ORIGIN: publicOrigin,
     PEY_BASE_URL: "https://api.pey.mx",
-    UPSTREAM_LLM_BASE_URL: moonshotUrl,
+    UPSTREAM_LLM_BASE_URL: upstreamUrl,
+    UPSTREAM_MODEL_ID: upstreamModelId,
+    UPSTREAM_TIMEOUT_MS: String(timeoutMs),
     MAX_COMPLETION_TOKENS: String(maxTokens),
-    MOONSHOT_K3_ENABLED: k3,
     ...(bankAccountId ? { PEY_BANK_ACCOUNT_ID: bankAccountId } : {}),
   });
-  for (const name of ["USD_TO_MXN_RATE", "MARKUP_MULTIPLIER"]) {
+  for (const name of [
+    "USD_TO_MXN_RATE", "MARKUP_MULTIPLIER",
+    "UPSTREAM_MODEL_INPUT_USD", "UPSTREAM_MODEL_OUTPUT_USD",
+    "UPSTREAM_SECONDARY_MODEL_ID", "UPSTREAM_SECONDARY_PUBLIC_ID",
+    "UPSTREAM_SECONDARY_INPUT_USD", "UPSTREAM_SECONDARY_OUTPUT_USD",
+  ]) {
     if (process.env[name]) environment[name] = process.env[name];
   }
 

@@ -11,8 +11,8 @@ import { fixture } from "./fixture.js";
 const integration = { skip: !process.env.TEST_DATABASE_URL, timeout: 12_000 };
 const fx = 19_770_000n;
 const markup = 1_200_000n;
-const k2 = catalog(fx, markup)[0]!;
-const input = { model: "kimi-k2.6", messages: [{ role: "user", content: "Hola" }] } satisfies ChatRequest;
+const primaryModel = catalog(fx, markup)[0]!;
+const input = { model: "qwen3.6-35b-a3b", messages: [{ role: "user", content: "Hola" }] } satisfies ChatRequest;
 
 test("signed Push and QR webhooks accept null metadata and credit each payment once", integration, async (t) => {
   const f = await fixture();
@@ -66,14 +66,14 @@ test("settlement debits available credit and records the uncovered amount", inte
   const id = randomUUID();
   assert.equal(await f.store.reserve(id, user.id, 100_000n), null);
   const warn = t.mock.method(console, "warn", () => undefined);
-  await f.store.settle(id, user.id, k2.public.id, { prompt_tokens: 1, completion_tokens: 2000 }, 200_000n, 100n);
+  await f.store.settle(id, user.id, primaryModel.public.id, { prompt_tokens: 1, completion_tokens: 2000 }, 200_000n, 100n);
   const { rows } = await f.store.pool.query(`
     SELECT amount_micros, balance_after_micros, metadata_json->>'deficit_micro_mxn' AS deficit
     FROM ledger_entries WHERE idempotency_key = $1`, ["usage:" + id]);
   assert.deepEqual(rows, [{ amount_micros: "-100000", balance_after_micros: "0", deficit: "100000" }]);
   assert.equal((await user.snapshot()).balance_mxn, money(0n));
   assert.deepEqual(warn.mock.calls[0]?.arguments, [{
-    event: "usage_credit_deficit", request_id: id, model: k2.public.id, deficit_micro_mxn: "100000",
+    event: "usage_credit_deficit", request_id: id, model: primaryModel.public.id, deficit_micro_mxn: "100000",
   }]);
 });
 
@@ -100,7 +100,7 @@ test("canceling a stream aborts upstream and settles the delivered characters", 
     },
   }, async () => null, fx, markup);
   const request = { ...input, stream: true };
-  const response = await gateway.run("account", k2, request);
+  const response = await gateway.run("account", primaryModel, request);
   const reader = response.body!.getReader();
   const first = await reader.read();
   assert.match(new TextDecoder().decode(first.value), /Hola/);
@@ -110,30 +110,33 @@ test("canceling a stream aborts upstream and settles the delivered characters", 
   const completion_tokens = Math.ceil("Holarazón{}".length / 3);
   const [, account, model, usage, cost] = await settlement.promise;
   assert.equal(account, "account");
-  assert.equal(model, "kimi-k2.6");
+  assert.equal(model, "qwen3.6-35b-a3b");
   assert.deepEqual(usage, { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens });
-  assert.equal(cost, quote(k2.price, prompt_tokens, completion_tokens, fx, markup).mxn);
+  assert.equal(cost, quote(primaryModel.price, prompt_tokens, completion_tokens, fx, markup).mxn);
   assert.equal(release.mock.callCount(), 0);
 });
 
-test("auto_saver retries K3's 404 and 429 with K2.6 and bills its rate", integration, async (t) => {
+test("auto_saver retries secondary model's 404 and 429 with primary model and bills its rate", integration, async (t) => {
   const f = await fixture(true);
   t.after(f.close);
   const user = await f.session();
   await f.seed(user.id, 2_000_000n);
   await f.store.updateRouting(user.id, "auto_saver");
-  const cost = quote(k2.price, 220, 100, fx, markup).mxn;
+  const cost = quote(primaryModel.price, 220, 100, fx, markup).mxn;
   for (const status of [404, 429]) {
-    f.state.k3Status = status;
+    f.state.secondaryStatus = status;
     const result = await user.client.chat.completions.create({
       ...input, messages: [{ role: "user", content: "Diseña la arquitectura de este sistema." }],
     });
-    assert.equal(result.model, "kimi-k2.6");
+    assert.equal(result.model, "qwen3.6-35b-a3b");
   }
-  assert.deepEqual(f.state.upstreamModels, ["kimi-k3", "kimi-k2.6", "kimi-k3", "kimi-k2.6"]);
+  assert.deepEqual(f.state.upstreamModels, [
+    "Qwen/Qwen3.6-35B-A3B-Pro", "Qwen/Qwen3.6-35B-A3B-FP8",
+    "Qwen/Qwen3.6-35B-A3B-Pro", "Qwen/Qwen3.6-35B-A3B-FP8",
+  ]);
   assert.equal((await user.snapshot()).balance_mxn, money(2_000_000n - cost * 2n));
   const { rows } = await f.store.pool.query("SELECT model_id, cost_mxn_micros FROM usage_logs WHERE account_id = $1", [user.id]);
-  assert.deepEqual(rows, Array.from({ length: 2 }, () => ({ model_id: "kimi-k2.6", cost_mxn_micros: String(cost) })));
+  assert.deepEqual(rows, Array.from({ length: 2 }, () => ({ model_id: "qwen3.6-35b-a3b", cost_mxn_micros: String(cost) })));
 });
 
 test("completion cap defaults to 2048, honors lower settings and rejects settings over 4096", () => {

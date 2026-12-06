@@ -84,8 +84,8 @@ export class ChatGateway {
       if (!response.ok) {
         await response.body?.cancel();
         await release();
-        return response.status === 504 || response.status === 408
-          ? apiError(504, "upstream_timeout", "El proveedor no respondió a tiempo.")
+        return [502, 503, 504, 408].includes(response.status)
+          ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en ~30-60 segundos.")
           : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
       }
       if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
@@ -101,7 +101,7 @@ export class ChatGateway {
     } catch (error) {
       await release();
       return timeout(error)
-        ? apiError(504, "upstream_timeout", "El proveedor no respondió a tiempo.")
+        ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en ~30-60 segundos.")
         : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
     }
   }

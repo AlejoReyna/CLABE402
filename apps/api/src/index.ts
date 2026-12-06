@@ -14,8 +14,24 @@ import { createApp } from "./http/app.js";
 const settings = config(process.env);
 const store = new PostgresStore(settings.DATABASE_URL);
 const pey = new PeyHttp(settings.PEY_BASE_URL, settings.PEY_API_KEY, settings.PUBLIC_ORIGIN, settings.PEY_BANK_ACCOUNT_ID);
-const upstream = new UpstreamHttp(settings.UPSTREAM_LLM_BASE_URL, settings.UPSTREAM_LLM_API_KEY);
-const models = catalog(settings.fx, settings.markup, settings.MOONSHOT_K3_ENABLED);
+const upstream = new UpstreamHttp(
+  settings.UPSTREAM_LLM_BASE_URL,
+  settings.UPSTREAM_LLM_API_KEY,
+  settings.UPSTREAM_TIMEOUT_MS,
+);
+const models = catalog(settings.fx, settings.markup, {
+  upstreamModelId: settings.UPSTREAM_MODEL_ID,
+  inputUsd: settings.UPSTREAM_MODEL_INPUT_USD,
+  outputUsd: settings.UPSTREAM_MODEL_OUTPUT_USD,
+  ...(settings.UPSTREAM_SECONDARY_MODEL_ID ? {
+    secondaryModel: {
+      id: settings.UPSTREAM_SECONDARY_PUBLIC_ID ?? settings.UPSTREAM_SECONDARY_MODEL_ID,
+      upstream: settings.UPSTREAM_SECONDARY_MODEL_ID,
+      inputUsd: settings.UPSTREAM_SECONDARY_INPUT_USD,
+      outputUsd: settings.UPSTREAM_SECONDARY_OUTPUT_USD,
+    },
+  } : {}),
+});
 const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
@@ -25,7 +41,8 @@ const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
-  store, charges, chat, webhook, models, publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
+  store, charges, chat, webhook, models, warmup: () => upstream.warmup(),
+  publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS,
 });
 app.get("/assets/*", serveStatic({ root: ui }));
