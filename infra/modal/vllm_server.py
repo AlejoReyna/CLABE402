@@ -1,15 +1,25 @@
 """RefillMX dedicated OpenAI-compatible vLLM server on Modal.
 
 Serves an Apache 2.0 open-weights model (default: Qwen/Qwen3.6-35B-A3B-FP8)
-with persistent Hugging Face / vLLM caches, Bearer token authentication via
-Modal Secret (`VLLM_API_KEY`), and a 5-minute scaledown window to preserve
-free GPU credits.
+with persistent Hugging Face / vLLM / FlashInfer caches, Bearer token
+authentication via Modal Secret (`VLLM_API_KEY`), and a 5-minute scaledown
+window to preserve free GPU credits.
+
+Cold-start levers (read at deploy time from the local environment):
+  MODAL_SCALEDOWN_SECONDS  idle seconds before the GPU scales to zero (default 300).
+  MODAL_MIN_CONTAINERS     containers kept warm even when idle (default 0).
+                           1 keeps an L40S running 24/7 (~USD 2/h, the USD 30
+                           credit lasts ~15 h): only set it during a demo, then
+                           redeploy with 0.
 """
 
 from __future__ import annotations
 
 import os
 import subprocess
+import threading
+import time
+import urllib.request
 
 import modal
 
@@ -23,9 +33,18 @@ MAX_MODEL_LEN = os.environ.get("VLLM_MAX_MODEL_LEN", "16384")
 # cache blocks fit after the weights, so vLLM's default of 256 seqs fails boot.
 MAX_NUM_SEQS = os.environ.get("VLLM_MAX_NUM_SEQS", "64")
 SECRET_NAME = os.environ.get("MODAL_SECRET_NAME", "refillmx-vllm-secret")
+# Qwen3.6 thinks by default and, without a reasoning parser, its chain of
+# thought lands in `content` and is billed. Thinking is off unless a request
+# sends chat_template_kwargs {"enable_thinking": true}; when it is on, the
+# parser moves it to `reasoning_content`.
+REASONING_PARSER = os.environ.get("VLLM_REASONING_PARSER", "qwen3")
+DEFAULT_CHAT_TEMPLATE_KWARGS = os.environ.get(
+    "VLLM_DEFAULT_CHAT_TEMPLATE_KWARGS", '{"enable_thinking": false}'
+)
 
 VLLM_PORT = 8000
-SCALEDOWN_WINDOW_SECONDS = 300
+SCALEDOWN_WINDOW_SECONDS = int(os.environ.get("MODAL_SCALEDOWN_SECONDS", "300"))
+MIN_CONTAINERS = int(os.environ.get("MODAL_MIN_CONTAINERS", "0"))
 STARTUP_TIMEOUT_SECONDS = 10 * 60
 REQUEST_TIMEOUT_SECONDS = 10 * 60
 
@@ -51,6 +70,11 @@ vllm_image = (
 
 hf_cache_vol = modal.Volume.from_name("refillmx-hf-cache", create_if_missing=True)
 vllm_cache_vol = modal.Volume.from_name("refillmx-vllm-cache", create_if_missing=True)
+# FlashInfer JIT-builds its sampling kernels on first use (~75 s on L40S);
+# persisting its cache skips that on later cold starts.
+flashinfer_cache_vol = modal.Volume.from_name(
+    "refillmx-flashinfer-cache", create_if_missing=True
+)
 
 app = modal.App(APP_NAME)
 
@@ -59,10 +83,12 @@ app = modal.App(APP_NAME)
     image=vllm_image,
     gpu=GPU_TYPE,
     scaledown_window=SCALEDOWN_WINDOW_SECONDS,
+    min_containers=MIN_CONTAINERS,
     timeout=REQUEST_TIMEOUT_SECONDS,
     volumes={
         "/root/.cache/huggingface": hf_cache_vol,
         "/root/.cache/vllm": vllm_cache_vol,
+        "/root/.cache/flashinfer": flashinfer_cache_vol,
     },
     secrets=[modal.Secret.from_name(SECRET_NAME)],
 )
@@ -103,7 +129,45 @@ def serve() -> None:
         tool_parser,
         "--gpu-memory-utilization",
         "0.92",
+        # The gateway only accepts text parts: skipping the vision encoder
+        # avoids ~80 s of multimodal warmup/profiling on every cold start.
+        "--language-model-only",
     ]
+    reasoning_parser = os.environ.get("VLLM_REASONING_PARSER", REASONING_PARSER)
+    if reasoning_parser:
+        cmd += ["--reasoning-parser", reasoning_parser]
+    template_kwargs = os.environ.get(
+        "VLLM_DEFAULT_CHAT_TEMPLATE_KWARGS", DEFAULT_CHAT_TEMPLATE_KWARGS
+    )
+    if template_kwargs:
+        cmd += ["--default-chat-template-kwargs", template_kwargs]
 
+    env = {
+        **os.environ,
+        # Triton (MoE/GDN kernels, ~65 s) and Inductor JIT caches default to
+        # the container's ephemeral disk; keep them on the persistent volume.
+        "TRITON_CACHE_DIR": "/root/.cache/vllm/triton",
+        "TORCHINDUCTOR_CACHE_DIR": "/root/.cache/vllm/inductor",
+    }
     print("Starting vLLM server:", " ".join(cmd[:8]), f"(gpu={GPU_TYPE})", flush=True)
-    subprocess.Popen(cmd)
+    subprocess.Popen(cmd, env=env)
+    threading.Thread(target=_commit_caches_when_ready, daemon=True).start()
+
+
+def _commit_caches_when_ready() -> None:
+    """Persist the JIT caches as soon as vLLM is up, so the next cold start reuses them."""
+    deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{VLLM_PORT}/health", timeout=5):
+                break
+        except Exception:
+            time.sleep(5)
+    else:
+        return
+    for vol in (vllm_cache_vol, flashinfer_cache_vol):
+        try:
+            vol.commit()
+        except Exception as exc:  # best effort: Modal also commits on exit
+            print("Cache commit failed:", exc, flush=True)
+    print("JIT caches committed to volumes.", flush=True)

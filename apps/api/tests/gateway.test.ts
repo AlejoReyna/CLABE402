@@ -31,11 +31,24 @@ test("V-03 official OpenAI client, models and metered JSON/SSE", opts, async (t)
   assert.equal(tokens, 100);
   assert.deepEqual(f.state.upstreamBody.stream_options, { include_usage: true });
   assert.equal(f.state.upstreamBody.model, "Qwen/Qwen3.6-35B-A3B-FP8");
+  assert.deepEqual(f.state.upstreamBody.chat_template_kwargs, { enable_thinking: false });
+  assert.equal(f.state.upstreamBody.reasoning_effort, undefined);
   const { rows } = await f.store.pool.query<{ count: number }>(
     "SELECT count(*)::int AS count FROM usage_logs WHERE account_id = $1 AND completion_tokens = 100", [user.id]);
   assert.equal(rows[0]?.count, 2);
   const expectedCost = quote(catalog(19_770_000n, 1_200_000n)[0]!.price, 220, 100, 19_770_000n, 1_200_000n).mxn;
   assert.equal((await user.snapshot()).balance_mxn, money(1_000_000n - expectedCost * 2n));
+});
+
+test("thinking is off unless the client asks for medium+ reasoning_effort", opts, async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const user = await f.session();
+  await f.seed(user.id, 1_000_000n);
+  for (const [effort, thinking] of [["low", false], ["none", false], ["high", true]] as const) {
+    await user.client.chat.completions.create({ ...chat, reasoning_effort: effort } as typeof chat);
+    assert.deepEqual(f.state.upstreamBody.chat_template_kwargs, { enable_thinking: thinking });
+  }
 });
 
 test("V-04 returns 402 and a QR at $0.05 without calling upstream", opts, async (t) => {

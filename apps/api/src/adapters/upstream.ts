@@ -1,5 +1,10 @@
 import type { ChatRequest, LlmProvider } from "../ports/services.js";
 
+// Qwen3.6 thinks by default and every thinking token is billed to the user.
+// Only an explicit medium+ reasoning_effort turns it on; vLLM's qwen3 reasoning
+// parser then keeps the chain of thought in `reasoning_content`, out of `content`.
+const thinkingEfforts = new Set(["medium", "high", "xhigh"]);
+
 export class UpstreamHttp implements LlmProvider {
   constructor(
     private readonly url: string,
@@ -22,7 +27,7 @@ export class UpstreamHttp implements LlmProvider {
         model: upstreamModel,
         max_tokens: maxTokens,
         ...(request.stream ? { stream_options: { include_usage: true } } : {}),
-        ...(effort ? { reasoning_effort: effort } : {}),
+        chat_template_kwargs: { enable_thinking: thinkingEfforts.has(effort ?? "") },
       }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });

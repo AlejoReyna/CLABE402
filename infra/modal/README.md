@@ -6,7 +6,9 @@ Despliega un servidor OpenAI-compatible (`/v1/chat/completions`, `/v1/models`, `
 
 - **Modelo por defecto:** `Qwen/Qwen3.6-35B-A3B-FP8` (Apache 2.0) en GPU `L40S`.
 - **Caché persistente:** Dos volúmenes `modal.Volume` (`refillmx-hf-cache` y `refillmx-vllm-cache`) persisten los pesos de Hugging Face y la caché de compilación de vLLM para acelerar los arranques en frío (*cold start*) tras el primer despliegue.
-- **Control de presupuesto:** `scaledown_window=300` apaga la GPU automáticamente tras 5 minutos de inactividad para cuidar el crédito gratuito de $30 USD.
+- **Caché de kernels JIT:** Triton e Inductor se guardan en `refillmx-vllm-cache` y FlashInfer en `refillmx-flashinfer-cache`; el servidor hace `commit` de los volúmenes en cuanto vLLM responde `/health`. Con `--language-model-only` (sin encoder de visión) el arranque en frío bajó de ~242 s a ~116 s medidos en L40S (de la primera petición a `/v1/models` 200).
+- **Sin razonamiento por defecto:** `--default-chat-template-kwargs '{"enable_thinking": false}'` evita que Qwen3.6 escriba su cadena de pensamiento (y la cobre). Si una petición pide `enable_thinking: true` (el gateway lo hace solo con `reasoning_effort` medium/high/xhigh), `--reasoning-parser qwen3` la manda a `reasoning_content` y deja `content` limpio.
+- **Control de presupuesto:** `scaledown_window=300` apaga la GPU automáticamente tras 5 minutos de inactividad para cuidar el crédito gratuito de $30 USD. Se ajusta al desplegar con `MODAL_SCALEDOWN_SECONDS`. Para una demo sin arranque en frío, `MODAL_MIN_CONTAINERS=1 modal deploy infra/modal/vllm_server.py` deja una GPU encendida todo el tiempo (~USD 2/h en L40S: el crédito de USD 30 dura ~15 h); al terminar, vuelve a desplegar sin esa variable.
 - **Seguridad:** Todas las rutas `/v1/*` exigen `Authorization: Bearer <VLLM_API_KEY>` cargado desde un `modal.Secret`.
 - **Compatibilidad OpenAI:** Habilita `--enable-auto-tool-choice` y soporta `stream_options: { "include_usage": true }` de forma nativa en vLLM para la facturación exacta en MXN del gateway.
 
