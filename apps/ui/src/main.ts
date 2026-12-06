@@ -775,6 +775,8 @@ function launch() {
     <p id="gift-note" class="gift-note" role="status" hidden></p>
     ${native ? "" : `<div class="balance-box"><div><span>${icon.wallet} Saldo disponible</span><strong id="balance">$0.00</strong> <small>MXN</small></div>
       <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span></div>`}
+    ${native ? `<p class="codi-savings-line" title="Estimado: 5.5% de tus recargas CoDi confirmadas. No incluye el cargo fijo de tarjeta.">
+      ${icon.wallet}<span>Comisión CoDi $0 · Ahorro vs. tarjeta <strong id="codi-savings">$0.00 MXN</strong></span></p>` : ""}
     ${native ? `<div class="hero-actions">
       <button id="start-session" class="primary" type="button">${icon.play}<span>Iniciar demo</span></button>
       <button id="primary-action" class="primary" type="button" hidden>${icon.zap}<span id="primary-action-label">Recargar $20 MXN</span></button>

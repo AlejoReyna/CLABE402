@@ -242,6 +242,12 @@ html.native, body.native {
 .native .companion-status strong { font-size: .98rem; }
 .native .companion-status p { min-height: 2.2em; font-size: .82rem; line-height: 1.32; }
 .native .gift-note { font-size: .8rem; text-align: center; color: var(--yellow); margin-bottom: .35rem; }
+.native .codi-savings-line {
+  display: flex; align-items: center; justify-content: center; gap: .32rem;
+  margin: 0 0 .4rem; color: var(--muted); font-size: .76rem; line-height: 1.2; white-space: nowrap;
+}
+.native .codi-savings-line svg { width: .8rem; height: .8rem; flex: none; }
+.native .codi-savings-line strong { color: var(--yellow); font-variant-numeric: tabular-nums; }
 .native .hero-actions { margin-top: auto; display: grid; gap: .32rem; }
 .native .hero-actions .primary { padding: .6rem .72rem; font-size: .92rem; }
 .native .fund-share { margin-top: .48rem; gap: .3rem; font-size: .78rem; }
