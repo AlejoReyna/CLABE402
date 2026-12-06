@@ -12,7 +12,7 @@ import {
   type CheckoutMode, type GiftCheckoutController,
 } from "./gift";
 import {
-  applyLiveAccount, autonomyText, liveDone, liveFailed, liveWorking, renderLiveAccount, setLiveBalance,
+  applyLiveAccount, autonomyText, liveDone, liveFailed, liveWorking, renderLiveAccount, reservedBalance, setLiveBalance,
 } from "./live-account";
 import { native, notification, setupNative, type PopoverAnchor } from "./native";
 import {
@@ -202,11 +202,8 @@ function setHeroError(message: string) {
 function syncCheckoutDescription() {
   const checkoutDescription = maybeEl("checkout-description");
   if (!checkoutDescription) return;
-  if (checkoutMode === "gift") {
-    checkoutDescription.dataset.alert = "false";
-    checkoutDescription.textContent = "Envía créditos de API prepagados con CoDi.";
-    return;
-  }
+  checkoutDescription.hidden = checkoutMode === "gift";
+  if (checkoutDescription.hidden) return;
   checkoutDescription.dataset.alert = String(status === "PAYMENT_PENDING_402");
   checkoutDescription.textContent = status === "PAYMENT_PENDING_402"
     ? "Saldo insuficiente (402). Escanea el QR para continuar."
@@ -361,6 +358,7 @@ function setBalance(value: string) {
   setLiveBalance(value);
   syncBalanceIndicator(value);
   syncPrimaryAction();
+  giftCheckout?.refreshBalance();
 }
 
 function showSavings(totals?: Account["codi"]) {
@@ -621,6 +619,7 @@ function receive(event: DomainEvent) {
       break;
     }
   }
+  giftCheckout?.refreshBalance();
 }
 
 async function watchEvents(cursor: string, signal: AbortSignal) {
@@ -1074,6 +1073,9 @@ function launch() {
     hasBase: () => Boolean(base),
     requireBase: () => openDialog("settings-dialog", "server-url"),
     senderHandle: () => account?.handle,
+    availableBalance: () => Number(account?.balance_mxn ?? 0) - reservedBalance(),
+    authenticatedHeaders: () => headers(true),
+    onBalanceChange: setBalance,
     peso,
     humanError,
     addActivity,
@@ -1218,8 +1220,8 @@ function launch() {
         throw new Error("Escribe una URL HTTPS válida.");
       }
       viewer?.abort();
-      giftCheckout?.clear();
       account = undefined;
+      giftCheckout?.clear();
       el("fund-share").hidden = true;
       key = el<HTMLInputElement>("server-key").value.trim();
       base = value.origin;

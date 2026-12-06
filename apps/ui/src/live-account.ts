@@ -115,11 +115,15 @@ function elapsed(since: number) {
   return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
 }
 
+export function reservedBalance() {
+  return [...live.values()].reduce((sum, entry) => sum + (entry.reserved ?? 0), 0);
+}
+
 function paintWorking() {
   const box = document.getElementById("live-account");
   if (box) box.dataset.working = String(live.size > 0);
   const hold = document.getElementById("balance-hold");
-  const held = [...live.values()].reduce((sum, entry) => sum + (entry.reserved ?? 0), 0);
+  const held = reservedBalance();
   if (hold) {
     hold.hidden = held <= 0;
     hold.textContent = "−" + brief(held) + " en uso";

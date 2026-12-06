@@ -507,9 +507,15 @@ html.native, body.native {
   background: #3b3320; border-color: #a68235; color: #ffdc78;
 }
 .self-checkout, .gift-checkout { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.gift-checkout { margin-top: .55rem; }
 .gift-compose { display: flex; flex-direction: column; flex: 1 1 auto; }
+.gift-payment { margin-bottom: .55rem; }
+.gift-payment .mode-switch-btn:disabled { opacity: .55; cursor: default; }
 .gift-inputs { display: grid; gap: .62rem; margin-bottom: .82rem; }
 .gift-field { margin-bottom: 0; }
+.gift-compose #gift-certificate-note { margin: 0 0 .42rem; }
+.gift-feedback { display: flex; align-items: center; gap: .45rem; }
+.gift-use-qr { flex: none; margin-top: .28rem; }
 .gift-stage {
   display: flex; flex-direction: column; flex: 1 1 auto; gap: .55rem;
   padding: .75rem; border-radius: .7rem; background: #181b1a; border: 1px solid var(--line);
@@ -546,7 +552,7 @@ html.native, body.native {
 }
 .gift-sent-icon svg { width: 1.2rem; height: 1.2rem; }
 .gift-sent strong { font-size: 1.05rem; color: var(--text); }
-.gift-sent p { margin: 0; font-size: .84rem; }
+.gift-sent p { margin: 0; font-size: .84rem; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
 .gift-stage-actions {
   display: flex; align-items: center; gap: .45rem; margin-top: auto;
 }
@@ -571,7 +577,14 @@ html.native, body.native {
 .native .mode-switch { flex: 0 0 auto; padding: .14rem; border-radius: .5rem; }
 .native .mode-switch-btn { padding: .22rem .42rem; font-size: .74rem; gap: .22rem; }
 .native .mode-switch-btn svg { width: .76rem; height: .76rem; }
+.native .checkout .gift-payment { margin-bottom: .4rem; }
+.native .checkout .gift-use-qr { padding: .3rem .5rem; font-size: .76rem; }
 .native .checkout .gift-inputs { gap: .36rem; margin-bottom: .48rem; }
+.native .gift-inputs:has(#gift-email-field:not([hidden])) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.native #gift-email-field { grid-column: 1 / -1; }
+.native .gift-compose #gift-certificate-note { font-size: .72rem; }
 .native .checkout .gift-field input { padding: .34rem .5rem; margin-top: .18rem; font-size: .82rem; }
 .native .checkout #create-gift.primary { padding: .5rem .65rem; font-size: .86rem; }
 .native .checkout .gift-legal { margin-top: .38rem; font-size: .72rem; }
