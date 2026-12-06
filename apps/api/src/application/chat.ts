@@ -58,7 +58,7 @@ export class ChatGateway {
     const promptBudget = Buffer.byteLength(JSON.stringify(input)) * 2 + 512;
     const predicted = quote(model.price, promptBudget, maxTokens, this.exchange, this.markup).mxn;
     const required = predicted > this.minReservation ? predicted : this.minReservation;
-    const balance = await this.ledger.reserve(id, account, required);
+    const balance = await this.ledger.reserve(id, account, required, model.public.id);
     if (balance !== null) {
       const charge = await this.suggestCharge(account).catch(() => null);
       await this.ledger.emit(account, { type: "PAYMENT_REQUIRED_402", balance_mxn: money(balance), charge });

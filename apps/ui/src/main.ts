@@ -7,6 +7,9 @@ import {
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
+import {
+  applyLiveAccount, autonomyText, liveDone, liveFailed, liveWorking, renderLiveAccount, setLiveBalance,
+} from "./live-account";
 import { native, notification, setupNative, type PopoverAnchor } from "./native";
 import {
   createPanelViewController, renderPanelStage, renderPanelTabs,
@@ -17,9 +20,9 @@ type Status = "IDLE" | "WORKING" | "THREAD_DONE" | "LOW_BALANCE" | "PAYMENT_PEND
 type Amount = 0.01 | 10 | 20 | 50;
 
 const statuses: Record<Status, [string, string]> = {
-  IDLE: ["Listo para trabajar", "Kubo te avisa cuando termine tu solicitud o necesites saldo."],
-  WORKING: ["Modelo en marcha", "Recibiendo la respuesta del modelo."],
-  THREAD_DONE: ["Solicitud terminada", "Tu consumo quedó registrado en el saldo."],
+  IDLE: ["Listo para trabajar", "Kubo vigila tu saldo mientras tu agente trabaja."],
+  WORKING: ["Kubo está trabajando", "Tu agente usa el modelo. El cargo exacto llega al terminar."],
+  THREAD_DONE: ["¡Terminé!", "Tu consumo quedó registrado en el saldo."],
   LOW_BALANCE: ["Saldo bajo", "Recarga antes de tu próxima solicitud."],
   PAYMENT_PENDING_402: ["Solicitud en pausa", "Recarga para volver a enviar tu solicitud con la misma clave."],
   RECHARGED: ["Saldo acreditado", "Pago confirmado. Tu mismo acceso ya puede seguir trabajando."],
@@ -59,6 +62,20 @@ const say = (id: string, message: string) => {
   if (target) target.textContent = message;
 };
 const endpoint = (path: string) => base + path;
+
+let lastHop = 0;
+
+/** Kubo gives a small hop each time the panel opens (focus), skipped under prefers-reduced-motion. */
+function hopKubo() {
+  const card = maybeEl("companion-card");
+  if (!card || prefersReducedMotion() || panelViews?.getActive() === "recharge") return;
+  const now = Date.now();
+  if (now - lastHop < 800) return;
+  lastHop = now;
+  card.classList.remove("kubo-hop");
+  void card.offsetWidth;
+  card.classList.add("kubo-hop");
+}
 
 function setPanelView(view: PanelViewId, options?: { focusTab?: boolean; instant?: boolean }) {
   panelViews?.setActive(view, options);
@@ -179,8 +196,11 @@ function setStatus(next: Status) {
   status = next;
   const [title, subtitle] = statuses[status];
   say("status-text", title);
-  say("status-detail", subtitle);
+  const left = autonomyText();
+  say("status-detail", next === "LOW_BALANCE" && left ? "Te alcanza para " + left + "." : subtitle);
   el("companion-card").dataset.state = status;
+  const bubbleRecharge = maybeEl("bubble-recharge");
+  if (bubbleRecharge) bubbleRecharge.hidden = !(next === "LOW_BALANCE" || next === "PAYMENT_PENDING_402");
   if (next !== "RECHARGED") el("gift-note").hidden = true;
   say("activity-status", status === "PAYMENT_PENDING_402" ? "HTTP 402" : title);
   const checkoutDescription = maybeEl("checkout-description");
@@ -266,9 +286,32 @@ function syncBalanceIndicator(value: string) {
   indicator.classList.toggle("empty", low);
 }
 
+let shownBalance: number | undefined;
+let balanceFrame = 0;
+
+/** Counts the visible balance down when a request is charged, so the spend reads as live. */
+function paintBalance(value: number) {
+  cancelAnimationFrame(balanceFrame);
+  const from = shownBalance;
+  shownBalance = value;
+  if (from === undefined || !native || prefersReducedMotion() || value >= from || from - value > 50) {
+    say("balance", peso(value));
+    return;
+  }
+  const started = performance.now();
+  const step = (now: number) => {
+    const progress = Math.min(1, (now - started) / 700);
+    const eased = 1 - (1 - progress) ** 3;
+    say("balance", peso(from + (value - from) * eased));
+    if (progress < 1) balanceFrame = requestAnimationFrame(step);
+  };
+  balanceFrame = requestAnimationFrame(step);
+}
+
 function setBalance(value: string) {
   if (account) account.balance_mxn = value;
-  say("balance", peso(value));
+  paintBalance(Number(value));
+  setLiveBalance(value);
   syncBalanceIndicator(value);
   syncPrimaryAction();
 }
@@ -280,6 +323,7 @@ function showSavings(totals?: Account["codi"]) {
 
 function applyAccount(result: Account) {
   account = result;
+  applyLiveAccount(result);
   setBalance(result.balance_mxn);
   showSavings(result.codi);
   showRouting();
@@ -438,6 +482,7 @@ function receive(event: DomainEvent) {
   switch (event.type) {
     case "WORKING":
       liveRequests.add(event.request_id);
+      liveWorking(event);
       if (status !== "PAYMENT_PENDING_402") setStatus("WORKING");
       break;
     case "PAYMENT_REQUIRED_402":
@@ -445,6 +490,11 @@ function receive(event: DomainEvent) {
       break;
     case "BALANCE_LOW":
       if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") {
+        if (status !== "LOW_BALANCE") {
+          const left = autonomyText();
+          void notification("RefillMX · Saldo bajo", left ? "Te alcanza para " + left + ". Recarga con CoDi." : "Recarga con CoDi.")
+            .catch(() => undefined);
+        }
         setStatus("LOW_BALANCE");
         if (!charge || charge.status !== "PENDING" || (charge.expires_at && Date.parse(charge.expires_at) <= Date.now())) {
           void createCharge("qr", 20);
@@ -454,17 +504,24 @@ function receive(event: DomainEvent) {
     case "THREAD_DONE":
       playTone("chime");
       if (event.request_id) liveRequests.delete(event.request_id);
+      liveDone(event);
       if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") setStatus("THREAD_DONE");
       addActivity(event.title ?? "Solicitud completada", event.cost_mxn ? "-" + usagePrice.format(Number(event.cost_mxn)) : "Terminada");
       {
         const label = event.title ?? "Kubo terminó de procesar tu solicitud.";
         const cost = event.cost_mxn ? usagePrice.format(Number(event.cost_mxn)) + " MXN" : undefined;
-        if (cost && status === "THREAD_DONE") say("status-detail", label + " · Costo " + cost);
+        const left = autonomyText();
+        if (cost && status === "THREAD_DONE") {
+          say("status-detail", native
+            ? "Costó " + cost + (left ? ". Te alcanza para " + left + "." : ".")
+            : label + " · Costo " + cost);
+        }
         void notification("RefillMX · Solicitud terminada", cost ? label + " · Costo " + cost : label).catch(() => undefined);
       }
       break;
     case "THREAD_FAILED":
       liveRequests.delete(event.request_id);
+      liveFailed(event.request_id);
       if (status === "WORKING" && !liveRequests.size) setStatus("IDLE");
       break;
     case "GIFT_RECEIVED":
@@ -768,17 +825,20 @@ function launch() {
       <div class="card-heading"><span class="section-icon">${icon.panel}</span><h2 id="companion-title">Tu companion</h2></div>
       ${native ? `<span id="session-label" class="session-label">Demo pública</span>` : ""}
     </div>
-    <div class="kubo-stage"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
-      <span class="spark spark-one">+</span><span class="spark spark-two">+</span><span class="spark spark-three">+</span>
-      <img src="${root}" width="166" height="154" alt="Kubo, un robot amarillo"></div>
-    <div class="companion-status" role="status"><strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p></div>
+    <div class="kubo-row">
+      <div class="kubo-stage"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
+        <span class="spark spark-one">+</span><span class="spark spark-two">+</span><span class="spark spark-three">+</span>
+        <img src="${root}" width="166" height="154" alt="Kubo, un robot amarillo"></div>
+      <div class="companion-status" role="status"><strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p>
+        ${native ? `<button id="bubble-recharge" class="bubble-action" type="button" hidden>Recargar ${icon.arrowRight}</button>` : ""}</div>
+    </div>
     <p id="gift-note" class="gift-note" role="status" hidden></p>
+    ${renderLiveAccount()}
     ${native ? "" : `<div class="balance-box"><div><span>${icon.wallet} Saldo disponible</span><strong id="balance">$0.00</strong> <small>MXN</small></div>
       <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span></div>`}
     ${native ? `<p class="codi-savings-line" title="Estimado: 5.5% de tus recargas CoDi confirmadas. No incluye el cargo fijo de tarjeta.">
       ${icon.wallet}<span>Comisión CoDi $0 · Ahorro vs. tarjeta <strong id="codi-savings">$0.00 MXN</strong></span></p>` : ""}
     ${native ? `<div class="hero-actions">
-      <button id="start-session" class="primary" type="button">${icon.play}<span>Iniciar demo</span></button>
       <button id="primary-action" class="primary" type="button" hidden>${icon.zap}<span id="primary-action-label">Recargar $20 MXN</span></button>
       <p id="hero-error" class="error" role="status"></p>
     </div>` : savingsBlock}
@@ -879,6 +939,7 @@ function launch() {
             </div>
             <nav class="header-controls" aria-label="Sesión">
               <button id="integration" class="secondary header-chip" type="button" aria-label="Conectar editor" title="Conectar editor" hidden>${icon.code}<span>Editor</span></button>
+              <button id="start-session" class="icon-button" type="button" aria-label="Iniciar demo" title="Iniciar demo">${icon.play}</button>
               <button id="audio-toggle" class="icon-button" type="button" data-icon-only="true" aria-pressed="false" aria-label="Silenciar" title="Silenciar">
                 <span class="audio-on">${icon.volumeOn}</span>
                 <span class="audio-off" hidden>${icon.volumeOff}</span>
@@ -890,6 +951,7 @@ function launch() {
           <div class="balance-strip" aria-label="Saldo disponible">
             <span class="balance-strip-label">${icon.wallet}<span>Saldo disponible</span></span>
             <div class="balance-strip-value">
+              <span id="balance-hold" class="balance-hold" title="Reservado para la petición en curso; se ajusta al costo real al terminar." hidden></span>
               <strong id="balance">$0.00</strong>
               <small>MXN</small>
               <span id="balance-indicator" class="balance-indicator empty" aria-hidden="true">${icon.zap}</span>
@@ -987,6 +1049,9 @@ function launch() {
     document.querySelector<HTMLButtonElement>('[data-amount][aria-pressed="true"]')?.focus();
   });
   el("create-charge").addEventListener("click", () => void createCharge());
+  document.getElementById("bubble-recharge")?.addEventListener("click", () => {
+    setPanelView("recharge", { focusTab: true });
+  });
   const routing = maybeEl<HTMLSelectElement>("routing");
   if (routing) {
     routing.addEventListener("change", async () => {
@@ -1075,6 +1140,10 @@ function launch() {
       say("prompt-error", message);
       setHeroError(message);
     });
+  }
+  if (native) {
+    hopKubo();
+    window.addEventListener("focus", hopKubo);
   }
   void setupNative(() => {
     amount = testCent ? 0.01 : 20;
