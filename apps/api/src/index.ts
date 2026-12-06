@@ -4,10 +4,12 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { config } from "./config.js";
 import { PostgresStore } from "./adapters/postgres.js";
 import { PeyHttp } from "./adapters/pey.js";
+import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
 import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
 import { ChatGateway } from "./application/chat.js";
+import { GiftCertificates } from "./application/gifts.js";
 import { PaymentWebhook } from "./application/webhook.js";
 import { createApp } from "./http/app.js";
 
@@ -38,10 +40,17 @@ const chat = new ChatGateway(store, upstream, async (account) => {
   return charges.create(account, { method: "qr", amount_mxn: settings.ALLOW_TEST_CENT ? 0.01 : 20 });
 }, settings.fx, settings.markup, settings.minReservation);
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
+const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
+  ? new LambdaGiftEmailAdapter(
+    settings.GIFT_EMAIL_LAMBDA_NAME,
+    settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+  )
+  : undefined;
+const gifts = new GiftCertificates(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
-  store, charges, chat, webhook, models, warmup: () => upstream.warmup(),
+  store, charges, chat, webhook, gifts, models, warmup: () => upstream.warmup(),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
 });

@@ -33,6 +33,22 @@ export const fundInput = z.object({
   ...chargeFields, handle: fundHandle, supporter_name: supporterText, supporter_note: supporterText,
 }).strict().refine(hasPushPhone);
 export type FundDetails = Pick<z.infer<typeof fundInput>, "supporter_name" | "supporter_note">;
+export const giftCertificateInput = z.object({
+  recipient_email: z.string().trim().email().max(254),
+  recipient_handle: fundHandle.optional(),
+  amount_mxn: fundAmount,
+  note: supporterText,
+}).strict();
+export type GiftCertificateInput = z.infer<typeof giftCertificateInput>;
+export const giftCertificateResponseSchema = z.object({
+  gift_id: z.string().uuid(),
+  amount_mxn: moneySchema,
+  balance_mxn: moneySchema,
+  recipient_email: z.string().email(),
+  recipient_handle: z.string().optional(),
+  email_dispatched: z.boolean(),
+});
+export type GiftCertificateResponse = z.infer<typeof giftCertificateResponseSchema>;
 export const routingModeSchema = z.enum(["manual", "auto_saver"]);
 export const routingInput = z.object({ routing_mode: routingModeSchema }).strict();
 export type RoutingMode = z.infer<typeof routingModeSchema>;
