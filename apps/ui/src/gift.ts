@@ -5,6 +5,7 @@ import {
 import type { Charge } from "@refillmx/shared";
 import { playTone } from "./audio";
 import { icon } from "./icons";
+import { renderIssuedStub, renderTicketStub, ticketIcon } from "./gift-ticket";
 
 export type CheckoutMode = "self" | "gift";
 export type GiftAmount = 10 | 20 | 50;
@@ -53,38 +54,44 @@ export function renderCheckoutModeSwitch(active: CheckoutMode = "self"): string 
 export function renderGiftCheckout(native: boolean): string {
   return `<div id="gift-checkout" class="gift-checkout" hidden>
     <form id="gift-compose" class="gift-compose" novalidate>
-      <div class="amounts gift-amounts" role="group" aria-label="Monto del regalo en MXN">
-        <button type="button" data-gift-amount="10" aria-pressed="false">$10</button>
-        <button type="button" data-gift-amount="20" aria-pressed="true">$20</button>
-        <button type="button" data-gift-amount="50" aria-pressed="false">$50</button>
+      <div class="gift-ticket">
+        ${renderTicketStub()}
+        <div class="gift-ticket-body">
+          <div class="amounts gift-amounts" role="group" aria-label="Monto del regalo en MXN">
+            <button type="button" data-gift-amount="10" aria-pressed="false">$10</button>
+            <button type="button" data-gift-amount="20" aria-pressed="true">$20</button>
+            <button type="button" data-gift-amount="50" aria-pressed="false">$50</button>
+          </div>
+          <div class="mode-switch gift-payment" role="group" aria-label="Fuente de pago del regalo">
+            <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Con mi saldo</button>
+            <button id="gift-pay-qr" type="button" class="mode-switch-btn" aria-pressed="true">Con CoDi QR</button>
+          </div>
+          <div class="gift-inputs">
+            <label id="gift-email-field" class="gift-field gift-field-email" for="gift-email" hidden>Correo del destinatario
+              <input id="gift-email" name="recipient_email" type="email" maxlength="254" autocomplete="off" required disabled>
+            </label>
+            <label class="gift-field gift-field-recipient" for="gift-recipient">Para (@handle)<span id="gift-handle-optional" hidden> · opcional</span>
+              <input id="gift-recipient" name="recipient" type="text" maxlength="65" autocomplete="off" spellcheck="false"
+                placeholder="@dev-abc123" required>
+            </label>
+            <label class="gift-field gift-field-note" for="gift-note-input">Dedicatoria (opcional)
+              <input id="gift-note-input" name="note" type="text" maxlength="100" autocomplete="off"
+                placeholder="Ej. Para que termines el PR">
+            </label>
+          </div>
+          <p id="gift-certificate-note" class="subtle" hidden>Sin @handle, solo se emite el certificado.</p>
+          <button id="create-gift" class="primary" type="submit">${ticketIcon}<span id="gift-action">Generar QR de regalo · $20</span></button>
+        </div>
       </div>
-      <div class="mode-switch gift-payment" role="group" aria-label="Fuente de pago del regalo">
-        <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Con mi saldo</button>
-        <button id="gift-pay-qr" type="button" class="mode-switch-btn" aria-pressed="true">Con CoDi QR</button>
-      </div>
-      <div class="gift-inputs">
-        <label id="gift-email-field" class="gift-field" for="gift-email" hidden>Correo del destinatario
-          <input id="gift-email" name="recipient_email" type="email" maxlength="254" autocomplete="off" required disabled>
-        </label>
-        <label class="gift-field" for="gift-recipient">Destinatario (@handle)
-          <span id="gift-handle-optional" hidden> · opcional</span>
-          <input id="gift-recipient" name="recipient" type="text" maxlength="65" autocomplete="off" spellcheck="false"
-            placeholder="@dev-abc123" required>
-        </label>
-        <label class="gift-field" for="gift-note-input">Nota corta (opcional)
-          <input id="gift-note-input" name="note" type="text" maxlength="100" autocomplete="off"
-            placeholder="Ej. Para que termines el PR">
-        </label>
-      </div>
-      <p id="gift-certificate-note" class="subtle" hidden>Sin @handle, solo se emite el certificado.</p>
-      <button id="create-gift" class="primary" type="submit">${icon.gift}<span id="gift-action">Generar QR de regalo · $20</span></button>
       <p class="subtle payment-note gift-legal">${icon.lock} Créditos de API prepagados no retirables en efectivo.</p>
       <div class="gift-feedback">
         <p id="gift-error" class="error" role="status"></p>
         <button id="gift-use-qr" class="secondary gift-use-qr" type="button" hidden>Usar CoDi QR</button>
       </div>
     </form>
-    <div id="gift-stage" class="gift-stage" data-gift-status="pending" hidden>
+    <div id="gift-stage" class="gift-stage gift-ticket" data-gift-status="pending" hidden>
+      ${renderIssuedStub()}
+      <div class="gift-ticket-body gift-stage-body">
       <div class="gift-stage-head">
         <span class="gift-recipient-pill">${icon.gift}<span id="gift-stage-recipient">@handle</span></span>
         <strong id="gift-stage-amount">$20.00 MXN</strong>
@@ -104,6 +111,7 @@ export function renderGiftCheckout(native: boolean): string {
       <div class="gift-stage-actions">
         <button id="gift-reset" class="secondary" type="button">Cambiar datos</button>
         ${native ? `<button id="gift-done-companion" class="primary" type="button" hidden>Volver a Kubo</button>` : ""}
+      </div>
       </div>
     </div>
   </div>`;
@@ -158,6 +166,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     el("gift-certificate-note")!.hidden = !fromBalance;
     el<HTMLInputElement>("gift-recipient")!.required = !fromBalance;
     el<HTMLButtonElement>("create-gift")!.disabled = submitting;
+    say("gift-ticket-value", "$" + giftAmount);
     say("gift-action", (fromBalance ? "Enviar regalo · $" : "Generar QR de regalo · $") + giftAmount);
   };
 

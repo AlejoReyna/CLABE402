@@ -1,0 +1,220 @@
+/* Boleto dorado · vista «Regalar créditos» (variante A · Boleto clásico).
+   Archivo propio para no chocar con style.css. Solo presentación. */
+
+.gift-checkout {
+  --ticket-ink: #2a1d07;
+  --ticket-ink-soft: #5c3d0a;
+  --ticket-edge: #7a4e08;
+  --ticket-paper: #fff8e3;
+  --ticket-amount: #6b4204;
+  --ticket-pay: #0b5e52;
+  --ticket-to: #4b2e91;
+  --ticket-note: #9e2f1b;
+  --ticket-gold: linear-gradient(135deg, #fbe7a0 0%, #f1c24c 38%, #fbe08a 55%, #e3a832 100%);
+}
+
+/* ---------- Boleto ---------- */
+.gift-checkout .gift-ticket {
+  position: relative; isolation: isolate;
+  display: flex; flex-direction: column;
+  border-radius: .9rem; background: var(--ticket-gold); color: var(--ticket-ink);
+  box-shadow: 0 10px 26px #f6cb581f, inset 0 0 0 1px #ffffff66;
+  overflow: hidden;
+}
+.gift-checkout .gift-ticket::after {
+  content: ""; position: absolute; inset: 5px; z-index: -1; pointer-events: none;
+  border: 1.5px dashed #7a4e0880; border-radius: .65rem;
+}
+.gift-checkout .gift-ticket::before {
+  content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none;
+  background: linear-gradient(115deg, transparent 35%, #ffffff73 47%, transparent 59%);
+  transform: translateX(-120%);
+}
+.gift-checkout .gift-ticket :focus-visible { outline: 2px solid #1c1a5e; outline-offset: 2px; }
+
+/* Talón superior */
+.gift-ticket-stub {
+  position: relative; display: flex; justify-content: space-between; align-items: flex-start; gap: .4rem;
+  padding: .5rem .9rem .3rem;
+}
+.gift-ticket-title { display: flex; flex-direction: column; gap: .1rem; min-width: 0; }
+.gift-ticket-kicker {
+  font: 700 .54rem/1.2 "Cinzel", Georgia, serif; letter-spacing: .2em; text-transform: uppercase; color: var(--ticket-edge);
+}
+.gift-ticket-name { font: 700 1.28rem/1 "Cinzel", Georgia, serif; letter-spacing: .02em; color: #3b2604; }
+.gift-ticket-cta {
+  align-self: flex-start; margin-top: .22rem; padding: .1rem .5rem; border-radius: 999px;
+  background: var(--ticket-ink); color: #fbe08a; font-size: .66rem; font-weight: 800; white-space: nowrap;
+}
+.gift-kubo { flex: none; width: 4.1rem; height: 3.6rem; margin: -.15rem -.2rem 0 0; overflow: visible; }
+
+/* Perforación con muescas laterales */
+.gift-ticket-perforation { position: relative; margin: 0 .8rem; border-top: 2px dashed #7a4e0899; }
+.gift-ticket-perforation::before, .gift-ticket-perforation::after {
+  content: ""; position: absolute; top: -.72rem; width: 1.3rem; height: 1.3rem; border-radius: 50%;
+  background: var(--card, #1d2020);
+}
+.gift-ticket-perforation::before { left: -1.48rem; }
+.gift-ticket-perforation::after { right: -1.48rem; }
+
+/* Cuerpo del boleto */
+.gift-ticket-body { display: flex; flex-direction: column; gap: .36rem; padding: .45rem .8rem .62rem; }
+
+/* ① Monto: tinta y oro */
+.gift-checkout .gift-ticket .gift-amounts { margin: 0; gap: .4rem; }
+.gift-checkout .gift-ticket .gift-amounts button {
+  padding: .24rem .15rem; border: 1.5px solid #8a5a10; background: #fff8dc8c; color: #3b2604;
+  font-weight: 900; font-size: 1rem; border-radius: .55rem;
+}
+.gift-checkout .gift-ticket .gift-amounts button:hover { border-color: var(--ticket-ink); background: #fff8dcd9; }
+.gift-checkout .gift-ticket .gift-amounts button[aria-pressed="true"] {
+  background: var(--ticket-ink); border-color: var(--ticket-ink); color: #fbe08a; box-shadow: 0 2px 0 var(--ticket-edge);
+}
+
+/* ② Pago: verde azulado */
+.gift-checkout .gift-ticket .gift-payment {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0;
+  padding: .15rem; border-radius: .6rem; background: #0b5e5224; border: 1.5px solid var(--ticket-pay);
+}
+.gift-checkout .gift-ticket .gift-payment .mode-switch-btn {
+  justify-content: center; padding: .24rem .4rem; color: #0b4a41; font-weight: 800; font-size: .78rem;
+  border: 0; border-radius: .42rem; background: transparent;
+}
+.gift-checkout .gift-ticket .gift-payment .mode-switch-btn[aria-pressed="true"] { background: var(--ticket-pay); color: #e6fff9; }
+.gift-checkout .gift-ticket .gift-payment .mode-switch-btn:disabled { opacity: .5; }
+
+/* ③ Para y ④ Dedicatoria */
+.gift-checkout .gift-ticket .gift-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .35rem .45rem; margin: 0; }
+.gift-checkout .gift-ticket .gift-field {
+  margin: 0; min-width: 0; font-size: .6rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase;
+}
+.gift-checkout .gift-ticket .gift-field-email { grid-column: 1 / -1; }
+.gift-checkout .gift-ticket .gift-inputs:has(#gift-email-field[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.gift-checkout .gift-ticket .gift-field-email, .gift-checkout .gift-ticket .gift-field-recipient { color: var(--ticket-to); }
+.gift-checkout .gift-ticket .gift-field-note { color: var(--ticket-note); }
+.gift-checkout .gift-ticket .gift-field span { text-transform: none; letter-spacing: 0; }
+.gift-checkout .gift-ticket .gift-field input {
+  display: block; width: 100%; box-sizing: border-box; margin-top: .16rem; padding: .34rem .5rem;
+  background: var(--ticket-paper); color: var(--ticket-ink); border: 1.5px solid currentColor; border-radius: .5rem;
+  font-size: .82rem; font-weight: 700; letter-spacing: 0; text-transform: none;
+}
+.gift-checkout .gift-ticket .gift-field-note input { font-style: italic; }
+.gift-checkout .gift-ticket .gift-field input::placeholder { color: #8a7450; font-weight: 600; }
+.gift-checkout .gift-ticket #gift-certificate-note { margin: 0; color: var(--ticket-ink-soft); font-size: .66rem; }
+
+/* Acción */
+.gift-checkout .gift-ticket #create-gift.primary {
+  display: flex; align-items: center; justify-content: center; gap: .45rem; margin-top: .1rem;
+  padding: .46rem .65rem; background: #1f1b14; color: #fbe08a; border-radius: .62rem;
+  font-weight: 900; font-size: .88rem; box-shadow: 0 3px 0 var(--ticket-edge);
+}
+.gift-checkout .gift-ticket #create-gift.primary:hover { background: #2f281c; }
+.gift-checkout .gift-ticket #create-gift.primary:disabled { opacity: .7; }
+.gift-checkout .gift-ticket #create-gift svg { width: 1.05rem; height: 1.05rem; flex: none; }
+.gift-checkout .gift-legal { margin-top: .32rem; text-align: center; }
+
+/* ---------- Boleto emitido / por pagar ---------- */
+.gift-checkout .gift-stage.gift-ticket { padding: 0; gap: 0; border: 0; background: var(--ticket-gold); flex: 1 1 auto; }
+.gift-checkout .gift-stage-body { flex: 1 1 auto; min-height: 0; gap: .35rem; }
+.gift-checkout .gift-stage .gift-recipient-pill { background: var(--ticket-ink); border: 0; color: #fbe08a; }
+.gift-checkout .gift-stage .gift-stage-head strong { font-family: "Cinzel", Georgia, serif; color: #3b2604; font-size: 1rem; }
+.gift-checkout .gift-stage .gift-stage-note, .gift-checkout .gift-stage .gift-sent-note { color: var(--ticket-note); }
+.gift-checkout .gift-stage .gift-qr-wrap p, .gift-checkout .gift-stage .gift-sent p { color: var(--ticket-ink-soft); }
+.gift-checkout .gift-stage .gift-qr-wrap img { border: 2px solid var(--ticket-ink); }
+.gift-checkout .gift-stage .gift-sent-icon { background: var(--ticket-ink); border-color: var(--ticket-ink); color: #fbe08a; }
+.gift-checkout .gift-stage .gift-sent strong { font-family: "Cinzel", Georgia, serif; color: #3b2604; }
+.gift-checkout .gift-stage .gift-stage-actions .secondary { background: #fff8dc8c; border: 1.5px solid #8a5a10; color: #3b2604; }
+.gift-checkout .gift-stage .gift-stage-actions .primary { background: #1f1b14; color: #fbe08a; }
+
+.gift-issued-stub .gift-ticket-name-paid, .gift-issued-stub .gift-kubo-cheer, .gift-ticket-stamp { display: none; }
+.gift-stage[data-gift-status="paid"] .gift-ticket-name-pending,
+.gift-stage[data-gift-status="paid"] .gift-kubo-wink { display: none; }
+.gift-stage[data-gift-status="paid"] .gift-ticket-name-paid,
+.gift-stage[data-gift-status="paid"] .gift-kubo-cheer { display: block; }
+.gift-stage[data-gift-status="paid"] .gift-ticket-stamp { display: inline-block; }
+.gift-ticket-stamp {
+  position: absolute; right: .45rem; top: 2.75rem; z-index: 1; padding: .04rem .36rem; background: #fbe7a0;
+  border: 2px solid var(--ticket-note); border-radius: .3rem; color: var(--ticket-note);
+  font: 700 .62rem/1.2 "Cinzel", Georgia, serif; letter-spacing: .14em; text-transform: uppercase;
+  transform: rotate(-12deg); opacity: .95;
+}
+
+/* ---------- Receptor: boleto que llega a Kubo ---------- */
+.gift-arrival {
+  position: absolute; z-index: 3; left: 50%; top: 50%; width: 7rem; margin: -1.7rem 0 0 -3.5rem;
+  pointer-events: none; opacity: 0;
+}
+.gift-arrival-ticket {
+  display: grid; justify-items: center; gap: .05rem; padding: .4rem .5rem;
+  background: linear-gradient(135deg, #fbe7a0, #f1c24c 45%, #fbe08a 60%, #e3a832);
+  color: #2a1d07; border-radius: .5rem; box-shadow: 0 8px 18px #0000008c;
+  -webkit-mask: radial-gradient(circle .45rem at 0 50%, transparent 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle .45rem at 100% 50%, transparent 98%, #000) right / 51% 100% no-repeat;
+  mask: radial-gradient(circle .45rem at 0 50%, transparent 98%, #000) left / 51% 100% no-repeat,
+    radial-gradient(circle .45rem at 100% 50%, transparent 98%, #000) right / 51% 100% no-repeat;
+}
+.gift-arrival-kicker { font: 700 .5rem/1.2 "Cinzel", Georgia, serif; letter-spacing: .2em; text-transform: uppercase; color: #7a4e08; }
+.gift-arrival-amount { font: 700 1.05rem/1.05 "Cinzel", Georgia, serif; }
+.gift-arrival-spark { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gift-arrival { animation: gift-arrival-fade 2.4s ease both; }
+  @keyframes gift-arrival-fade { 0% { opacity: 0; } 8%, 80% { opacity: 1; } 100% { opacity: 0; } }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .gift-checkout .gift-ticket::before { animation: gift-ticket-shine 7s ease-in-out .4s infinite; }
+  @keyframes gift-ticket-shine {
+    0% { transform: translateX(-120%); }
+    18%, 100% { transform: translateX(120%); }
+  }
+  .gift-kubo-wink .gift-kubo-ticket { transform-box: fill-box; transform-origin: 0% 60%; animation: gift-kubo-wave 3.2s ease-in-out infinite; }
+  @keyframes gift-kubo-wave {
+    0%, 70%, 100% { transform: rotate(-14deg); }
+    78% { transform: rotate(-4deg); }
+    86% { transform: rotate(-20deg); }
+    94% { transform: rotate(-10deg); }
+  }
+  .gift-stage[data-gift-status="paid"] .gift-kubo-cheer { animation: gift-kubo-cheer 620ms cubic-bezier(.34, 1.56, .64, 1) both; }
+  @keyframes gift-kubo-cheer {
+    0% { transform: translateY(10px) scale(.6); opacity: 0; }
+    100% { transform: none; opacity: 1; }
+  }
+  .gift-stage[data-gift-status="paid"] .gift-ticket-stamp { animation: gift-ticket-stamp 260ms cubic-bezier(.2, .9, .3, 1.2) 280ms both; }
+  @keyframes gift-ticket-stamp {
+    from { transform: rotate(-12deg) scale(1.8); opacity: 0; }
+    to { transform: rotate(-12deg) scale(1); opacity: .95; }
+  }
+
+  .gift-arrival { animation: gift-arrival-fly 2.9s cubic-bezier(.22, 1, .36, 1) both; }
+  @keyframes gift-arrival-fly {
+    0% { opacity: 0; transform: translate(7rem, -5rem) rotate(28deg) scale(.35); }
+    12% { opacity: 1; }
+    38% { transform: translate(0, -.4rem) rotate(-7deg) scale(1.08); }
+    48% { transform: translate(0, 0) rotate(-4deg) scale(1); }
+    80% { opacity: 1; transform: translate(0, 0) rotate(-4deg) scale(1); }
+    100% { opacity: 0; transform: translate(0, -2.2rem) rotate(-4deg) scale(.85); }
+  }
+  .gift-arrival-spark {
+    display: block; position: absolute; left: 50%; top: 50%; width: .36rem; height: .36rem; margin: -.18rem;
+    border-radius: 50%; background: #fbe08a; box-shadow: 0 0 6px #f6cb58; opacity: 0;
+    animation: gift-arrival-spark 900ms ease-out 1.05s both;
+  }
+  .gift-arrival-spark:nth-of-type(1) { --sx: -4.6rem; --sy: -1.6rem; }
+  .gift-arrival-spark:nth-of-type(2) { --sx: 4.6rem; --sy: -1.8rem; }
+  .gift-arrival-spark:nth-of-type(3) { --sx: -4rem; --sy: 1.8rem; }
+  .gift-arrival-spark:nth-of-type(4) { --sx: 4.2rem; --sy: 1.6rem; }
+  .gift-arrival-spark:nth-of-type(5) { --sx: 0rem; --sy: -2.8rem; }
+  .gift-arrival-spark:nth-of-type(6) { --sx: .4rem; --sy: 2.8rem; }
+  @keyframes gift-arrival-spark {
+    0% { opacity: 1; transform: translate(0, 0) scale(.6); }
+    100% { opacity: 0; transform: translate(var(--sx), var(--sy)) scale(1.1); }
+  }
+}
+
+/* Con error visible el talón se compacta para que todo quepa sin scroll a 396×560. */
+.gift-compose:has(#gift-error:not(:empty)) .gift-ticket-cta { display: none; }
+.gift-compose:has(#gift-error:not(:empty)) .gift-kubo { height: 2.7rem; }
+.gift-compose:has(#gift-error:not(:empty)) #gift-certificate-note { display: none; }
+.gift-checkout .gift-feedback .error { margin-top: .22rem; }
+.gift-checkout .gift-feedback .gift-use-qr { margin-top: .22rem; }
