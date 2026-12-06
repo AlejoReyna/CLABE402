@@ -7,6 +7,7 @@ import {
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
+import { createConnect, renderConnectCard, type ConnectController } from "./connect";
 import {
   createGiftCheckout, renderCheckoutModeSwitch, renderGiftCheckout,
   type CheckoutMode, type GiftCheckoutController,
@@ -53,6 +54,7 @@ let warmedUpBase = "";
 let panelViews: PanelViewController | null = null;
 let checkoutMode: CheckoutMode = "self";
 let giftCheckout: GiftCheckoutController | null = null;
+let connectPanel: ConnectController | null = null;
 const liveRequests = new Set<string>();
 
 const prices = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
@@ -74,7 +76,7 @@ let lastHop = 0;
 /** Kubo gives a small hop each time the panel opens (focus), skipped under prefers-reduced-motion. */
 function hopKubo() {
   const card = maybeEl("companion-card");
-  if (!card || prefersReducedMotion() || panelViews?.getActive() === "recharge") return;
+  if (!card || prefersReducedMotion() || panelViews?.getActive() !== "companion") return;
   const now = Date.now();
   if (now - lastHop < 800) return;
   lastHop = now;
@@ -399,6 +401,7 @@ function applyAccount(result: Account) {
   if (Number(result.balance_mxn) < Number(result.low_balance_threshold_mxn) && status === "IDLE") setStatus("LOW_BALANCE");
   setHeroError("");
   syncPrimaryAction();
+  connectPanel?.refresh();
 }
 
 function triggerWarmup() {
@@ -991,6 +994,7 @@ function launch() {
   const nativeViews: readonly PanelViewDefinition[] = [
     { id: "companion", label: "Companion", icon: icon.panel, render: () => companionCard },
     { id: "recharge", label: "Recargar", icon: icon.qr, render: () => checkoutCard },
+    { id: "connect", label: "Conectar", icon: icon.code, render: () => renderConnectCard(true) },
   ];
 
   if (native) {
@@ -1059,6 +1063,7 @@ function launch() {
           ${checkoutCard}
           ${consoleCard}
           ${historyCard}
+          ${renderConnectCard(false)}
         </div>
         <footer><span>RefillMX</span> · Integrado con CoDi a través del API de pey</footer>
       </main>
@@ -1082,6 +1087,13 @@ function launch() {
     notify: notification,
     onPendingChange: syncRechargeBadge,
     onGoCompanion: () => setPanelView("companion"),
+  });
+  connectPanel = createConnect({
+    native,
+    origin: () => base,
+    apiKey: () => key,
+    startSession: ensureSession,
+    humanError,
   });
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-checkout-mode]")) {
     button.addEventListener("click", () => {
@@ -1136,6 +1148,10 @@ function launch() {
       void createCharge(method, amount, true);
       return;
     }
+    if (intent === "connect-editor" && native) {
+      setPanelView("connect", { focusTab: true });
+      return;
+    }
     if (intent === "connect-editor") {
       el<HTMLInputElement>("editor-url").value = endpoint("/v1");
       el<HTMLInputElement>("editor-key").value = key;
@@ -1185,6 +1201,10 @@ function launch() {
     button.addEventListener("click", () => { method = button.dataset.method as Charge["method"]; renderCheckout(); });
   }
   el("integration").addEventListener("click", () => {
+    if (native) {
+      setPanelView("connect", { focusTab: true });
+      return;
+    }
     el<HTMLInputElement>("editor-url").value = endpoint("/v1");
     el<HTMLInputElement>("editor-key").value = key;
     say("copy-status", "");
