@@ -16,5 +16,9 @@ import settings from "lucide/icons/settings-2.svg?raw";
 import circle from "lucide/icons/circle-help.svg?raw";
 import volumeOn from "lucide/icons/volume-2.svg?raw";
 import volumeOff from "lucide/icons/volume-x.svg?raw";
+import receipt from "lucide/icons/receipt.svg?raw";
+import gauge from "lucide/icons/gauge.svg?raw";
+import timer from "lucide/icons/timer.svg?raw";
+import arrowRight from "lucide/icons/arrow-right.svg?raw";
 
-export const icon = { zap, wallet, code, qr, phone, copy, link, radio, panel, x, check, play, lock, clock, settings, circle, volumeOn, volumeOff };
+export const icon = { zap, wallet, code, qr, phone, copy, link, radio, panel, x, check, play, lock, clock, settings, circle, volumeOn, volumeOff, receipt, gauge, timer, arrowRight };
