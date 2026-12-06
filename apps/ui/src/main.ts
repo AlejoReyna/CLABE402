@@ -53,6 +53,7 @@ let warmedUpBase = "";
 let panelViews: PanelViewController | null = null;
 let checkoutMode: CheckoutMode = "self";
 let giftCheckout: GiftCheckoutController | null = null;
+let badgePreviewRequest: AbortController | undefined;
 const liveRequests = new Set<string>();
 
 const prices = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
@@ -116,7 +117,7 @@ function prefersReducedMotion() {
 
 let lastDialogTrigger: HTMLElement | null = null;
 
-function openDialog(id: "settings-dialog" | "editor-dialog", focusId: string) {
+function openDialog(id: "settings-dialog" | "editor-dialog" | "fund-badge-dialog", focusId: string) {
   lastDialogTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const dialog = el<HTMLDialogElement>(id);
   if (!dialog.open) dialog.showModal();
@@ -366,6 +367,53 @@ function showSavings(totals?: Account["codi"]) {
   say("codi-total", peso(totals?.confirmed_topups_mxn ?? 0) + " MXN");
 }
 
+const fundBadgeAlt = "Fund my tokens en RefillMX";
+const fundBadgeUrl = (handle: string) => endpoint("/badge/" + encodeURIComponent(handle) + ".svg");
+
+function updateFundBadge(handle?: string) {
+  badgePreviewRequest?.abort();
+  badgePreviewRequest = undefined;
+  const preview = el<HTMLImageElement>("fund-badge-preview");
+  preview.hidden = true;
+  preview.removeAttribute("src");
+  const field = el<HTMLInputElement>("fund-badge-markdown");
+  field.hidden = true;
+  say("fund-badge-status", "");
+  field.value = handle
+    ? `[![${fundBadgeAlt}](${fundBadgeUrl(handle)})](${el<HTMLAnchorElement>("fund-link").href})`
+    : "";
+  if (native) {
+    el("fund-badge-preview-error").hidden = true;
+    if (!handle) el<HTMLDialogElement>("fund-badge-dialog").close();
+  } else if (handle) {
+    preview.src = fundBadgeUrl(handle);
+    preview.hidden = false;
+  }
+}
+
+async function loadNativeFundBadge(handle: string) {
+  const preview = el<HTMLImageElement>("fund-badge-preview");
+  if (preview.hasAttribute("src") || badgePreviewRequest) return;
+  const request = new AbortController();
+  badgePreviewRequest = request;
+  const error = el("fund-badge-preview-error");
+  error.hidden = true;
+  try {
+    const response = await fetch(fundBadgeUrl(handle), { signal: request.signal, credentials: "omit" });
+    if (!response.ok || !/^image\/svg\+xml(?:;|$)/i.test(response.headers.get("Content-Type") ?? "")) {
+      throw new Error("Vista previa no disponible.");
+    }
+    const svg = await response.text();
+    if (request.signal.aborted) return;
+    preview.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    preview.hidden = false;
+  } catch {
+    if (!request.signal.aborted) error.hidden = false;
+  } finally {
+    if (badgePreviewRequest === request) badgePreviewRequest = undefined;
+  }
+}
+
 function applyAccount(result: Account) {
   account = result;
   applyLiveAccount(result);
@@ -379,6 +427,7 @@ function applyAccount(result: Account) {
   fundShareUrl.value = fundLink.href;
   fundShareUrl.hidden = true;
   say("fund-share-status", "");
+  updateFundBadge(result.handle);
   el("fund-share").hidden = false;
   el("gift-note").hidden = true;
   const banner = maybeEl("gift-banner");
@@ -883,6 +932,12 @@ function launch() {
   const savingsBlock = `<p class="subtle codi-savings">Comisión pagada con CoDi: $0.00 MXN<br>
     Recargas confirmadas: <strong id="codi-total">$0.00 MXN</strong><br>
     Ahorrado vs. tarjeta/agregador (~5.5% + fijo): <strong id="codi-savings">$0.00 MXN</strong> estimado al 5.5%.</p>`;
+  const fundBadgeContent = `<div class="fund-badge-content">
+    <img id="fund-badge-preview" alt="${fundBadgeAlt}" hidden>
+    <button id="copy-fund-badge" class="secondary" type="button">Copiar Markdown</button>
+    <input id="fund-badge-markdown" aria-label="Markdown para el README de GitHub" readonly hidden>
+    <p id="fund-badge-status" class="subtle" role="status"></p>
+  </div>`;
 
   const companionCard = `<section id="companion-card" class="card companion" aria-labelledby="companion-title">
     <div class="hero-top">
@@ -912,9 +967,14 @@ function launch() {
       <div class="fund-share-actions">
         <button id="copy-fund-link" class="secondary" type="button">Copiar enlace de créditos</button>
         <a id="fund-link" target="_blank" rel="noopener noreferrer">Ver página de créditos</a>
+        ${native ? `<button id="open-fund-badge" class="secondary" type="button" aria-haspopup="dialog">Badge README</button>` : ""}
       </div>
       <input id="fund-share-url" type="url" aria-label="Enlace público para recibir créditos de API" readonly hidden>
       <p id="fund-share-status" class="subtle" role="status"></p>
+      ${native ? "" : `<section class="fund-badge-card" aria-labelledby="fund-badge-title">
+        <h3 id="fund-badge-title">Badge para tu README de GitHub</h3>
+        ${fundBadgeContent}
+      </section>`}
     </div>
   </section>`;
 
@@ -972,6 +1032,12 @@ function launch() {
   </section>`;
 
   const dialogs = `
+    ${native ? `<dialog id="fund-badge-dialog" aria-labelledby="fund-badge-title">
+      <form method="dialog" class="dialog-close"><button class="icon-button" aria-label="Cerrar">${icon.x}</button></form>
+      <h2 id="fund-badge-title">Badge para tu README de GitHub</h2>
+      <p id="fund-badge-preview-error" class="subtle" role="status" hidden>Vista previa no disponible.</p>
+      ${fundBadgeContent}
+    </dialog>` : ""}
     <dialog id="editor-dialog"><form method="dialog" class="dialog-close"><button class="icon-button" aria-label="Cerrar">${icon.x}</button></form>
       <h2>Conecta tu editor</h2><p>Agrega esta URL y tu clave al configurar un proveedor compatible con OpenAI.</p>
       <label>URL base<input id="editor-url" readonly></label>
@@ -1105,6 +1171,30 @@ function launch() {
       say("fund-share-status", "Copia el enlace seleccionado.");
     }
   });
+  maybeEl("open-fund-badge")?.addEventListener("click", () => {
+    if (!account) return;
+    openDialog("fund-badge-dialog", "copy-fund-badge");
+    void loadNativeFundBadge(account.handle);
+  });
+  el("copy-fund-badge").addEventListener("click", async () => {
+    const field = el<HTMLInputElement>("fund-badge-markdown");
+    const markdown = field.value;
+    if (!markdown) return;
+    const canShowResult = () =>
+      field.value === markdown && (!native || el<HTMLDialogElement>("fund-badge-dialog").open);
+    try {
+      await navigator.clipboard.writeText(markdown);
+      if (!canShowResult()) return;
+      field.hidden = true;
+      say("fund-badge-status", "Markdown copiado.");
+    } catch {
+      if (!canShowResult()) return;
+      field.hidden = false;
+      field.focus();
+      field.select();
+      say("fund-badge-status", "Copia el Markdown seleccionado.");
+    }
+  });
   el("start-session").addEventListener("click", async () => {
     if (connecting) return;
     connecting = true;
@@ -1205,8 +1295,8 @@ function launch() {
     say("settings-error", "");
     openDialog("settings-dialog", "server-url");
   });
-  for (const dialogId of ["editor-dialog", "settings-dialog"] as const) {
-    el<HTMLDialogElement>(dialogId).addEventListener("close", () => {
+  for (const dialogId of ["editor-dialog", "settings-dialog", "fund-badge-dialog"]) {
+    maybeEl<HTMLDialogElement>(dialogId)?.addEventListener("close", () => {
       if (lastDialogTrigger?.isConnected) lastDialogTrigger.focus();
       lastDialogTrigger = null;
     });
@@ -1223,6 +1313,7 @@ function launch() {
       account = undefined;
       giftCheckout?.clear();
       el("fund-share").hidden = true;
+      updateFundBadge();
       key = el<HTMLInputElement>("server-key").value.trim();
       base = value.origin;
       await ensureSession();

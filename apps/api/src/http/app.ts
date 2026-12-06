@@ -15,6 +15,7 @@ import { GiftCertificates } from "../application/gifts.js";
 import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
+import { renderFundBadge } from "../domain/badge.js";
 import { createChatInput } from "../domain/chat.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
 import type { catalog } from "../domain/catalog.js";
@@ -113,6 +114,19 @@ export function createApp({
   });
 
   const unknownHandle = () => apiError(404, "handle_not_found", "No se encontró este usuario.");
+  app.get("/badge/:file", async (c) => {
+    const file = c.req.param("file");
+    if (!file.endsWith(".svg")) return c.notFound();
+    const handle = file.slice(0, -4);
+    if (!/^[a-z0-9_-]{2,32}$/i.test(handle)) return apiError(400, "invalid_handle", "Revisa el nombre de usuario.");
+    if (!await store.rate("badge:ip:" + clientIp(c), 60, 60)) return limit();
+    if (!await store.accountForHandle(handle)) return unknownHandle();
+    return c.body(renderFundBadge(handle), 200, {
+      "Content-Type": "image/svg+xml; charset=utf-8",
+      "Cache-Control": "public, max-age=300",
+      "Access-Control-Allow-Origin": "*",
+    });
+  });
   const lookupHandle = async (handle: string) => {
     const parsed = fundHandle.safeParse(handle);
     return parsed.success && await store.accountForHandle(parsed.data) ? parsed.data : undefined;

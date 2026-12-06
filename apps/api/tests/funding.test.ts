@@ -26,6 +26,21 @@ test("V-15 funding checkout credits the handle once and Kubo displays the gift",
     await companion.getByText("Enlace de créditos copiado.", { exact: true }).waitFor();
     const publicLink = await companion.evaluate(() => navigator.clipboard.readText());
     assert.equal(publicLink, f.url + "/fund/@" + recipient.handle);
+    const badgeUrl = f.url + "/badge/" + recipient.handle + ".svg";
+    const badge = companion.locator("#fund-badge-preview");
+    await companion.waitForFunction(() =>
+      (document.querySelector<HTMLImageElement>("#fund-badge-preview")?.naturalWidth ?? 0) > 0);
+    assert.equal(await badge.getAttribute("src"), badgeUrl);
+    const markdown = `[![Fund my tokens en RefillMX](${badgeUrl})](${publicLink})`;
+    await companion.getByRole("button", { name: "Copiar Markdown" }).click();
+    await companion.getByText("Markdown copiado.", { exact: true }).waitFor();
+    assert.equal(await companion.evaluate(() => navigator.clipboard.readText()), markdown);
+    await companion.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined }));
+    await companion.getByRole("button", { name: "Copiar Markdown" }).click();
+    const webMarkdown = companion.getByRole("textbox", { name: "Markdown para el README de GitHub" });
+    assert.equal(await webMarkdown.inputValue(), markdown);
+    assert.ok(await webMarkdown.evaluate((input: HTMLInputElement) =>
+      input.readOnly && document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length));
     const desktopLayout = await browser.newPage({ viewport: { width: 396, height: 560 } });
     await desktopLayout.addInitScript(({ origin, key }) => {
       Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {} });

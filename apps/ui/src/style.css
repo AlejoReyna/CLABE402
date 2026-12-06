@@ -252,8 +252,8 @@ html.native, body.native {
 .native .hero-actions { margin-top: auto; display: grid; gap: .32rem; }
 .native .hero-actions .primary { padding: .6rem .72rem; font-size: .92rem; }
 .native .fund-share { margin-top: .48rem; gap: .3rem; font-size: .78rem; }
-.native .fund-share-actions { justify-content: space-between; gap: .35rem .5rem; }
-.native .fund-share .secondary { padding: .34rem .55rem; font-size: .78rem; }
+.native .fund-share-actions { justify-content: space-between; gap: .35rem; }
+.native .fund-share .secondary { padding: .34rem .42rem; font-size: .75rem; }
 .native .checkout .section-description { font-size: .8rem; margin: .24rem 0 .45rem; line-height: 1.3; }
 .native .checkout .section-description[data-alert="true"] { color: var(--yellow); font-weight: 600; }
 .native .checkout .field-label, .native .checkout label { font-size: .78rem; margin-bottom: .24rem; }
@@ -342,6 +342,14 @@ html.native, body.native {
 .fund-share input { width: 100%; }
 .fund-share [role="status"]:empty { margin: 0; }
 #fund-link { color: var(--yellow); text-decoration: underline; text-underline-offset: .2em; }
+.fund-badge-card { border: 1px solid var(--line); border-radius: .68rem; padding: .65rem; }
+.fund-badge-card h3 { margin: 0 0 .5rem; font-size: .88rem; }
+.fund-badge-content { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; min-width: 0; }
+.fund-badge-content img { display: block; max-width: 100%; height: auto; }
+.fund-badge-content input, .fund-badge-content [role="status"] { flex-basis: 100%; margin: 0; }
+.fund-badge-content [role="status"]:empty { position: absolute; }
+#fund-badge-dialog { width: min(22rem, calc(100% - 2rem)); }
+#fund-badge-dialog h2 { margin-bottom: .75rem; padding-right: 1.75rem; }
 .codi-savings { line-height: 1.5; margin-top: .75rem; }
 @media (prefers-reduced-motion: no-preference) {
   .native .panel-view.view-enter-next {
