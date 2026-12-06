@@ -47,6 +47,8 @@ const chatFields = z.object({
   ]).optional(),
   reasoning_effort: z.enum(["none", "minimal", "low", "medium", "high", "xhigh"]).nullable().optional(),
   user: z.string().max(128).optional(),
+  // Sent by coding agents (Kimi Code, Codex-style clients) as a cache hint. Accepted and not forwarded.
+  prompt_cache_key: z.string().max(256).optional(),
 });
 
 export function createChatInput(maxCompletionTokens = defaultMaxCompletionTokens) {

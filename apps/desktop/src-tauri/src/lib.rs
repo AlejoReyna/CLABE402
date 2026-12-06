@@ -1,5 +1,6 @@
 #[cfg(target_os = "linux")]
 mod linux_tray;
+mod client_config;
 mod popover;
 
 use std::sync::atomic::Ordering;
@@ -32,6 +33,25 @@ fn hide_popover(app: AppHandle) {
 #[tauri::command]
 fn set_native_select_open(state: tauri::State<'_, PopoverState>, open: bool) {
     state.select_open.store(open, Ordering::SeqCst);
+}
+
+/// Conectar tab: read one of the fixed coding-app config files (None when it does not exist yet).
+#[tauri::command]
+fn read_client_config(target: String) -> Result<Option<String>, String> {
+    let target = client_config::Target::parse(&target).ok_or("Destino desconocido.")?;
+    client_config::read(target, &client_config::home_dir()?)
+}
+
+/// Conectar tab: write one of the fixed coding-app config files, keeping a backup of the original.
+#[tauri::command]
+fn write_client_config(target: String, content: String) -> Result<String, String> {
+    let target = client_config::Target::parse(&target).ok_or("Destino desconocido.")?;
+    let home = client_config::home_dir()?;
+    let path = client_config::write(target, &home, &content)?;
+    Ok(match path.strip_prefix(&home) {
+        Ok(relative) => format!("~/{}", relative.display()),
+        Err(_) => path.display().to_string(),
+    })
 }
 
 #[tauri::command]
@@ -101,7 +121,9 @@ pub fn run() {
             hide_popover,
             set_native_select_open,
             get_desktop_view,
-            set_desktop_view
+            set_desktop_view,
+            read_client_config,
+            write_client_config
         ])
         .setup(|app| {
             #[cfg(not(target_os = "linux"))]
