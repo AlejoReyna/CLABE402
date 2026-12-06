@@ -20,5 +20,7 @@ import receipt from "lucide/icons/receipt.svg?raw";
 import gauge from "lucide/icons/gauge.svg?raw";
 import timer from "lucide/icons/timer.svg?raw";
 import arrowRight from "lucide/icons/arrow-right.svg?raw";
+import gift from "lucide/icons/gift.svg?raw";
+import user from "lucide/icons/user.svg?raw";
 
-export const icon = { zap, wallet, code, qr, phone, copy, link, radio, panel, x, check, play, lock, clock, settings, circle, volumeOn, volumeOff, receipt, gauge, timer, arrowRight };
+export const icon = { zap, wallet, code, qr, phone, copy, link, radio, panel, x, check, play, lock, clock, settings, circle, volumeOn, volumeOff, receipt, gauge, timer, arrowRight, gift, user };
