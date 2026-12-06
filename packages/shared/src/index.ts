@@ -11,14 +11,22 @@ export const chargeSchema = z.object({
   payment_url: z.string().url().nullable(),
   expires_at: z.string().datetime().nullable(),
 });
+const fundAmount = z.union([z.literal(10), z.literal(20), z.literal(50)]);
+// 0.01 MXN lets the owner verify the production CoDi flow end to end with a real payment (ALLOW_TEST_CENT).
+const testCentAmount = z.union([z.literal(0.01), fundAmount]);
 const chargeFields = {
   method: chargeMethod,
-  amount_mxn: z.union([z.literal(10), z.literal(20), z.literal(50)]),
+  amount_mxn: fundAmount,
   phone_mx: z.string().regex(/^\d{10}$/).optional(),
 };
 const hasPushPhone = (value: { method: string; phone_mx?: string }) =>
   (value.method === "push") === Boolean(value.phone_mx);
-export const chargeInput = z.object(chargeFields).strict().refine(hasPushPhone);
+/** Self top-up validator; fixed MXN tiers unless the gateway enables the 0.01 MXN test charge. */
+export function createChargeInput(allowTestCent = false) {
+  return z.object({ ...chargeFields, amount_mxn: allowTestCent ? testCentAmount : fundAmount }).strict().refine(hasPushPhone);
+}
+export const chargeInput = createChargeInput(true);
+export const publicConfigSchema = z.object({ allow_test_cent: z.boolean() });
 export const fundHandle = z.string().regex(/^@?[a-zA-Z0-9_-]{1,64}$/).transform((handle) => handle.replace(/^@/, ""));
 const supporterText = z.string().trim().max(140).optional();
 export const fundInput = z.object({
