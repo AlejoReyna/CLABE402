@@ -8,7 +8,11 @@ import {
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
 import {
-  applyLiveAccount, autonomyText, liveDone, liveFailed, liveWorking, renderLiveAccount, setLiveBalance,
+  createGiftCheckout, renderCheckoutModeSwitch, renderGiftCheckout,
+  type CheckoutMode, type GiftCheckoutController,
+} from "./gift";
+import {
+  applyLiveAccount, autonomyText, liveDone, liveFailed, liveWorking, renderLiveAccount, reservedBalance, setLiveBalance,
 } from "./live-account";
 import { native, notification, setupNative, type PopoverAnchor } from "./native";
 import {
@@ -47,6 +51,8 @@ let renderingQr = 0;
 let chargeExpiry: number | undefined;
 let warmedUpBase = "";
 let panelViews: PanelViewController | null = null;
+let checkoutMode: CheckoutMode = "self";
+let giftCheckout: GiftCheckoutController | null = null;
 const liveRequests = new Set<string>();
 
 const prices = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
@@ -85,7 +91,8 @@ function syncRechargeBadge() {
   if (!panelViews) return;
   const needsAttention = status === "PAYMENT_PENDING_402"
     || status === "LOW_BALANCE"
-    || Boolean(charge && (charge.status === "PENDING" || charge.status === "CREATING"));
+    || Boolean(charge && (charge.status === "PENDING" || charge.status === "CREATING"))
+    || Boolean(giftCheckout?.hasPending());
   panelViews.setBadge("recharge", needsAttention);
 }
 
@@ -192,24 +199,61 @@ function setHeroError(message: string) {
   if (heroError) heroError.textContent = message;
 }
 
+function syncCheckoutDescription() {
+  const checkoutDescription = maybeEl("checkout-description");
+  if (!checkoutDescription) return;
+  checkoutDescription.hidden = checkoutMode === "gift";
+  if (checkoutDescription.hidden) return;
+  checkoutDescription.dataset.alert = String(status === "PAYMENT_PENDING_402");
+  checkoutDescription.textContent = status === "PAYMENT_PENDING_402"
+    ? "Saldo insuficiente (402). Escanea el QR para continuar."
+    : "Recarga con CoDi desde tu app bancaria.";
+}
+
+function setCheckoutMode(next: CheckoutMode, options?: { focusRecipient?: boolean }) {
+  checkoutMode = next;
+  const checkoutCard = maybeEl("checkout-card");
+  if (checkoutCard) checkoutCard.dataset.mode = next;
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-checkout-mode]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.checkoutMode === next));
+  }
+  const selfPane = maybeEl("self-checkout");
+  const giftPane = maybeEl("gift-checkout");
+  if (selfPane) selfPane.hidden = next !== "self";
+  if (giftPane) giftPane.hidden = next !== "gift";
+  say("checkout-title", next === "gift" ? "Regalar créditos" : "Recargar créditos");
+  const headingIcon = maybeEl("checkout-icon");
+  if (headingIcon) headingIcon.innerHTML = next === "gift" ? icon.gift : icon.qr;
+  syncCheckoutDescription();
+  if (options?.focusRecipient && next === "gift") giftCheckout?.focusRecipient();
+}
+
+function pulseBalance() {
+  const target = maybeEl("balance");
+  if (!target || prefersReducedMotion()) return;
+  target.classList.remove("balance-bump");
+  void target.offsetWidth;
+  target.classList.add("balance-bump");
+}
+
 function setStatus(next: Status) {
   status = next;
   const [title, subtitle] = statuses[status];
   say("status-text", title);
   const left = autonomyText();
   say("status-detail", next === "LOW_BALANCE" && left ? "Te alcanza para " + left + "." : subtitle);
-  el("companion-card").dataset.state = status;
+  const card = el("companion-card");
+  card.dataset.state = status;
+  if (next !== "RECHARGED") {
+    delete card.dataset.celebration;
+    el("gift-note").hidden = true;
+    const banner = maybeEl("gift-banner");
+    if (banner) banner.hidden = true;
+  }
   const bubbleRecharge = maybeEl("bubble-recharge");
   if (bubbleRecharge) bubbleRecharge.hidden = !(next === "LOW_BALANCE" || next === "PAYMENT_PENDING_402");
-  if (next !== "RECHARGED") el("gift-note").hidden = true;
   say("activity-status", status === "PAYMENT_PENDING_402" ? "HTTP 402" : title);
-  const checkoutDescription = maybeEl("checkout-description");
-  if (checkoutDescription) {
-    checkoutDescription.dataset.alert = String(next === "PAYMENT_PENDING_402");
-    checkoutDescription.textContent = next === "PAYMENT_PENDING_402"
-      ? "Saldo insuficiente (402). Escanea el QR para continuar."
-      : "Recarga con CoDi desde tu app bancaria.";
-  }
+  syncCheckoutDescription();
   syncPrimaryAction();
   syncRechargeBadge();
   if (account) syncBalanceIndicator(account.balance_mxn);
@@ -314,6 +358,7 @@ function setBalance(value: string) {
   setLiveBalance(value);
   syncBalanceIndicator(value);
   syncPrimaryAction();
+  giftCheckout?.refreshBalance();
 }
 
 function showSavings(totals?: Account["codi"]) {
@@ -336,6 +381,9 @@ function applyAccount(result: Account) {
   say("fund-share-status", "");
   el("fund-share").hidden = false;
   el("gift-note").hidden = true;
+  const banner = maybeEl("gift-banner");
+  if (banner) banner.hidden = true;
+  delete el("companion-card").dataset.celebration;
   el("start-session").hidden = true;
   el("integration").hidden = false;
   const activityList = maybeEl("activity");
@@ -362,7 +410,7 @@ function triggerWarmup() {
 /** Show the $0.01 test top-up when the gateway has ALLOW_TEST_CENT on. */
 async function loadTestCent() {
   const config = publicConfigSchema.safeParse(await fetch(endpoint("/v1/public/config")).then((r) => r.json()).catch(() => null));
-  const row = document.querySelector<HTMLElement>(".amounts");
+  const row = maybeEl("self-amounts");
   if (!row || !config.success || !config.data.allow_test_cent || row.querySelector('[data-amount="0.01"]')) return;
   testCent = true;
   const button = document.createElement("button");
@@ -371,7 +419,7 @@ async function loadTestCent() {
   button.textContent = "$0.01";
   button.addEventListener("click", () => { amount = 0.01; renderCheckout(); });
   row.prepend(button);
-  row.style.gridTemplateColumns = "repeat(4, minmax(0, 1fr))";
+  row.classList.add("amounts-four");
   amount = 0.01;
   renderCheckout();
 }
@@ -449,7 +497,10 @@ function handlePaymentRequired402(incomingCharge: Charge | null) {
   // Only jump on the transition into 402 so repeated 402s don't keep pulling the user away from Companion.
   const entering = status !== "PAYMENT_PENDING_402";
   setStatus("PAYMENT_PENDING_402");
-  if (native && entering) setPanelView("recharge");
+  if (native && entering) {
+    setCheckoutMode("self");
+    setPanelView("recharge");
+  }
   const validIncoming = incomingCharge && (incomingCharge.status === "PENDING" || incomingCharge.status === "CREATING");
   if (validIncoming) {
     const sameCharge = charge?.id === incomingCharge.id;
@@ -528,10 +579,17 @@ function receive(event: DomainEvent) {
     case "CHARGE_PAID": {
       setStatus("RECHARGED");
       playTone("ping");
+      pulseBalance();
       if (event.codi) showSavings(event.codi);
       if (event.type === "GIFT_RECEIVED") {
         const from = event.supporter_name || "Una persona";
         const summary = from + " compró " + peso(event.amount_mxn) + " MXN en créditos de API.";
+        el("companion-card").dataset.celebration = "gift";
+        const banner = maybeEl("gift-banner");
+        if (banner) {
+          banner.hidden = false;
+          say("gift-banner-text", "Regalo +" + peso(event.amount_mxn));
+        }
         say("status-text", "¡Créditos de API recibidos!");
         say("status-detail", summary);
         el("gift-note").hidden = !event.supporter_note;
@@ -539,7 +597,11 @@ function receive(event: DomainEvent) {
         addActivity(event.supporter_note ? summary + " «" + event.supporter_note + "»" : summary, "+" + peso(event.amount_mxn));
         void notification("RefillMX · Créditos recibidos", event.supporter_note ? summary + " " + event.supporter_note : summary)
           .catch(() => undefined);
+        giftCheckout?.onGiftReceived(event.charge_id);
       } else {
+        delete el("companion-card").dataset.celebration;
+        const banner = maybeEl("gift-banner");
+        if (banner) banner.hidden = true;
         el("gift-note").hidden = true;
         addActivity("Recarga CoDi confirmada", "+" + peso(event.amount_mxn));
         void notification("RefillMX · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
@@ -547,6 +609,7 @@ function receive(event: DomainEvent) {
       if (charge?.id === event.charge_id) void showCharge({ ...charge, status: "PAID" });
       if (native) {
         setPanelView("companion");
+        if (event.type === "GIFT_RECEIVED") hopKubo();
       }
       if (paused) {
         const retry = paused;
@@ -556,6 +619,7 @@ function receive(event: DomainEvent) {
       break;
     }
   }
+  giftCheckout?.refreshBalance();
 }
 
 async function watchEvents(cursor: string, signal: AbortSignal) {
@@ -829,7 +893,9 @@ function launch() {
       <div class="kubo-stage"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span>
         <span class="spark spark-one">+</span><span class="spark spark-two">+</span><span class="spark spark-three">+</span>
         <img src="${root}" width="166" height="154" alt="Kubo, un robot amarillo"></div>
-      <div class="companion-status" role="status"><strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p>
+      <div class="companion-status" role="status">
+        <span id="gift-banner" class="gift-banner" hidden>${icon.gift}<span id="gift-banner-text"></span></span>
+        <strong id="status-text">Listo para trabajar</strong><p id="status-detail"></p>
         ${native ? `<button id="bubble-recharge" class="bubble-action" type="button" hidden>Recargar ${icon.arrowRight}</button>` : ""}</div>
     </div>
     <p id="gift-note" class="gift-note" role="status" hidden></p>
@@ -852,29 +918,35 @@ function launch() {
     </div>
   </section>`;
 
-  const checkoutCard = `<section id="checkout-card" class="card checkout" aria-labelledby="checkout-title">
-    <div class="card-heading"><span class="section-icon">${icon.qr}</span><h2 id="checkout-title">Recargar créditos</h2></div>
+  const checkoutCard = `<section id="checkout-card" class="card checkout" data-mode="self" aria-labelledby="checkout-title">
+    <div class="checkout-top">
+      <div class="card-heading"><span id="checkout-icon" class="section-icon">${icon.qr}</span><h2 id="checkout-title">Recargar créditos</h2></div>
+      ${renderCheckoutModeSwitch("self")}
+    </div>
     <p id="checkout-description" class="section-description">Recarga con CoDi desde tu app bancaria.</p>
-    <div class="field-label">Monto en MXN</div>
-    <div class="amounts" aria-label="Monto en MXN">
-      <button type="button" data-amount="10" aria-pressed="false">$10</button>
-      <button type="button" data-amount="20" aria-pressed="true">$20</button>
-      <button type="button" data-amount="50" aria-pressed="false">$50</button>
+    <div id="self-checkout" class="self-checkout">
+      <div class="field-label">Monto en MXN</div>
+      <div id="self-amounts" class="amounts" aria-label="Monto en MXN">
+        <button type="button" data-amount="10" aria-pressed="false">$10</button>
+        <button type="button" data-amount="20" aria-pressed="true">$20</button>
+        <button type="button" data-amount="50" aria-pressed="false">$50</button>
+      </div>
+      <div class="field-label">Método de pago</div>
+      <div class="methods" aria-label="Método de pago">
+        <button type="button" data-method="qr" aria-pressed="true">${icon.qr} QR</button>
+        <button type="button" data-method="push" aria-pressed="false">${icon.phone} Push</button>
+        <button type="button" data-method="link" aria-pressed="false">${icon.link} Enlace</button>
+      </div>
+      <label id="phone-row" class="phone-field" hidden>Celular mexicano
+        <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" maxlength="13">
+        <span class="subtle">Envía el cobro a quien lo solicitó.</span>
+      </label>
+      <button id="create-charge" class="primary" type="button">${icon.zap} <span id="charge-action">Generar QR CoDi</span></button>
+      <p class="subtle payment-note">${icon.lock} El pago se autoriza en tu banco.</p>
+      <p id="checkout-error" class="error" role="status"></p>
+      ${chargePanel}
     </div>
-    <div class="field-label">Método de pago</div>
-    <div class="methods" aria-label="Método de pago">
-      <button type="button" data-method="qr" aria-pressed="true">${icon.qr} QR</button>
-      <button type="button" data-method="push" aria-pressed="false">${icon.phone} Push</button>
-      <button type="button" data-method="link" aria-pressed="false">${icon.link} Enlace</button>
-    </div>
-    <label id="phone-row" class="phone-field" hidden>Celular mexicano
-      <input id="phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="10 dígitos" maxlength="13">
-      <span class="subtle">Envía el cobro a quien lo solicitó.</span>
-    </label>
-    <button id="create-charge" class="primary" type="button">${icon.zap} <span id="charge-action">Generar QR CoDi</span></button>
-    <p class="subtle payment-note">${icon.lock} El pago se autoriza en tu banco.</p>
-    <p id="checkout-error" class="error" role="status"></p>
-    ${chargePanel}
+    ${renderGiftCheckout(native)}
   </section>`;
 
   const consoleCard = `<section id="console-card" class="card console" aria-labelledby="console-title">
@@ -994,7 +1066,31 @@ function launch() {
   }
 
   initAudio(el<HTMLButtonElement>("audio-toggle"));
+  giftCheckout = createGiftCheckout({
+    native,
+    endpoint,
+    reply,
+    hasBase: () => Boolean(base),
+    requireBase: () => openDialog("settings-dialog", "server-url"),
+    senderHandle: () => account?.handle,
+    availableBalance: () => Number(account?.balance_mxn ?? 0) - reservedBalance(),
+    authenticatedHeaders: () => headers(true),
+    onBalanceChange: setBalance,
+    peso,
+    humanError,
+    addActivity,
+    notify: notification,
+    onPendingChange: syncRechargeBadge,
+    onGoCompanion: () => setPanelView("companion"),
+  });
+  for (const button of document.querySelectorAll<HTMLButtonElement>("[data-checkout-mode]")) {
+    button.addEventListener("click", () => {
+      const next = button.dataset.checkoutMode as CheckoutMode;
+      if (next === "self" || next === "gift") setCheckoutMode(next, { focusRecipient: next === "gift" });
+    });
+  }
   setStatus("IDLE");
+  setCheckoutMode("self");
   renderCheckout();
   el("copy-fund-link").addEventListener("click", async () => {
     const field = el<HTMLInputElement>("fund-share-url");
@@ -1022,12 +1118,14 @@ function launch() {
   document.getElementById("primary-action")?.addEventListener("click", () => {
     const intent = document.getElementById("primary-action")?.dataset.intent;
     if (intent === "view-charge") {
+      setCheckoutMode("self");
       setPanelView("recharge");
       const link = el<HTMLAnchorElement>("share-link");
       if (!link.hidden) link.focus();
       return;
     }
     if (intent === "recharge-now") {
+      setCheckoutMode("self");
       setPanelView("recharge");
       const phoneInput = el<HTMLInputElement>("phone");
       if (method === "push" && !/^\d{10}$/.test(phoneInput.value.replaceAll(/\s/g, ""))) {
@@ -1045,11 +1143,13 @@ function launch() {
       openDialog("editor-dialog", "copy-config");
       return;
     }
+    setCheckoutMode("self");
     setPanelView("recharge");
     document.querySelector<HTMLButtonElement>('[data-amount][aria-pressed="true"]')?.focus();
   });
   el("create-charge").addEventListener("click", () => void createCharge());
   document.getElementById("bubble-recharge")?.addEventListener("click", () => {
+    setCheckoutMode("self");
     setPanelView("recharge", { focusTab: true });
   });
   const routing = maybeEl<HTMLSelectElement>("routing");
@@ -1121,6 +1221,7 @@ function launch() {
       }
       viewer?.abort();
       account = undefined;
+      giftCheckout?.clear();
       el("fund-share").hidden = true;
       key = el<HTMLInputElement>("server-key").value.trim();
       base = value.origin;
@@ -1148,6 +1249,7 @@ function launch() {
   void setupNative(() => {
     amount = testCent ? 0.01 : 20;
     method = "qr";
+    setCheckoutMode("self");
     renderCheckout();
     setPanelView("recharge");
     void createCharge("qr", amount, true);

@@ -44,3 +44,34 @@ export interface PaymentLedger {
     reference?: string;
   }): Promise<"credited" | "duplicate" | "unmatched" | "mismatch">;
 }
+
+export interface GiftEmailPayload {
+  gift_id: string;
+  sender_handle: string;
+  recipient_email: string;
+  recipient_handle?: string;
+  amount_mxn: string;
+  note?: string;
+  redeem_url?: string;
+  issued_at: string;
+}
+
+export interface GiftEmailNotifier {
+  sendGiftCertificate(payload: GiftEmailPayload): Promise<boolean>;
+}
+
+export type GiftIssueResult =
+  | { ok: true; senderHandle: string; balance: bigint; recipientHandle?: string }
+  | { ok: false; reason: "insufficient_balance"; balance: bigint }
+  | { ok: false; reason: "handle_not_found" }
+  | { ok: false; reason: "self_gift" };
+
+export interface GiftLedger {
+  issueGiftFromBalance(account: string, input: {
+    giftId: string;
+    amount: bigint;
+    recipientEmail: string;
+    recipientHandle?: string;
+    note?: string;
+  }): Promise<GiftIssueResult>;
+}

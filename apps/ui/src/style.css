@@ -78,6 +78,7 @@ h2 { font-weight: 750; font-size: 1.13rem; line-height: 1.15; letter-spacing: -.
 .balance-indicator.empty { color: var(--yellow); background: #3a3221; }
 .field-label, label { display: block; font-size: .9rem; font-weight: 650; margin-bottom: .42rem; }
 .amounts, .methods { display: grid; gap: .44rem; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 0 0 .92rem; }
+.amounts.amounts-four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .amounts button, .methods button, .secondary, .icon-button { border: 1px solid var(--line); background: #272b2b; border-radius: .54rem; }
 .amounts button { padding: .55rem .15rem; font-size: 1.13rem; font-weight: 750; }
 .methods button { display: flex; justify-content: center; align-items: center; gap: .3rem; padding: .53rem .2rem; font-size: .875rem; }
@@ -265,7 +266,7 @@ html.native, body.native {
 .native .checkout .phone-field .subtle { display: block; margin-top: .18rem; font-size: .74rem; line-height: 1.25; }
 .native .checkout #create-charge.primary { padding: .5rem .65rem; font-size: .88rem; }
 .native .checkout .payment-note { margin-top: .45rem; font-size: .78rem; }
-.native .checkout[data-has-charge="true"] .payment-note { display: none; }
+.native .checkout[data-has-charge="true"] .self-checkout .payment-note { display: none; }
 .native .checkout .error, .native .companion .error { font-size: .78rem; margin-top: .28rem; line-height: 1.3; }
 .native .charge {
   margin-top: .48rem; padding: .52rem .62rem; gap: .32rem;
@@ -485,3 +486,147 @@ html.native, body.native {
 .native .kubo-row .kubo-stage img { width: 6.2rem; }
 .native .kubo-row .orbit { width: 7rem; height: 4.2rem; }
 .native .kubo-row .orbit-two { width: 8.4rem; height: 5rem; }
+
+/* Segmented control (Para mí / Regalar) y flujo de regalo */
+.checkout-top {
+  display: flex; align-items: center; justify-content: space-between; gap: .55rem; flex-wrap: wrap;
+}
+.mode-switch {
+  display: inline-grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .18rem;
+  padding: .16rem; background: #171a1a; border: 1px solid #2e3232; border-radius: .56rem;
+}
+.mode-switch-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: .28rem;
+  padding: .28rem .56rem; border: 1px solid transparent; border-radius: .42rem;
+  background: transparent; color: var(--muted); font-size: .8rem; font-weight: 650; line-height: 1.1; white-space: nowrap;
+  transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+.mode-switch-btn svg { width: .82rem; height: .82rem; }
+.mode-switch-btn:hover { color: var(--text); }
+.mode-switch-btn[aria-pressed="true"] {
+  background: #3b3320; border-color: #a68235; color: #ffdc78;
+}
+.self-checkout, .gift-checkout { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.gift-checkout { margin-top: .55rem; }
+.gift-compose { display: flex; flex-direction: column; flex: 1 1 auto; }
+.gift-payment { margin-bottom: .55rem; }
+.gift-payment .mode-switch-btn:disabled { opacity: .55; cursor: default; }
+.gift-inputs { display: grid; gap: .62rem; margin-bottom: .82rem; }
+.gift-field { margin-bottom: 0; }
+.gift-compose #gift-certificate-note { margin: 0 0 .42rem; }
+.gift-feedback { display: flex; align-items: center; gap: .45rem; }
+.gift-use-qr { flex: none; margin-top: .28rem; }
+.gift-stage {
+  display: flex; flex-direction: column; flex: 1 1 auto; gap: .55rem;
+  padding: .75rem; border-radius: .7rem; background: #181b1a; border: 1px solid var(--line);
+}
+.gift-stage[data-gift-status="paid"] { border-color: #4f7a4c; background: #1a241b; }
+.gift-stage-head {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+}
+.gift-stage-head strong { color: var(--yellow); font-size: .96rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gift-recipient-pill {
+  display: inline-flex; align-items: center; gap: .32rem; min-width: 0;
+  padding: .2rem .52rem; border-radius: 999px;
+  background: #2f2a1b; border: 1px solid #6b5626; color: #ffdc78;
+  font-size: .8rem; font-weight: 700;
+}
+.gift-recipient-pill svg { width: .82rem; height: .82rem; flex: none; }
+.gift-recipient-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gift-stage-note {
+  margin: 0; color: var(--muted); font-size: .82rem; font-style: italic;
+  overflow-wrap: anywhere;
+}
+.gift-qr-wrap {
+  display: grid; justify-items: center; text-align: center; gap: .45rem;
+  margin: auto 0; padding: .2rem 0;
+}
+.gift-qr-wrap img { background: white; border-radius: .45rem; width: 176px; height: 176px; }
+.gift-sent {
+  display: grid; justify-items: center; text-align: center; gap: .38rem;
+  margin: auto 0; padding: .5rem .35rem;
+}
+.gift-sent-icon {
+  display: grid; place-items: center; width: 2.35rem; height: 2.35rem; border-radius: 999px;
+  background: #273b2a; border: 1px solid #538650; color: var(--green);
+}
+.gift-sent-icon svg { width: 1.2rem; height: 1.2rem; }
+.gift-sent strong { font-size: 1.05rem; color: var(--text); }
+.gift-sent p { margin: 0; font-size: .84rem; overflow-wrap: anywhere; min-width: 0; max-width: 100%; }
+.gift-stage-actions {
+  display: flex; align-items: center; gap: .45rem; margin-top: auto;
+}
+.gift-stage-actions > button { flex: 1 1 0; }
+
+/* Celebración de regalo recibido en Companion */
+.gift-banner {
+  display: inline-flex; align-items: center; gap: .26rem; margin-bottom: .22rem;
+  padding: .12rem .46rem; border-radius: 999px;
+  background: #3b3320; border: 1px solid #a68235; color: #ffdc78;
+  font-size: .72rem; font-weight: 700; line-height: 1.2;
+}
+.gift-banner svg { width: .74rem; height: .74rem; }
+.companion[data-celebration="gift"] .kubo-stage {
+  background: radial-gradient(ellipse, #f6cb584d, #8bc97626 52%, transparent 72%);
+}
+
+/* Ajustes compactos para el panel nativo 396x560 sin scroll */
+.native .checkout-top { flex-wrap: nowrap; gap: .36rem; }
+.native .checkout-top .card-heading { min-width: 0; gap: .38rem; }
+.native .checkout-top .card-heading h2 { font-size: .88rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.native .mode-switch { flex: 0 0 auto; padding: .14rem; border-radius: .5rem; }
+.native .mode-switch-btn { padding: .22rem .42rem; font-size: .74rem; gap: .22rem; }
+.native .mode-switch-btn svg { width: .76rem; height: .76rem; }
+.native .checkout .gift-payment { margin-bottom: .4rem; }
+.native .checkout .gift-use-qr { padding: .3rem .5rem; font-size: .76rem; }
+.native .checkout .gift-inputs { gap: .36rem; margin-bottom: .48rem; }
+.native .gift-inputs:has(#gift-email-field:not([hidden])) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.native #gift-email-field { grid-column: 1 / -1; }
+.native .gift-compose #gift-certificate-note { font-size: .72rem; }
+.native .checkout .gift-field input { padding: .34rem .5rem; margin-top: .18rem; font-size: .82rem; }
+.native .checkout #create-gift.primary { padding: .5rem .65rem; font-size: .86rem; }
+.native .checkout .gift-legal { margin-top: .38rem; font-size: .72rem; }
+.native .gift-stage { padding: .54rem .62rem; gap: .34rem; }
+.native .gift-stage-head strong { font-size: .88rem; }
+.native .gift-recipient-pill { font-size: .74rem; padding: .16rem .44rem; }
+.native .gift-stage-note {
+  font-size: .74rem; line-height: 1.25;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.native .gift-qr-wrap { gap: .3rem; padding: .05rem 0; }
+.native .gift-qr-wrap img { width: 142px; height: 142px; }
+.native .gift-qr-wrap p { font-size: .76rem; line-height: 1.25; margin: 0; }
+.native .gift-sent { gap: .28rem; padding: .25rem .2rem; }
+.native .gift-sent-icon { width: 2rem; height: 2rem; }
+.native .gift-sent-icon svg { width: 1.05rem; height: 1.05rem; }
+.native .gift-sent strong { font-size: .96rem; }
+.native .gift-sent p { font-size: .78rem; line-height: 1.3; }
+.native .gift-stage-actions .secondary,
+.native .gift-stage-actions .primary { padding: .42rem .55rem; font-size: .8rem; }
+.native .companion[data-celebration="gift"] .companion-status {
+  border-color: #a68235; background: #262318;
+}
+.native .gift-banner { font-size: .68rem; padding: .1rem .38rem; margin-bottom: .16rem; }
+.native .gift-note {
+  padding: .26rem .5rem; margin: 0 0 .32rem;
+  border-radius: .44rem; border-left: 2px solid var(--yellow); background: #221f16;
+  font-size: .75rem; line-height: 1.28; text-align: left; color: #ffdc78;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .balance-bump { animation: balance-bump 480ms ease-out; }
+  @keyframes balance-bump {
+    0% { color: var(--yellow); transform: scale(1.08); }
+    100% { color: var(--text); transform: scale(1); }
+  }
+  .gift-stage[data-gift-status="paid"] .gift-sent {
+    animation: gift-sent-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  @keyframes gift-sent-in {
+    from { opacity: 0; transform: translateY(6px) scale(.98); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+  }
+}

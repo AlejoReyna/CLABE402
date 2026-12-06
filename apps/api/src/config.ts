@@ -34,6 +34,8 @@ const schema = z.object({
   ALLOW_TEST_CENT: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
+  GIFT_EMAIL_LAMBDA_NAME: optionalString,
+  GIFT_EMAIL_AWS_REGION: optionalString,
 });
 
 export function config(env: NodeJS.ProcessEnv) {
