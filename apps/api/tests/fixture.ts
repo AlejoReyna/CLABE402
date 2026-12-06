@@ -28,7 +28,7 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export async function fixture(enableSecondary = false, bankAccountId?: string, minReservation?: bigint) {
+export async function fixture(enableSecondary = false, bankAccountId?: string, minReservation?: bigint, demoCentMode = false) {
   const database = process.env.TEST_DATABASE_URL;
   if (!database) throw new Error("Set TEST_DATABASE_URL to a migrated test database");
   const store = new PostgresStore(database);
@@ -98,7 +98,7 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
     },
   } : {});
   const charges = new Charges(store,
-    new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret);
+    new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret, demoCentMode);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
   const gateway = new ChatGateway(store, llm, async (account) =>
     charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n, minReservation);
@@ -106,7 +106,8 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
   const indexPage = serveStatic({ path: ui + "index.html" });
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
-    publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined });
+    publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined,
+    demoCentMode });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/", indexPage);
@@ -155,7 +156,7 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
     const push = charge.method === "push";
     return {
       type: push ? "codi.pn.payment_received" : "codi.qr.payment_received",
-      amount: Number(charge.amount_mxn),
+      amount: Number(charge.charged_mxn ?? charge.amount_mxn),
       datePaid: Math.floor(Date.now() / 1000),
       transactionId: push ? row.pey_charge_id : randomUUID(),
       ...(push ? {} : { codiQrId: row.pey_charge_id }),

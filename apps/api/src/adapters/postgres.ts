@@ -5,13 +5,14 @@ import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage, UsageStats } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
-import type { ChargeStore, GiftIssueResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+import type { ChargeAmount, ChargeStore, GiftIssueResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type AccountRow = { id: string; handle: string; balance_micros: string; low_balance_micros: string; routing_mode: RoutingMode };
 type ChargeRow = {
   id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
+  charged_micros: string; demo_cent: boolean;
   method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
   kind: "SELF_TOPUP" | "FUND_MY_TOKENS"; supporter_name: string | null; supporter_note: string | null;
   qr_payload: string | null; payment_url: string | null; expires_at: string | null;
@@ -35,6 +36,7 @@ function toCharge(row: ChargeRow) {
     qr_payload: row.qr_payload,
     payment_url: row.payment_url,
     expires_at: row.expires_at ? new Date(row.expires_at).toISOString() : null,
+    ...(row.demo_cent ? { demo_cent: true, charged_mxn: money(BigInt(row.charged_micros)) } : {}),
   });
 }
 
@@ -262,14 +264,15 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     });
   }
 
-  async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string, fund?: FundDetails) {
+  async prepare(account: string, amount: ChargeAmount, method: Charge["method"], phoneDigest?: string, fund?: FundDetails) {
     return this.db.transaction(async (tx) => {
       await lock(tx, account);
       const kind = fund ? "FUND_MY_TOKENS" : "SELF_TOPUP";
       const existing = fund ? undefined : (await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE account_id = ${account} AND method = ${method}
           AND kind = 'SELF_TOPUP'
-          AND amount_micros = ${amount} AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
+          AND amount_micros = ${amount.nominal} AND charged_micros = ${amount.charged}
+          AND demo_cent = ${amount.demoCent} AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
           AND status IN ('CREATING', 'PENDING')
           AND (expires_at > now() OR (expires_at IS NULL AND
             (status = 'PENDING' OR created_at > now() - interval '30 seconds')))
@@ -282,9 +285,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       const reference = String(randomInt(1, 10_000_000));
       const expires = new Date(Date.now() + 360_000);
       const { rows: [row] } = await tx.execute<ChargeRow>(sql`
-        INSERT INTO codi_charges (id, account_id, amount_micros, method, status, concept, reference, phone_digest, expires_at,
-          kind, supporter_name, supporter_note)
-        VALUES (${id}, ${account}, ${amount}, ${method}, 'CREATING', ${concept}, ${reference},
+        INSERT INTO codi_charges (id, account_id, amount_micros, charged_micros, demo_cent, method, status, concept,
+          reference, phone_digest, expires_at, kind, supporter_name, supporter_note)
+        VALUES (${id}, ${account}, ${amount.nominal}, ${amount.charged}, ${amount.demoCent}, ${method}, 'CREATING', ${concept}, ${reference},
           ${phoneDigest ?? null}, ${expires.toISOString()}::timestamptz,
           ${kind}, ${fund?.supporter_name || null}, ${fund?.supporter_note || null}) RETURNING *`);
       if (!row) throw new Error("Charge was not saved");
@@ -330,22 +333,28 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       const { rows: [charge] } = await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE id = ${candidate.id} AND ${match} FOR UPDATE`);
       if (!charge) return "unmatched";
-      if (BigInt(charge.amount_micros) !== payment.amount) return "mismatch";
+      // pey must report exactly what it was asked to collect; the ledger then credits the nominal package.
+      if (BigInt(charge.charged_micros) !== payment.amount) return "mismatch";
       if (payment.method === "push" && charge.concept !== payment.concept && payment.concept !== undefined) return "mismatch";
       if (charge.kind === "FUND_MY_TOKENS" && charge.status === "PAID") return "duplicate";
-      const balance = BigInt(account.balance_micros) + payment.amount;
+      // A symbolic 0.01 MXN charge credits its nominal package once; paying the same QR again adds nothing.
+      if (charge.demo_cent && charge.status === "PAID") return "duplicate";
+      const credited = BigInt(charge.amount_micros);
+      const balance = BigInt(account.balance_micros) + credited;
+      const audit = charge.demo_cent
+        ? { demo_cent: true, nominal_mxn: money(credited), paid_mxn: money(payment.amount) } : {};
       const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
         (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
-        VALUES (${account.id}, 'TOPUP_CODI', ${payment.amount}, 'CODI_CLEARING', ${balance},
+        VALUES (${account.id}, 'TOPUP_CODI', ${credited}, 'CODI_CLEARING', ${balance},
           ${"pey:" + payment.transactionId},
-          ${JSON.stringify({ charge_id: charge.id, delivery_id: payment.deliveryId })}::jsonb)
+          ${JSON.stringify({ charge_id: charge.id, delivery_id: payment.deliveryId, ...audit })}::jsonb)
         ON CONFLICT (idempotency_key) DO NOTHING`);
       if (!rowCount) return "duplicate";
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance} WHERE id = ${account.id}`);
       await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = COALESCE(paid_at, ${payment.paidAt.toISOString()}::timestamptz),
         pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
       const credit = {
-        charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(payment.amount),
+        charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(credited),
         codi: await codiTotals(tx, account.id),
       };
       await event(tx, account.id, charge.kind === "FUND_MY_TOKENS"

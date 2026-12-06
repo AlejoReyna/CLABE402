@@ -30,6 +30,7 @@ type Deps = {
   maxCompletionTokens?: number;
   publicOrigin?: string;
   allowTestCent?: boolean;
+  demoCentMode?: boolean;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
 };
 
@@ -44,6 +45,7 @@ function clientIp(c: Context) {
 
 export function createApp({
   store, charges, chat, webhook, gifts, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
+  demoCentMode = false,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -85,7 +87,7 @@ export function createApp({
       return c.json({ status: "unavailable" }, 503);
     }
   });
-  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent }));
+  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, demo_cent_mode: demoCentMode }));
   app.get("/v1/models", (c) => c.json({ object: "list", data: models.map((m) => m.public) }));
   app.post("/v1/warmup", async (c) => {
     if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();

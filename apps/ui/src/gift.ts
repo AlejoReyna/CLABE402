@@ -1,4 +1,5 @@
 import QRCode from "qrcode";
+import { DEMO_CENT_LABEL } from "./demo-cent";
 import {
   chargeSchema, fundHandle, fundInput, giftCertificateInput, giftCertificateResponseSchema, moneySchema,
 } from "@refillmx/shared";
@@ -220,7 +221,8 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     stage.hidden = false;
     stage.dataset.giftStatus = charge.status.toLowerCase();
 
-    const amountLabel = deps.peso(charge.amount_mxn) + " MXN";
+    // DEMO_CENT_MODE: the QR collects $0.01 while the recipient is credited the nominal amount.
+    const amountLabel = deps.peso(charge.amount_mxn) + " MXN" + (charge.demo_cent ? " · " + DEMO_CENT_LABEL : "");
     say("gift-stage-recipient", "Para @" + recipient);
     say("gift-stage-amount", amountLabel);
 
