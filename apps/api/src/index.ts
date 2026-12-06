@@ -35,7 +35,7 @@ const models = catalog(settings.fx, settings.markup, {
 const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
-  return charges.create(account, { method: "qr", amount_mxn: 20 });
+  return charges.create(account, { method: "qr", amount_mxn: settings.ALLOW_TEST_CENT ? 0.01 : 20 });
 }, settings.fx, settings.markup, settings.minReservation);
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
@@ -43,7 +43,7 @@ const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
   store, charges, chat, webhook, models, warmup: () => upstream.warmup(),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
-  maxCompletionTokens: settings.MAX_COMPLETION_TOKENS,
+  maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
 });
 app.get("/assets/*", serveStatic({ root: ui }));
 app.get("/kubo.svg", serveStatic({ root: ui }));

@@ -6,7 +6,7 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { chargeInput, fundHandle, fundInput, routingInput, threadInput, threadSessionId } from "@refillmx/shared";
+import { createChargeInput, fundHandle, fundInput, routingInput, threadInput, threadSessionId } from "@refillmx/shared";
 import type { PostgresStore } from "../adapters/postgres.js";
 import type { Charges } from "../application/charges.js";
 import type { PaymentWebhook } from "../application/webhook.js";
@@ -25,6 +25,7 @@ type Deps = {
   warmup?: () => Promise<boolean>;
   maxCompletionTokens?: number;
   publicOrigin?: string;
+  allowTestCent?: boolean;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
 };
 
@@ -37,8 +38,11 @@ function clientIp(c: Context) {
   return ip ? createHash("sha256").update(ip).digest("hex").slice(0, 16) : "unknown";
 }
 
-export function createApp({ store, charges, chat, webhook, models, warmup, publicOrigin, fundPage, maxCompletionTokens }: Deps) {
+export function createApp({
+  store, charges, chat, webhook, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
+}: Deps) {
   const app = new Hono();
+  const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);
   const WARMUP_DEBOUNCE_MS = 30_000;
   let lastWarmupAt = 0;
@@ -76,6 +80,7 @@ export function createApp({ store, charges, chat, webhook, models, warmup, publi
       return c.json({ status: "unavailable" }, 503);
     }
   });
+  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent }));
   app.get("/v1/models", (c) => c.json({ object: "list", data: models.map((m) => m.public) }));
   app.post("/v1/warmup", async (c) => {
     if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();

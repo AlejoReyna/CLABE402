@@ -2,14 +2,15 @@ import "./style.css";
 import { initAudio, playTone } from "./audio";
 import QRCode from "qrcode";
 import {
-  accountSchema, chargeSchema, eventSchema, fundHandle, fundInput, modelListSchema, readSse, routingInput, sessionSchema,
+  accountSchema, chargeSchema, eventSchema, fundHandle, fundInput, modelListSchema, publicConfigSchema, readSse, routingInput,
+  sessionSchema,
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
 import { native, notification, setupNative, type PopoverAnchor } from "./native";
 
 type Status = "IDLE" | "WORKING" | "THREAD_DONE" | "LOW_BALANCE" | "PAYMENT_PENDING_402" | "RECHARGED";
-type Amount = 10 | 20 | 50;
+type Amount = 0.01 | 10 | 20 | 50;
 
 const statuses: Record<Status, [string, string]> = {
   IDLE: ["Listo para trabajar", "Kubo te avisa cuando termine tu solicitud o necesites saldo."],
@@ -28,6 +29,7 @@ let account: Account | undefined;
 let charge: Charge | null = null;
 let status: Status = "IDLE";
 let amount: Amount = 20;
+let testCent = false;
 let method: Charge["method"] = "qr";
 let paused: { prompt: string; model: string } | null = null;
 let viewer: AbortController | undefined;
@@ -269,7 +271,25 @@ function triggerWarmup() {
   void fetch(endpoint("/v1/warmup"), { method: "POST" }).catch(() => undefined);
 }
 
+/** Show the $0.01 test top-up when the gateway has ALLOW_TEST_CENT on. */
+async function loadTestCent() {
+  const config = publicConfigSchema.safeParse(await fetch(endpoint("/v1/public/config")).then((r) => r.json()).catch(() => null));
+  const row = document.querySelector<HTMLElement>(".amounts");
+  if (!row || !config.success || !config.data.allow_test_cent || row.querySelector('[data-amount="0.01"]')) return;
+  testCent = true;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.dataset.amount = "0.01";
+  button.textContent = "$0.01";
+  button.addEventListener("click", () => { amount = 0.01; renderCheckout(); });
+  row.prepend(button);
+  row.style.gridTemplateColumns = "repeat(4, minmax(0, 1fr))";
+  amount = 0.01;
+  renderCheckout();
+}
+
 async function loadModels() {
+  void loadTestCent();
   const response = await fetch(endpoint("/v1/models"));
   const { data } = modelListSchema.parse(await reply(response));
   const list = el<HTMLSelectElement>("models");
@@ -974,10 +994,10 @@ function launch() {
     });
   }
   void setupNative(() => {
-    amount = 20;
+    amount = testCent ? 0.01 : 20;
     method = "qr";
     renderCheckout();
-    void createCharge("qr", 20, true);
+    void createCharge("qr", amount, true);
   }, applyAnchor).catch(() => undefined);
 }
 
