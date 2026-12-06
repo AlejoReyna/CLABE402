@@ -3,16 +3,18 @@ import { test } from "node:test";
 import { modelRoutingStrategy } from "../src/domain/model-routing.js";
 import { fixture } from "./fixture.js";
 
-test("V-15 model routing preserves manual choice and gates automatic K3 on availability", () => {
-  const routine = { model: "kimi-k3", messages: [{ role: "user", content: "Resume el cambio." }] } as const;
-  const design = { model: "kimi-k2.6", messages: [{ role: "user", content: "Diseña la arquitectura del gateway." }] } as const;
-  assert.equal(modelRoutingStrategy("manual", false).select({ ...routine, messages: [...routine.messages] }), "kimi-k3");
-  assert.equal(modelRoutingStrategy("auto_saver", true).select({ ...routine, messages: [...routine.messages] }), "kimi-k2.6");
-  assert.equal(modelRoutingStrategy("auto_saver", true).select({ ...design, messages: [...design.messages] }), "kimi-k3");
-  assert.equal(modelRoutingStrategy("auto_saver", false).select({ ...design, messages: [...design.messages] }), "kimi-k2.6");
-  assert.equal(modelRoutingStrategy("auto_saver", true).select({
-    model: "kimi-k2.6", messages: [{ role: "user", content: [{ type: "text", text: "x".repeat(2100) }] }],
-  }), "kimi-k3");
+test("V-15 model routing preserves manual choice and routes cleanly with 1 or 2 models", () => {
+  const primary = "qwen3.6-35b-a3b";
+  const secondary = "qwen3.6-35b-a3b-pro";
+  const routine = { model: secondary, messages: [{ role: "user", content: "Resume el cambio." }] } as const;
+  const design = { model: primary, messages: [{ role: "user", content: "Diseña la arquitectura del gateway." }] } as const;
+  assert.equal(modelRoutingStrategy("manual", primary).select({ ...routine, messages: [...routine.messages] }), secondary);
+  assert.equal(modelRoutingStrategy("auto_saver", primary, secondary).select({ ...routine, messages: [...routine.messages] }), primary);
+  assert.equal(modelRoutingStrategy("auto_saver", primary, secondary).select({ ...design, messages: [...design.messages] }), secondary);
+  assert.equal(modelRoutingStrategy("auto_saver", primary).select({ ...design, messages: [...design.messages] }), primary);
+  assert.equal(modelRoutingStrategy("auto_saver", primary, secondary).select({
+    model: primary, messages: [{ role: "user", content: [{ type: "text", text: "x".repeat(2100) }] }],
+  }), secondary);
 });
 
 test("V-15 account routing is persisted and used by the gateway",
@@ -29,8 +31,8 @@ test("V-15 account routing is persisted and used by the gateway",
     assert.equal(result.status, 200);
     assert.equal((await snapshot()).routing_mode, "auto_saver");
     const reply = await client.chat.completions.create({
-      model: "kimi-k2.6", messages: [{ role: "user", content: "Diseña la arquitectura del gateway." }],
+      model: "qwen3.6-35b-a3b", messages: [{ role: "user", content: "Diseña la arquitectura del gateway." }],
     });
-    assert.equal(reply.model, "kimi-k3");
-    assert.equal(f.state.upstreamBody.model, "kimi-k3");
+    assert.equal(reply.model, "qwen3.6-35b-a3b-pro");
+    assert.equal(f.state.upstreamBody.model, "Qwen/Qwen3.6-35B-A3B-Pro");
   });

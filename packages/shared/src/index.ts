@@ -48,6 +48,8 @@ export const accountSchema = z.object({
   event_cursor: z.string().regex(/^\d+$/),
 });
 export const sessionSchema = z.object({ api_key: z.string(), handle: z.string() });
+export const warmupSchema = z.object({ status: z.enum(["warming", "ready"]), model: z.string() });
+export type WarmupResponse = z.infer<typeof warmupSchema>;
 export const modelListSchema = z.object({
   object: z.literal("list"),
   data: z.array(z.object({

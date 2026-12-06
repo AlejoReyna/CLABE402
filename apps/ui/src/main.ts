@@ -36,6 +36,7 @@ let connecting = false;
 let charging = false;
 let renderingQr = 0;
 let chargeExpiry: number | undefined;
+let warmedUpBase = "";
 const liveRequests = new Set<string>();
 
 const prices = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
@@ -260,6 +261,12 @@ function applyAccount(result: Account) {
   if (Number(result.balance_mxn) < Number(result.low_balance_threshold_mxn) && status === "IDLE") setStatus("LOW_BALANCE");
   setHeroError("");
   syncPrimaryAction();
+}
+
+function triggerWarmup() {
+  if (!base || warmedUpBase === base) return;
+  warmedUpBase = base;
+  void fetch(endpoint("/v1/warmup"), { method: "POST" }).catch(() => undefined);
 }
 
 async function loadModels() {
@@ -489,6 +496,18 @@ async function runPrompt(prompt: string, model: string) {
       output.textContent = "Saldo insuficiente. RefillMX volverá a enviar esta solicitud al confirmar tu recarga.";
       return;
     }
+    if (response.status === 503) {
+      const data = await response.json().catch(() => null);
+      if (data?.error?.code === "gpu_warming_up") {
+        const notice = "Encendiendo GPU dedicada... reintenta en unos segundos";
+        say("status-text", "Encendiendo GPU dedicada");
+        say("status-detail", notice);
+        addActivity("Encendiendo GPU dedicada", "Cold start");
+        output.textContent = notice;
+        return;
+      }
+      throw new Error(data?.error?.message ?? "El servicio no pudo responder.");
+    }
     if (!response.ok || !response.body) { await reply(response); throw new Error("Respuesta vacía."); }
     paused = null;
     setStatus("WORKING");
@@ -700,11 +719,11 @@ function launch() {
 
   const consoleCard = `<section id="console-card" class="card console" aria-labelledby="console-title">
     <div class="card-heading"><span class="section-icon">${icon.code}</span><h2 id="console-title">Prueba el gateway</h2></div>
-    <p class="section-description">Envía una solicitud y sigue el consumo en vivo.</p>
+    <p class="section-description">Envía una solicitud a nuestra inferencia abierta (Apache 2.0) y sigue el consumo en vivo.</p>
     <form id="playground">
       <label>Selección de modelo <select id="routing"><option value="manual">Manual</option>
         <option value="auto_saver">Ahorro automático</option></select></label>
-      <label>Modelo <select id="models"><option value="kimi-k2.6">Kimi K2.6</option></select></label>
+      <label>Modelo <select id="models"><option value="qwen3.6-35b-a3b">Qwen 3.6 35B A3B (Apache 2.0)</option></select></label>
       <p id="pricing" class="subtle pricing"></p>
       <label for="prompt">Mensaje</label>
       <textarea id="prompt" rows="3" maxlength="6000" required>Escribe una función TypeScript que convierta centavos a pesos mexicanos.</textarea>
@@ -796,7 +815,7 @@ function launch() {
       <main class="shell">
         <section class="intro">
           <div><h1>Que no se corte el hilo<span>.</span></h1>
-          <p>Créditos de IA en pesos mexicanos para tu editor. Recarga con CoDi y sigue donde te quedaste.</p></div>
+          <p>Créditos de cómputo en pesos mexicanos sobre inferencia propia de modelos abiertos (Apache 2.0). Recarga con CoDi y sigue donde te quedaste.</p></div>
           <span id="session-label" class="session-label">Demo pública</span>
         </section>
         <div class="dashboard">
@@ -938,6 +957,7 @@ function launch() {
       key = el<HTMLInputElement>("server-key").value.trim();
       base = value.origin;
       await ensureSession();
+      triggerWarmup();
       await loadModels();
       localStorage.setItem(originName, base);
       localStorage.setItem(keyName, key);
@@ -945,6 +965,7 @@ function launch() {
     } catch (error) { say("settings-error", humanError(error)); }
   });
   if (base) {
+    triggerWarmup();
     void loadModels().catch(() => say("pricing", "El catálogo se cargará al conectar el gateway."));
     if (key) void connectAccount().catch((error) => {
       const message = humanError(error);
