@@ -28,17 +28,21 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export async function fixture(enableK3 = false, bankAccountId?: string) {
+export async function fixture(enableSecondary = false, bankAccountId?: string) {
   const database = process.env.TEST_DATABASE_URL;
   if (!database) throw new Error("Set TEST_DATABASE_URL to a migrated test database");
   const store = new PostgresStore(database);
   await store.health();
   const state = {
     calls: 0,
+    modelProbes: 0,
+    lastProbeAuth: undefined as string | undefined,
     gate: undefined as undefined | Promise<void>,
     timeout: false,
+    upstreamStatus: undefined as number | undefined,
+    warmupStatus: 200,
     omitUsage: false,
-    k3Status: undefined as number | undefined,
+    secondaryStatus: undefined as number | undefined,
     upstreamBody: {} as Record<string, unknown>,
     upstreamModels: [] as unknown[],
     peyRequests: [] as { path: string; body: Record<string, unknown> }[],
@@ -46,14 +50,21 @@ export async function fixture(enableK3 = false, bankAccountId?: string) {
   const provider = new Hono();
   const usage = { prompt_tokens: 220, completion_tokens: 100, total_tokens: 320 };
   const choices = [{ index: 0, message: { role: "assistant", content: "Listo desde el gateway." }, finish_reason: "stop" }];
+  provider.get("/models", (c) => {
+    state.modelProbes++;
+    state.lastProbeAuth = c.req.header("Authorization");
+    if (state.warmupStatus !== 200) return c.json({ error: "warming" }, state.warmupStatus as 503);
+    return c.json({ object: "list", data: [{ id: "Qwen/Qwen3.6-35B-A3B-FP8", object: "model" }] });
+  });
   provider.post("/chat/completions", async (c) => {
     state.calls++;
     state.upstreamBody = await c.req.json();
     state.upstreamModels.push(state.upstreamBody.model);
     await state.gate;
     if (state.timeout) return c.json({ error: "timeout" }, 504);
-    if (state.upstreamBody.model === "kimi-k3" && state.k3Status) {
-      return Response.json({ error: "model unavailable" }, { status: state.k3Status });
+    if (state.upstreamStatus) return Response.json({ error: "warming" }, { status: state.upstreamStatus });
+    if (state.upstreamBody.model === "Qwen/Qwen3.6-35B-A3B-Pro" && state.secondaryStatus) {
+      return Response.json({ error: "model unavailable" }, { status: state.secondaryStatus });
     }
     if (!state.upstreamBody.stream) return c.json({
       id: "chatcmpl-fixture", object: "chat.completion", created: 0, model: state.upstreamBody.model, choices, usage,
@@ -79,7 +90,13 @@ export async function fixture(enableK3 = false, bankAccountId?: string) {
   const upstream = await listen(provider);
   const secret = randomBytes(32).toString("base64");
   const signer = new Webhook(secret);
-  const models = catalog(19_770_000n, 1_200_000n, enableK3);
+  const models = catalog(19_770_000n, 1_200_000n, enableSecondary ? {
+    secondaryModel: {
+      id: "qwen3.6-35b-a3b-pro",
+      label: "Qwen 3.6 35B A3B Pro (Apache 2.0)",
+      upstream: "Qwen/Qwen3.6-35B-A3B-Pro",
+    },
+  } : {});
   const charges = new Charges(store,
     new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
@@ -88,6 +105,7 @@ export async function fixture(enableK3 = false, bankAccountId?: string) {
   const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
   const indexPage = serveStatic({ path: ui + "index.html" });
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
+    warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));

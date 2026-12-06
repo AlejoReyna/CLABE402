@@ -22,6 +22,7 @@ type Deps = {
   chat: ChatGateway;
   webhook: PaymentWebhook;
   models: ReturnType<typeof catalog>;
+  warmup?: () => Promise<boolean>;
   maxCompletionTokens?: number;
   publicOrigin?: string;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
@@ -36,9 +37,12 @@ function clientIp(c: Context) {
   return ip ? createHash("sha256").update(ip).digest("hex").slice(0, 16) : "unknown";
 }
 
-export function createApp({ store, charges, chat, webhook, models, publicOrigin, fundPage, maxCompletionTokens }: Deps) {
+export function createApp({ store, charges, chat, webhook, models, warmup, publicOrigin, fundPage, maxCompletionTokens }: Deps) {
   const app = new Hono();
   const chatInput = createChatInput(maxCompletionTokens);
+  const WARMUP_DEBOUNCE_MS = 30_000;
+  let lastWarmupAt = 0;
+  let warmupStatus: "warming" | "ready" = "warming";
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Content-Type-Options", "nosniff");
@@ -73,6 +77,20 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
     }
   });
   app.get("/v1/models", (c) => c.json({ object: "list", data: models.map((m) => m.public) }));
+  app.post("/v1/warmup", async (c) => {
+    if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();
+    const primary = models[0]!;
+    const now = Date.now();
+    if (warmup && (lastWarmupAt === 0 || now - lastWarmupAt >= WARMUP_DEBOUNCE_MS)) {
+      lastWarmupAt = now;
+      void warmup().then((ready) => {
+        warmupStatus = ready ? "ready" : "warming";
+      }).catch(() => {
+        warmupStatus = "warming";
+      });
+    }
+    return c.json({ status: warmupStatus, model: primary.public.id }, 202);
+  });
   app.post("/v1/demo/session", async (c) => {
     if (!await store.rate("demo:ip:" + clientIp(c), 10, 60) || !await store.rate("demo:global", 80)) return limit();
     return c.json(await store.createSession(), 201);
@@ -155,14 +173,16 @@ export function createApp({ store, charges, chat, webhook, models, publicOrigin,
       fields: input.error.issues.map((issue) => issue.path.join(".")),
     });
     const mode = await store.routingMode(account);
-    const strategy = modelRoutingStrategy(mode, models.some((m) => m.public.id === "kimi-k3"));
+    const primary = models[0]!;
+    const secondary = models[1];
+    const strategy = modelRoutingStrategy(mode, primary.public.id, secondary?.public.id);
     const selected = strategy.select(input.data);
     const model = models.find((m) => m.public.id === selected);
     if (!model) return apiError(404, "model_not_found", "El modelo no existe en este catálogo.");
     const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
     if (!session.success) return apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.");
-    const fallbackModel = mode === "auto_saver" && selected === "kimi-k3"
-      ? models.find((m) => m.public.id === "kimi-k2.6") : undefined;
+    const fallbackModel = mode === "auto_saver" && secondary && selected === secondary.public.id
+      ? primary : undefined;
     return chat.run(account, model, input.data, {
       sessionId: session.data, fallbackModel, signal: c.req.raw.signal, maxCompletionTokens,
     });

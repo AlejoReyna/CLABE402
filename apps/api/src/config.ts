@@ -1,9 +1,13 @@
 import { z } from "zod";
+import { DEFAULT_UPSTREAM_MODEL_ID } from "./domain/catalog.js";
 import { decimal } from "./domain/money.js";
 import { maxCompletionTokensSetting } from "./domain/chat.js";
 
 const https = z.string().url().refine((value) => value.startsWith("https://"), "HTTPS required");
 const decimalSetting = z.string().regex(/^\d{1,4}(\.\d{1,6})?$/).refine((v) => Number(v) > 0);
+const optionalString = z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+  z.string().trim().min(1).optional());
+
 const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   DATABASE_URL: z.string().url().refine((value) => /^postgres(ql)?:\/\//.test(value)),
@@ -12,9 +16,16 @@ const schema = z.object({
   PEY_BANK_ACCOUNT_ID: z.string().trim().regex(/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/).optional(),
   PEY_WEBHOOK_SECRET: z.string().regex(/^(whsec_)?[A-Za-z0-9+/]+={0,2}$/)
     .refine((value) => Buffer.from(value.replace(/^whsec_/, ""), "base64").length >= 16),
-  UPSTREAM_LLM_BASE_URL: https.default("https://api.moonshot.ai/v1"),
+  UPSTREAM_LLM_BASE_URL: https,
   UPSTREAM_LLM_API_KEY: z.string().trim().min(1),
-  MOONSHOT_K3_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  UPSTREAM_MODEL_ID: z.string().trim().min(1).default(DEFAULT_UPSTREAM_MODEL_ID),
+  UPSTREAM_MODEL_INPUT_USD: decimalSetting.default("0.40"),
+  UPSTREAM_MODEL_OUTPUT_USD: decimalSetting.default("1.20"),
+  UPSTREAM_SECONDARY_MODEL_ID: optionalString,
+  UPSTREAM_SECONDARY_PUBLIC_ID: optionalString,
+  UPSTREAM_SECONDARY_INPUT_USD: decimalSetting.default("1.20"),
+  UPSTREAM_SECONDARY_OUTPUT_USD: decimalSetting.default("3.60"),
+  UPSTREAM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(180_000),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
   MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
