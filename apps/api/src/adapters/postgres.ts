@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
-import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage } from "@refillmx/shared";
+import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage, UsageStats } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
 import type { ChargeStore, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
@@ -54,6 +54,24 @@ async function codiTotals(tx: Tx, account: string) {
     WHERE account_id = ${account} AND type = 'TOPUP_CODI'`);
   const total = BigInt(row?.total ?? 0);
   return { confirmed_topups_mxn: money(total), estimated_savings_mxn: money(estimatedCardSavings(total)) };
+}
+
+async function usageStats(tx: Tx, account: string): Promise<UsageStats> {
+  const { rows } = await tx.execute<{
+    model_id: string; prompt_tokens: number; completion_tokens: number; cost_mxn_micros: string; created_at: string;
+  }>(sql`
+    SELECT model_id, prompt_tokens, completion_tokens, cost_mxn_micros, created_at FROM usage_logs
+    WHERE account_id = ${account} AND http_status = 200 ORDER BY created_at DESC, id DESC LIMIT 20`);
+  const total = rows.reduce((sum, row) => sum + BigInt(row.cost_mxn_micros), 0n);
+  const last = rows[0];
+  return {
+    samples: rows.length,
+    avg_cost_mxn: money(rows.length ? total / BigInt(rows.length) : 0n),
+    last: last ? {
+      model: last.model_id, prompt_tokens: Number(last.prompt_tokens), completion_tokens: Number(last.completion_tokens),
+      cost_mxn: money(BigInt(last.cost_mxn_micros)), created_at: new Date(last.created_at).toISOString(),
+    } : null,
+  };
 }
 
 async function outstanding(tx: Tx, account: string) {
@@ -136,6 +154,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
         handle: row.handle,
         routing_mode: row.routing_mode,
         codi: await codiTotals(tx, account),
+        usage_stats: await usageStats(tx, account),
         balance_mxn: money(BigInt(row.balance_micros)),
         low_balance_threshold_mxn: money(BigInt(row.low_balance_micros)),
         recent: ledger.map((v) => ({
@@ -184,7 +203,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
     });
   }
 
-  async reserve(id: string, account: string, estimate: bigint) {
+  async reserve(id: string, account: string, estimate: bigint, model?: string) {
     return this.db.transaction(async (tx) => {
       const row = await lock(tx, account);
       const balance = BigInt(row.balance_micros);
@@ -192,7 +211,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
       if (balance - await outstanding(tx, account) < estimate) return balance;
       await tx.execute(sql`INSERT INTO reservations (id, account_id, amount_micros, expires_at)
         VALUES (${id}, ${account}, ${estimate}, now() + interval '5 minutes')`);
-      await event(tx, account, { type: "WORKING", request_id: id });
+      await event(tx, account, { type: "WORKING", request_id: id, model, reserved_mxn: money(estimate) });
       return null;
     });
   }
@@ -221,7 +240,10 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
         (id, account_id, model_id, prompt_tokens, completion_tokens, cost_usd_micros, cost_mxn_micros, http_status, session_id)
         VALUES (${id}, ${account}, ${model}, ${usage.prompt_tokens}, ${usage.completion_tokens}, ${usd}, ${debit}, 200, ${sessionId ?? null})`);
       const balanceEvent = { balance_mxn: money(after) };
-      await event(tx, account, { type: "THREAD_DONE", request_id: id, cost_mxn: money(debit), ...balanceEvent });
+      await event(tx, account, {
+        type: "THREAD_DONE", request_id: id, cost_mxn: money(debit), ...balanceEvent,
+        model, prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens,
+      });
       if (after < BigInt(row.low_balance_micros)) await event(tx, account, { type: "BALANCE_LOW", ...balanceEvent });
       return deficit;
     });
