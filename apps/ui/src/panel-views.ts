@@ -70,6 +70,8 @@ export function createPanelViewController(
     const previous = active;
     const changed = previous !== next;
     const direction = order.indexOf(next) >= order.indexOf(previous) ? "next" : "prev";
+    // If focus sits inside the panel we are about to hide, move it to the new tab instead of dropping it on <body>.
+    const focusWasInPrevious = changed && Boolean(panels.get(previous)?.contains(document.activeElement));
     active = next;
 
     for (const id of order) {
@@ -92,7 +94,7 @@ export function createPanelViewController(
       }
     }
 
-    if (options?.focusTab) {
+    if (options?.focusTab || focusWasInPrevious) {
       tabs.get(next)?.focus();
     }
   };
