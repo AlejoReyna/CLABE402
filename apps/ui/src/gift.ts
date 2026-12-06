@@ -1,11 +1,14 @@
 import QRCode from "qrcode";
-import { chargeSchema, fundHandle, fundInput } from "@refillmx/shared";
+import {
+  chargeSchema, fundHandle, fundInput, giftCertificateInput, giftCertificateResponseSchema, moneySchema,
+} from "@refillmx/shared";
 import type { Charge } from "@refillmx/shared";
 import { playTone } from "./audio";
 import { icon } from "./icons";
 
 export type CheckoutMode = "self" | "gift";
 export type GiftAmount = 10 | 20 | 50;
+type GiftPayment = "balance" | "qr";
 
 export interface GiftCheckoutDeps {
   native: boolean;
@@ -14,6 +17,9 @@ export interface GiftCheckoutDeps {
   hasBase: () => boolean;
   requireBase: () => void;
   senderHandle: () => string | undefined;
+  availableBalance: () => number;
+  authenticatedHeaders: () => HeadersInit;
+  onBalanceChange: (balance: string) => void;
   peso: (value: string | number) => string;
   humanError: (error: unknown) => string;
   addActivity: (message: string, side: string) => void;
@@ -23,6 +29,7 @@ export interface GiftCheckoutDeps {
 }
 
 export interface GiftCheckoutController {
+  refreshBalance: () => void;
   hasPending: () => boolean;
   onGiftReceived: (chargeId: string) => void;
   clear: () => void;
@@ -46,14 +53,21 @@ export function renderCheckoutModeSwitch(active: CheckoutMode = "self"): string 
 export function renderGiftCheckout(native: boolean): string {
   return `<div id="gift-checkout" class="gift-checkout" hidden>
     <form id="gift-compose" class="gift-compose" novalidate>
-      <div class="field-label">Monto del regalo (MXN)</div>
-      <div class="amounts gift-amounts" aria-label="Monto del regalo en MXN">
+      <div class="amounts gift-amounts" role="group" aria-label="Monto del regalo en MXN">
         <button type="button" data-gift-amount="10" aria-pressed="false">$10</button>
         <button type="button" data-gift-amount="20" aria-pressed="true">$20</button>
         <button type="button" data-gift-amount="50" aria-pressed="false">$50</button>
       </div>
+      <div class="mode-switch gift-payment" role="group" aria-label="Fuente de pago del regalo">
+        <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Con mi saldo</button>
+        <button id="gift-pay-qr" type="button" class="mode-switch-btn" aria-pressed="true">Con CoDi QR</button>
+      </div>
       <div class="gift-inputs">
+        <label id="gift-email-field" class="gift-field" for="gift-email" hidden>Correo del destinatario
+          <input id="gift-email" name="recipient_email" type="email" maxlength="254" autocomplete="off" required disabled>
+        </label>
         <label class="gift-field" for="gift-recipient">Destinatario (@handle)
+          <span id="gift-handle-optional" hidden> · opcional</span>
           <input id="gift-recipient" name="recipient" type="text" maxlength="65" autocomplete="off" spellcheck="false"
             placeholder="@dev-abc123" required>
         </label>
@@ -62,9 +76,13 @@ export function renderGiftCheckout(native: boolean): string {
             placeholder="Ej. Para que termines el PR">
         </label>
       </div>
+      <p id="gift-certificate-note" class="subtle" hidden>Sin @handle, solo se emite el certificado.</p>
       <button id="create-gift" class="primary" type="submit">${icon.gift}<span id="gift-action">Generar QR de regalo · $20</span></button>
-      <p class="subtle payment-note gift-legal">${icon.lock} Créditos de API no retirables · Se autoriza en tu banco.</p>
-      <p id="gift-error" class="error" role="status"></p>
+      <p class="subtle payment-note gift-legal">${icon.lock} Créditos de API prepagados no retirables en efectivo.</p>
+      <div class="gift-feedback">
+        <p id="gift-error" class="error" role="status"></p>
+        <button id="gift-use-qr" class="secondary gift-use-qr" type="button" hidden>Usar CoDi QR</button>
+      </div>
     </form>
     <div id="gift-stage" class="gift-stage" data-gift-status="pending" hidden>
       <div class="gift-stage-head">
@@ -80,6 +98,7 @@ export function renderGiftCheckout(native: boolean): string {
         <span class="gift-sent-icon" aria-hidden="true">${icon.check}</span>
         <strong id="gift-sent-title">Regalo enviado</strong>
         <p id="gift-sent-detail" class="subtle"></p>
+        <p id="gift-sent-email" class="subtle" hidden></p>
         <p id="gift-sent-note" class="gift-stage-note" hidden></p>
       </div>
       <div class="gift-stage-actions">
@@ -92,7 +111,9 @@ export function renderGiftCheckout(native: boolean): string {
 
 export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutController {
   let giftAmount: GiftAmount = 20;
+  let preference: GiftPayment | undefined;
   let submitting = false;
+  let sessionRevision = 0;
   let active: { charge: Charge; recipient: string; note: string } | null = null;
   let pollAbort: AbortController | undefined;
   let expiryTimer: number | undefined;
@@ -107,11 +128,57 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     }
   };
 
-  const renderAmounts = () => {
+  const balanceAvailable = () => deps.availableBalance() >= giftAmount;
+  const payment = () => preference ?? (balanceAvailable() ? "balance" : "qr");
+
+  const clearError = () => {
+    say("gift-error", "");
+    el("gift-use-qr")!.hidden = true;
+  };
+
+  const focusRecipient = () => {
+    if (!el("gift-compose")?.hidden) el(payment() === "balance" ? "gift-email" : "gift-recipient")?.focus();
+  };
+
+  const renderCompose = () => {
+    const fromBalance = payment() === "balance";
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-gift-amount]")) {
       button.setAttribute("aria-pressed", String(Number(button.dataset.giftAmount) === giftAmount));
+      button.disabled = submitting;
     }
-    say("gift-action", "Generar QR de regalo · $" + giftAmount);
+    const balanceButton = el<HTMLButtonElement>("gift-pay-balance")!;
+    const qrButton = el<HTMLButtonElement>("gift-pay-qr")!;
+    balanceButton.setAttribute("aria-pressed", String(fromBalance));
+    balanceButton.disabled = submitting || (!fromBalance && !balanceAvailable());
+    qrButton.setAttribute("aria-pressed", String(!fromBalance));
+    qrButton.disabled = submitting;
+    el("gift-email-field")!.hidden = !fromBalance;
+    el<HTMLInputElement>("gift-email")!.disabled = !fromBalance;
+    el("gift-handle-optional")!.hidden = !fromBalance;
+    el("gift-certificate-note")!.hidden = !fromBalance;
+    el<HTMLInputElement>("gift-recipient")!.required = !fromBalance;
+    el<HTMLButtonElement>("create-gift")!.disabled = submitting;
+    say("gift-action", (fromBalance ? "Enviar regalo · $" : "Generar QR de regalo · $") + giftAmount);
+  };
+
+  const renderSent = (recipient: string, amount: string, detail: string, note: string, emailStatus = "") => {
+    el("gift-compose")!.hidden = true;
+    const stage = el("gift-stage")!;
+    stage.hidden = false;
+    stage.dataset.giftStatus = "paid";
+    say("gift-stage-recipient", "Para " + recipient);
+    say("gift-stage-amount", amount);
+    el("gift-stage-note")!.hidden = true;
+    el("gift-qr-wrap")!.hidden = true;
+    el("gift-sent")!.hidden = false;
+    say("gift-sent-detail", detail);
+    say("gift-sent-email", emailStatus);
+    el("gift-sent-email")!.hidden = !emailStatus;
+    say("gift-sent-note", note ? "«" + note + "»" : "");
+    el("gift-sent-note")!.hidden = !note;
+    say("gift-reset", "Regalar de nuevo");
+    const done = el("gift-done-companion");
+    if (done) done.hidden = false;
   };
 
   const renderStage = async (next: { charge: Charge; recipient: string; note: string } | null) => {
@@ -129,7 +196,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     if (!next) {
       compose.hidden = false;
       stage.hidden = true;
-      say("gift-error", "");
+      clearError();
       return;
     }
 
@@ -165,29 +232,21 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     const doneBtn = el<HTMLButtonElement>("gift-done-companion");
 
     const paid = charge.status === "PAID";
+    if (paid) {
+      renderSent("@" + recipient, amountLabel, "@" + recipient + " recibió " + amountLabel + " en créditos de API.", note);
+      return;
+    }
     if (stageNote) {
-      stageNote.hidden = paid || !note;
+      stageNote.hidden = !note;
       stageNote.textContent = note ? "«" + note + "»" : "";
     }
     if (qrWrap) {
-      qrWrap.hidden = paid;
+      qrWrap.hidden = false;
       qrWrap.dataset.hasQr = "false";
     }
     if (qrImage) qrImage.hidden = true;
-    if (sent) sent.hidden = !paid;
-    if (doneBtn) doneBtn.hidden = !paid;
-
-    if (paid) {
-      say("gift-sent-title", "Regalo enviado");
-      say("gift-sent-detail", "@" + recipient + " recibió " + amountLabel + " en créditos de API.");
-      const sentNote = el("gift-sent-note");
-      if (sentNote) {
-        sentNote.hidden = !note;
-        sentNote.textContent = note ? "«" + note + "»" : "";
-      }
-      if (resetBtn) resetBtn.textContent = "Regalar de nuevo";
-      return;
-    }
+    if (sent) sent.hidden = true;
+    if (doneBtn) doneBtn.hidden = true;
 
     if (resetBtn) {
       resetBtn.textContent = charge.status === "EXPIRED" || charge.status === "FAILED"
@@ -279,9 +338,71 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
 
     const recipientInput = el<HTMLInputElement>("gift-recipient");
     const noteInput = el<HTMLInputElement>("gift-note-input");
-    const submitBtn = el<HTMLButtonElement>("create-gift");
     const rawRecipient = (recipientInput?.value ?? "").trim();
     const rawNote = (noteInput?.value ?? "").trim();
+    const revision = sessionRevision;
+
+    if (payment() === "balance") {
+      const email = el<HTMLInputElement>("gift-email")!;
+      const parsed = giftCertificateInput.safeParse({
+        recipient_email: email.value,
+        recipient_handle: rawRecipient || undefined,
+        amount_mxn: giftAmount,
+        note: rawNote || undefined,
+      });
+      if (!parsed.success) {
+        const invalidEmail = parsed.error.issues.some((issue) => issue.path[0] === "recipient_email");
+        say("gift-error", invalidEmail ? "Escribe un correo válido." : "Revisa el @handle (letras, números, - o _).");
+        (invalidEmail ? email : recipientInput)?.focus();
+        return;
+      }
+
+      preference = "balance";
+      submitting = true;
+      clearError();
+      renderCompose();
+      try {
+        const response = await fetch(deps.endpoint("/v1/gifts"), {
+          method: "POST",
+          headers: deps.authenticatedHeaders(),
+          body: JSON.stringify(parsed.data),
+        });
+        if (response.status === 402) {
+          const data = await response.json();
+          if (revision !== sessionRevision) return;
+          if (data?.error?.code === "insufficient_balance") {
+            const balance = moneySchema.safeParse(data.error.balance_mxn);
+            if (balance.success) deps.onBalanceChange(balance.data);
+            say("gift-error", "Tu saldo disponible no alcanza para este regalo.");
+            el("gift-use-qr")!.hidden = false;
+            return;
+          }
+          throw new Error(data?.error?.message ?? "No se pudo enviar el regalo.");
+        }
+        const result = giftCertificateResponseSchema.parse(await deps.reply(response));
+        if (revision !== sessionRevision) return;
+        deps.onBalanceChange(result.balance_mxn);
+        const recipient = result.recipient_handle ? "@" + result.recipient_handle : result.recipient_email;
+        const amount = deps.peso(result.amount_mxn) + " MXN";
+        const detail = result.recipient_handle
+          ? recipient + " recibió " + amount + " en créditos de API."
+          : "Certificado emitido para " + recipient + ".";
+        const emailStatus = result.email_dispatched
+          ? "Envío del certificado por correo solicitado."
+          : "No se pudo despachar el certificado por correo.";
+        deps.addActivity("Regalo enviado a " + recipient, deps.peso(result.amount_mxn));
+        playTone("ping");
+        renderSent(recipient, amount, detail, rawNote, emailStatus);
+      } catch (error) {
+        if (revision === sessionRevision) say("gift-error", deps.humanError(error));
+      } finally {
+        if (revision === sessionRevision) {
+          submitting = false;
+          renderCompose();
+        }
+      }
+      return;
+    }
 
     const parsedHandle = fundHandle.safeParse(rawRecipient);
     if (!parsedHandle.success) {
@@ -304,8 +425,8 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     }
 
     submitting = true;
-    if (submitBtn) submitBtn.disabled = true;
-    say("gift-error", "");
+    renderCompose();
+    clearError();
     try {
       const response = await fetch(deps.endpoint("/v1/charges/codi/fund"), {
         method: "POST",
@@ -316,6 +437,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
         throw new Error("No se encontró @" + parsedHandle.data + ". Pídele su @handle de RefillMX.");
       }
       const created = chargeSchema.parse(await deps.reply(response));
+      if (revision !== sessionRevision) return;
       await renderStage({ charge: created, recipient: parsedHandle.data, note: rawNote });
       if (created.status === "PENDING" || created.status === "CREATING") {
         startPolling(created.id);
@@ -323,46 +445,70 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
         confirmPaid(created.id, created);
       }
     } catch (error) {
-      say("gift-error", deps.humanError(error));
+      if (revision === sessionRevision) say("gift-error", deps.humanError(error));
     } finally {
-      submitting = false;
-      if (submitBtn) submitBtn.disabled = false;
+      if (revision === sessionRevision) {
+        submitting = false;
+        renderCompose();
+      }
     }
   };
 
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-gift-amount]")) {
     button.addEventListener("click", () => {
       giftAmount = Number(button.dataset.giftAmount) as GiftAmount;
-      renderAmounts();
+      if (preference === "balance" && !balanceAvailable()) preference = undefined;
+      clearError();
+      renderCompose();
     });
   }
 
+  const choosePayment = (next: GiftPayment) => {
+    preference = next;
+    clearError();
+    renderCompose();
+  };
+  el("gift-pay-balance")?.addEventListener("click", () => choosePayment("balance"));
+  el("gift-pay-qr")?.addEventListener("click", () => choosePayment("qr"));
+  el("gift-use-qr")?.addEventListener("click", () => {
+    choosePayment("qr");
+    focusRecipient();
+  });
+
   el<HTMLFormElement>("gift-compose")?.addEventListener("submit", (event) => void handleSubmit(event));
   el("gift-reset")?.addEventListener("click", () => {
-    const wasPaid = active?.charge.status === "PAID";
+    const wasPaid = el("gift-stage")?.dataset.giftStatus === "paid";
     stopTimers();
     void renderStage(null);
     if (wasPaid) {
       const noteInput = el<HTMLInputElement>("gift-note-input");
       if (noteInput) noteInput.value = "";
+      el<HTMLInputElement>("gift-email")!.value = "";
+      el<HTMLInputElement>("gift-recipient")!.value = "";
+      if (preference === "balance" && !balanceAvailable()) preference = undefined;
+      renderCompose();
     }
-    el<HTMLInputElement>("gift-recipient")?.focus();
+    focusRecipient();
   });
   el("gift-done-companion")?.addEventListener("click", () => {
     deps.onGoCompanion();
   });
 
-  renderAmounts();
+  renderCompose();
 
   return {
+    refreshBalance: renderCompose,
     hasPending: () => Boolean(active && (active.charge.status === "PENDING" || active.charge.status === "CREATING")),
     onGiftReceived: (chargeId) => confirmPaid(chargeId),
     clear: () => {
+      sessionRevision++;
+      submitting = false;
+      preference = undefined;
       stopTimers();
       void renderStage(null);
+      el<HTMLFormElement>("gift-compose")?.reset();
+      renderCompose();
     },
-    focusRecipient: () => {
-      if (!active) el<HTMLInputElement>("gift-recipient")?.focus();
-    },
+    focusRecipient,
   };
 }
