@@ -15,7 +15,7 @@ import { GiftCertificates } from "../application/gifts.js";
 import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
-import { createChatInput } from "../domain/chat.js";
+import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
 import type { catalog } from "../domain/catalog.js";
 
@@ -86,7 +86,11 @@ export function createApp({
     }
   });
   app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent }));
-  app.get("/v1/models", (c) => c.json({ object: "list", data: models.map((m) => m.public) }));
+  // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
+  const maxOutputTokens = Math.min(maxCompletionTokens ?? defaultMaxCompletionTokens, 4096);
+  app.get("/v1/models", (c) => c.json({
+    object: "list", data: models.map((m) => ({ ...m.public, max_output_tokens: maxOutputTokens })),
+  }));
   app.post("/v1/warmup", async (c) => {
     if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();
     const primary = models[0]!;
