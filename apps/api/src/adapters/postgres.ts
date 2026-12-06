@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage, UsageStats } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
-import type { ChargeStore, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+import type { ChargeStore, GiftIssueResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -81,7 +81,7 @@ async function outstanding(tx: Tx, account: string) {
   return BigInt(row?.reserved ?? 0);
 }
 
-export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
+export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, GiftLedger {
   readonly db: Db;
   readonly pool: Pool;
 
@@ -353,6 +353,91 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger {
           supporter_note: charge.supporter_note ?? undefined }
         : { type: "CHARGE_PAID", ...credit });
       return "credited";
+    });
+  }
+
+  async issueGiftFromBalance(account: string, input: {
+    giftId: string;
+    amount: bigint;
+    recipientEmail: string;
+    recipientHandle?: string;
+    note?: string;
+  }): Promise<GiftIssueResult> {
+    return this.db.transaction(async (tx) => {
+      let recipientId: string | undefined;
+      if (input.recipientHandle) {
+        const { rows: [found] } = await tx.execute<{ id: string }>(sql`
+          SELECT id FROM accounts WHERE handle = ${input.recipientHandle}`);
+        if (!found) return { ok: false, reason: "handle_not_found" };
+        if (found.id === account) return { ok: false, reason: "self_gift" };
+        recipientId = found.id;
+      }
+
+      // Lock accounts in deterministic UUID order to avoid deadlocks under concurrent gifts.
+      let sender: AccountRow;
+      let recipient: AccountRow | undefined;
+      if (recipientId && recipientId < account) {
+        recipient = await lock(tx, recipientId);
+        sender = await lock(tx, account);
+      } else {
+        sender = await lock(tx, account);
+        if (recipientId) recipient = await lock(tx, recipientId);
+      }
+
+      await tx.execute(sql`DELETE FROM reservations WHERE account_id = ${account} AND expires_at <= now()`);
+      const senderBalance = BigInt(sender.balance_micros);
+      const available = senderBalance - await outstanding(tx, account);
+      if (available < input.amount) {
+        return { ok: false, reason: "insufficient_balance", balance: senderBalance };
+      }
+
+      const senderAfter = senderBalance - input.amount;
+      await tx.execute(sql`INSERT INTO ledger_entries
+        (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+        VALUES (${account}, 'ADJUSTMENT', ${-input.amount}, 'ADJUSTMENTS', ${senderAfter},
+          ${"gift:out:" + input.giftId},
+          ${JSON.stringify({
+            kind: "GIFT_CERTIFICATE_SENT",
+            gift_id: input.giftId,
+            recipient_handle: recipient?.handle ?? null,
+            note: input.note || null,
+          })}::jsonb)`);
+      await tx.execute(sql`UPDATE accounts SET balance_micros = ${senderAfter} WHERE id = ${account}`);
+
+      if (senderAfter < BigInt(sender.low_balance_micros)) {
+        await event(tx, account, { type: "BALANCE_LOW", balance_mxn: money(senderAfter) });
+      }
+
+      if (recipient) {
+        const recipientAfter = BigInt(recipient.balance_micros) + input.amount;
+        await tx.execute(sql`INSERT INTO ledger_entries
+          (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+          VALUES (${recipient.id}, 'ADJUSTMENT', ${input.amount}, 'ADJUSTMENTS', ${recipientAfter},
+            ${"gift:in:" + input.giftId},
+            ${JSON.stringify({
+              kind: "GIFT_CERTIFICATE_RECEIVED",
+              gift_id: input.giftId,
+              sender_handle: sender.handle,
+              note: input.note || null,
+            })}::jsonb)`);
+        await tx.execute(sql`UPDATE accounts SET balance_micros = ${recipientAfter} WHERE id = ${recipient.id}`);
+        await event(tx, recipient.id, {
+          type: "GIFT_RECEIVED",
+          charge_id: input.giftId,
+          balance_mxn: money(recipientAfter),
+          amount_mxn: money(input.amount),
+          supporter_name: "@" + sender.handle,
+          supporter_note: input.note || undefined,
+          codi: await codiTotals(tx, recipient.id),
+        });
+      }
+
+      return {
+        ok: true,
+        senderHandle: sender.handle,
+        balance: senderAfter,
+        recipientHandle: recipient?.handle,
+      };
     });
   }
 }

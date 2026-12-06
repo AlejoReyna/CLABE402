@@ -6,9 +6,12 @@ import { cors } from "hono/cors";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
-import { createChargeInput, fundHandle, fundInput, routingInput, threadInput, threadSessionId } from "@refillmx/shared";
+import {
+  createChargeInput, fundHandle, fundInput, giftCertificateInput, routingInput, threadInput, threadSessionId,
+} from "@refillmx/shared";
 import type { PostgresStore } from "../adapters/postgres.js";
 import type { Charges } from "../application/charges.js";
+import { GiftCertificates } from "../application/gifts.js";
 import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
@@ -21,6 +24,7 @@ type Deps = {
   charges: Charges;
   chat: ChatGateway;
   webhook: PaymentWebhook;
+  gifts?: GiftCertificates;
   models: ReturnType<typeof catalog>;
   warmup?: () => Promise<boolean>;
   maxCompletionTokens?: number;
@@ -39,9 +43,10 @@ function clientIp(c: Context) {
 }
 
 export function createApp({
-  store, charges, chat, webhook, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
+  store, charges, chat, webhook, gifts, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
 }: Deps) {
   const app = new Hono();
+  const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
   const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);
   const WARMUP_DEBOUNCE_MS = 30_000;
@@ -196,6 +201,23 @@ export function createApp({
     const input = chargeInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_charge", "Elige un método, un monto y un teléfono válido si usas Push.");
     return createCharge(c.get("account"), input.data);
+  });
+  authenticated.post("/gifts", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("gift:" + account, 12)) return limit();
+    const input = giftCertificateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_gift", "Revisa el correo, el monto, el destinatario y la nota.");
+    const outcome = await giftService.sendFromBalance(account, input.data);
+    if (!outcome.ok) {
+      if (outcome.reason === "insufficient_balance") {
+        return apiError(402, "insufficient_balance", "Saldo disponible insuficiente para enviar este regalo.", {
+          balance_mxn: outcome.balance_mxn,
+        });
+      }
+      if (outcome.reason === "handle_not_found") return unknownHandle();
+      return apiError(400, "self_gift", "No puedes regalarte tu propio saldo.");
+    }
+    return c.json(outcome.value, 201);
   });
   authenticated.post("/threads/notify", async (c) => {
     const account = c.get("account");
