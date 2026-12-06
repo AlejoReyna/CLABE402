@@ -5,7 +5,7 @@ import { chargeSchema } from "@refillmx/shared";
 import { chromium } from "playwright";
 import { fixture } from "./fixture.js";
 
-test("Kubo sends a balance gift and falls back to CoDi at 396×560 under Tauri CSP",
+test("Kubo shares a README badge and sends gifts at 396×560 under Tauri CSP",
   { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 25_000 }, async (t) => {
     const f = await fixture();
     t.after(f.close);
@@ -23,6 +23,7 @@ test("Kubo sends a balance gift and falls back to CoDi at 396×560 under Tauri C
     page.on("pageerror", (error) => errors.push(error.message));
     await page.addInitScript(({ origin, key }) => {
       Object.defineProperty(window, "__TAURI_INTERNALS__", { value: {} });
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
       localStorage.setItem("refillmx-origin", origin);
       localStorage.setItem("refillmx-key", key);
       document.addEventListener("securitypolicyviolation", (event) => {
@@ -55,6 +56,25 @@ test("Kubo sends a balance gift and falls back to CoDi at 396×560 under Tauri C
     await page.goto(f.url);
     await page.locator('#live[data-online="true"]').waitFor();
     await measure("Companion");
+    const openBadge = page.getByRole("button", { name: "Badge README" });
+    await openBadge.click();
+    const badgeDialog = page.getByRole("dialog", { name: "Badge para tu README de GitHub" });
+    const badge = badgeDialog.getByRole("img", { name: "Fund my tokens en RefillMX" });
+    await page.waitForFunction(() =>
+      (document.querySelector<HTMLImageElement>("#fund-badge-preview")?.naturalWidth ?? 0) > 0);
+    assert.match((await badge.getAttribute("src"))!, /^data:image\/svg\+xml;charset=utf-8,/);
+    await badgeDialog.getByRole("button", { name: "Copiar Markdown" }).click();
+    const markdown = badgeDialog.getByRole("textbox", { name: "Markdown para el README de GitHub" });
+    const badgeUrl = f.url + "/badge/" + sender.handle + ".svg";
+    const publicLink = f.url + "/fund/@" + sender.handle;
+    assert.equal(await markdown.inputValue(), `[![Fund my tokens en RefillMX](${badgeUrl})](${publicLink})`);
+    assert.ok(await markdown.evaluate((input: HTMLInputElement) =>
+      input.readOnly && document.activeElement === input && input.selectionStart === 0 && input.selectionEnd === input.value.length));
+    assert.ok(await badgeDialog.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth && dialog.scrollHeight <= dialog.clientHeight));
+    await measure("Badge README");
+    await badgeDialog.getByRole("button", { name: "Cerrar" }).click();
+    await badgeDialog.waitFor({ state: "hidden" });
+    assert.ok(await openBadge.evaluate((button) => document.activeElement === button));
     await page.getByRole("tab", { name: "Recargar" }).click();
     await page.getByRole("button", { name: "Regalar", exact: true }).click();
 
