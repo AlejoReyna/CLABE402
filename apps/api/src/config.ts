@@ -30,6 +30,8 @@ const schema = z.object({
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
   // Smallest hold per chat request. Lower it to 0.01 only to prove a 0.01 MXN top-up end to end.
   MIN_CHAT_RESERVE_MXN: decimalSetting.default("0.10"),
+  // "1" accepts 0.01 MXN self top-ups and shows the $0.01 option in the web demo. Testing only.
+  ALLOW_TEST_CENT: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
 });
