@@ -40,10 +40,25 @@ const codiTotals = z.object({
   confirmed_topups_mxn: moneySchema,
   estimated_savings_mxn: moneySchema,
 });
+const usageReceipt = z.object({
+  model: z.string(),
+  prompt_tokens: z.number().int().nonnegative(),
+  completion_tokens: z.number().int().nonnegative(),
+  cost_mxn: moneySchema,
+  created_at: z.string().datetime(),
+});
+/** Recent LLM spend so the companion can estimate how many more requests the balance covers. */
+export const usageStatsSchema = z.object({
+  samples: z.number().int().nonnegative(),
+  avg_cost_mxn: moneySchema,
+  last: usageReceipt.nullable(),
+});
+export type UsageStats = z.infer<typeof usageStatsSchema>;
 export const accountSchema = z.object({
   handle: z.string(),
   routing_mode: routingModeSchema.default("manual"),
   codi: codiTotals.optional(),
+  usage_stats: usageStatsSchema.optional(),
   balance_mxn: moneySchema,
   low_balance_threshold_mxn: moneySchema,
   recent: z.array(z.object({
@@ -84,14 +99,15 @@ const moneyEvent = { balance_mxn: moneySchema };
 const topupEvent = { ...moneyEvent, codi: codiTotals.optional() };
 const requestEvent = { request_id: z.string().uuid() };
 export const eventSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("WORKING"), ...requestEvent }),
+  z.object({ type: z.literal("WORKING"), ...requestEvent, model: z.string().optional(), reserved_mxn: moneySchema.optional() }),
   z.object({ type: z.literal("BALANCE_LOW"), ...moneyEvent }),
   z.object({ type: z.literal("PAYMENT_REQUIRED_402"), ...moneyEvent, charge: chargeSchema.nullable() }),
   z.object({ type: z.literal("CHARGE_PAID"), ...topupEvent, charge_id: z.string().uuid(), amount_mxn: moneySchema }),
   z.object({ type: z.literal("GIFT_RECEIVED"), ...topupEvent, charge_id: z.string().uuid(),
     amount_mxn: moneySchema, supporter_name: supporterText, supporter_note: supporterText }),
   z.object({ type: z.literal("THREAD_DONE"), request_id: requestEvent.request_id.optional(),
-    title: z.string().optional(), ...moneyEvent, cost_mxn: moneySchema.optional() }),
+    title: z.string().optional(), ...moneyEvent, cost_mxn: moneySchema.optional(), model: z.string().optional(),
+    prompt_tokens: z.number().int().nonnegative().optional(), completion_tokens: z.number().int().nonnegative().optional() }),
   z.object({ type: z.literal("THREAD_FAILED"), ...requestEvent, ...moneyEvent }),
 ]);
 export type Charge = z.infer<typeof chargeSchema>;
