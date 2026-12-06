@@ -7,6 +7,7 @@ import {
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
+import { playTicketArrival } from "./gift-ticket";
 import { createConnect, renderConnectCard, type ConnectController } from "./connect";
 import {
   createGiftCheckout, renderCheckoutModeSwitch, renderGiftCheckout,
@@ -601,6 +602,7 @@ function receive(event: DomainEvent) {
         void notification("RefillMX · Créditos recibidos", event.supporter_note ? summary + " " + event.supporter_note : summary)
           .catch(() => undefined);
         giftCheckout?.onGiftReceived(event.charge_id);
+        playTicketArrival(peso(event.amount_mxn));
       } else {
         delete el("companion-card").dataset.celebration;
         const banner = maybeEl("gift-banner");
