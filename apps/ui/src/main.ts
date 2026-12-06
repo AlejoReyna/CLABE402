@@ -63,6 +63,20 @@ const say = (id: string, message: string) => {
 };
 const endpoint = (path: string) => base + path;
 
+let lastHop = 0;
+
+/** Kubo gives a small hop each time the panel opens (focus), skipped under prefers-reduced-motion. */
+function hopKubo() {
+  const card = maybeEl("companion-card");
+  if (!card || prefersReducedMotion() || panelViews?.getActive() === "recharge") return;
+  const now = Date.now();
+  if (now - lastHop < 800) return;
+  lastHop = now;
+  card.classList.remove("kubo-hop");
+  void card.offsetWidth;
+  card.classList.add("kubo-hop");
+}
+
 function setPanelView(view: PanelViewId, options?: { focusTab?: boolean; instant?: boolean }) {
   panelViews?.setActive(view, options);
 }
@@ -825,7 +839,6 @@ function launch() {
     ${native ? `<p class="codi-savings-line" title="Estimado: 5.5% de tus recargas CoDi confirmadas. No incluye el cargo fijo de tarjeta.">
       ${icon.wallet}<span>Comisión CoDi $0 · Ahorro vs. tarjeta <strong id="codi-savings">$0.00 MXN</strong></span></p>` : ""}
     ${native ? `<div class="hero-actions">
-      <button id="start-session" class="primary" type="button">${icon.play}<span>Iniciar demo</span></button>
       <button id="primary-action" class="primary" type="button" hidden>${icon.zap}<span id="primary-action-label">Recargar $20 MXN</span></button>
       <p id="hero-error" class="error" role="status"></p>
     </div>` : savingsBlock}
@@ -926,6 +939,7 @@ function launch() {
             </div>
             <nav class="header-controls" aria-label="Sesión">
               <button id="integration" class="secondary header-chip" type="button" aria-label="Conectar editor" title="Conectar editor" hidden>${icon.code}<span>Editor</span></button>
+              <button id="start-session" class="icon-button" type="button" aria-label="Iniciar demo" title="Iniciar demo">${icon.play}</button>
               <button id="audio-toggle" class="icon-button" type="button" data-icon-only="true" aria-pressed="false" aria-label="Silenciar" title="Silenciar">
                 <span class="audio-on">${icon.volumeOn}</span>
                 <span class="audio-off" hidden>${icon.volumeOff}</span>
@@ -1126,6 +1140,10 @@ function launch() {
       say("prompt-error", message);
       setHeroError(message);
     });
+  }
+  if (native) {
+    hopKubo();
+    window.addEventListener("focus", hopKubo);
   }
   void setupNative(() => {
     amount = testCent ? 0.01 : 20;
