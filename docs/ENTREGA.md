@@ -12,9 +12,13 @@ Cada cobro corresponde a créditos de cómputo prepagados y consumibles únicame
 
 1. Abre la URL pública y pulsa **Iniciar demo**. La aplicación crea una sesión privada con $0 MXN y envía un calentamiento silencioso (`POST /v1/warmup`) para que la GPU dedicada esté lista.
 2. En **Prueba el gateway**, pulsa **Ejecutar solicitud**. Kubo muestra **Solicitud en pausa** (`HTTP 402`) y el QR sugerido de $20 MXN.
-3. Abre CoDi en tu app bancaria, escanea el QR y revisa el monto y el beneficiario. Al autorizar, se realiza un pago real. Para probar Push, elige **Push**, ingresa tu celular mexicano y autoriza desde la notificación de tu banco.
+3. Abre CoDi en tu app bancaria, escanea el QR y revisa el monto y el beneficiario. Al autorizar, se realiza un pago real (de $0.01 mientras esté activo el [modo demo](#modo-demo-cobro-real-de-001)). Para probar Push, elige **Push**, ingresa tu celular mexicano y autoriza desde la notificación de tu banco.
 4. Observa **Recarga CoDi confirmada** en Actividad. La demo reenvía el mensaje automáticamente a nuestra inferencia abierta (Apache 2.0) con la misma clave, muestra la respuesta en streaming y registra el costo exacto en MXN. Si la GPU dedicada estaba en reposo y devuelve `503` (`gpu_warming_up`), Kubo indica que está encendiendo sin descontar saldo; espera unos segundos y pulsa **Ejecutar solicitud** de nuevo.
 5. Para probar un editor o CLI, abre **Conectar editor** y copia la URL base y la clave privada en cualquier cliente compatible con OpenAI. La demo no requiere invitación ni credenciales compartidas.
+
+## Modo demo: cobro real de $0.01
+
+La demo pública corre con `DEMO_CENT_MODE=1`. La CLABE del equipo sigue en validación con pey y soporte de pey nos indicó usar una flag para cobrar solo $0.01 MXN y mostrar el resto del proceso con los montos del producto. Cada QR o Push de CoDi cobra **$0.01 reales**; el saldo se acredita con el paquete nominal ($10, $20 o $50) solo cuando llega el webhook firmado de pey. La interfaz lo indica con «Modo demo: cobro real de $0.01» y el detalle está en el [README](../README.md#modo-demo-cobro-real-de-001). Al apagar la flag los cobros vuelven a ser por el monto completo.
 
 ## Créditos compartidos y fin de hilo
 
@@ -28,7 +32,7 @@ Para mostrar el costo de una tarea en Kubo, usa el [hook de una línea para Clau
 | --- | --- |
 | 0:00–0:20 | Presenta el problema con el saldo en $0 y una solicitud de código lista. |
 | 0:20–0:45 | Ejecuta el mensaje. Muestra HTTP 402, la reacción de Kubo, el QR y el monto. |
-| 0:45–1:20 | Graba la app bancaria al escanear y autorizar el cobro real. Oculta el número de teléfono, los datos de la cuenta y las claves. |
+| 0:45–1:20 | Graba la app bancaria al escanear y autorizar el cobro real (simbólico de $0.01 en modo demo; dilo en la narración). Oculta el número de teléfono, los datos de la cuenta y las claves. |
 | 1:20–1:55 | Mantén en cuadro la confirmación en Actividad, el saldo acreditado y la respuesta automática de nuestra inferencia abierta. Muestra el débito de tokens. |
 | 1:55–2:30 | Muestra una segunda sesión de Kubo en el companion y cómo se conecta un editor con la misma cuenta. Cierra con la URL pública. |
 

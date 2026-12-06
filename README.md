@@ -50,6 +50,20 @@ Para probar con una cuenta receptora autorizada, configura `PEY_BANK_ACCOUNT_ID`
 
 Los enlaces compartidos de pago muestran un QR CoDi de RefillMX y vencen en seis minutos. El gateway reserva crédito con un bloqueo por cuenta y liquida el consumo confirmado en micropesos. Los eventos se guardan con la transacción que los origina y se reanudan por cursor. La API admite Chat Completions de texto y herramientas y expone su catálogo en `GET /v1/models`.
 
+## Modo demo: cobro real de $0.01
+
+`DEMO_CENT_MODE=1` activa un modo de demostración explícito. Existe porque la CLABE del equipo seguía en validación con pey y no había garantía de resolverla antes del cierre del hackatón. Soporte de pey indicó por chat el 6 de diciembre de 2026: «Puedes poner una flag en tu código para que solo hagas cobros de 0.01 pesos y todo tu demás proceso hacerlo con los números que quieres mostrar. Nosotros veremos en el código esa flag para saber que fue por esta situación.»
+
+Con el modo activo:
+
+- Cada cobro CoDi que se crea en pey (QR, Push o enlace; recarga propia, 402 automático o compra de créditos para otra cuenta) es de **$0.01 MXN reales**.
+- El paquete elegido sigue siendo el nominal ($10, $20 o $50) y es el que se muestra y el que el ledger acredita al llegar el webhook firmado de pey. Así el 402, el saldo, la autonomía estimada, la inferencia y los regalos se demuestran con cifras reales de producto.
+- La acreditación sigue siendo única por webhook: firma Standard Webhooks, idempotencia por `transactionId` y el monto pagado debe ser exactamente $0.01. Un cobro simbólico acredita su paquete una sola vez aunque el mismo QR se pague de nuevo.
+- Para auditoría, `codi_charges` guarda `amount_micros` (nominal acreditado), `charged_micros` (cobrado por CoDi) y `demo_cent = true`, y el asiento `TOPUP_CODI` guarda `demo_cent`, `nominal_mxn` y `paid_mxn` en `metadata_json`. Fuera del modo demo una restricción de base de datos obliga a que ambos montos sean iguales.
+- La UI muestra el aviso «Modo demo: cobro real de $0.01» y, junto a cada QR, el monto real cobrado y el monto acreditado.
+
+Con `DEMO_CENT_MODE=0` (predeterminado) los cobros vuelven a ser por el monto completo sin cambiar nada más. La lógica está en [`apps/api/src/domain/demo-cent.ts`](apps/api/src/domain/demo-cent.ts). En despliegue, define la variable `DEMO_CENT_MODE` del environment `production` de GitHub o en `.env.production`. `ALLOW_TEST_CENT` es independiente y solo agrega el botón de $0.01 como paquete; con el modo demo activo ese botón no aparece.
+
 ## Hilo terminado con costo exacto
 
 Exporta `REFILLMX_ORIGIN` con el origen de RefillMX (sin `/v1`) y `REFILLMX_API_KEY` con tu clave privada. Antes de iniciar la tarea o el editor, exporta `REFILLMX_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`. El hook suma en micropesos los cargos confirmados de esa cuenta desde el inicio. Usa la cuenta para una sola sesión de trabajo en ese intervalo.

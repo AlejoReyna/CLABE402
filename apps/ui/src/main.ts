@@ -6,6 +6,7 @@ import {
   sessionSchema,
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
+import { demoChargeNote, showDemoCentBadge } from "./demo-cent";
 import { icon } from "./icons";
 import {
   createGiftCheckout, renderCheckoutModeSwitch, renderGiftCheckout,
@@ -298,6 +299,8 @@ async function showCharge(next: Charge | null, reveal = false): Promise<void> {
     next.method === "push" ? "Abre la notificación CoDi de tu banco y autoriza el pago." :
     "Abre CoDi en tu app bancaria, escanea y autoriza el pago.");
   say("charge-amount", peso(next.amount_mxn) + " MXN");
+  say("charge-demo", demoChargeNote(next));
+  el("charge-demo").hidden = !next.demo_cent;
   const qrImage = el<HTMLImageElement>("charge-qr");
   const share = el<HTMLAnchorElement>("share-link");
   qrImage.hidden = true;
@@ -407,11 +410,24 @@ function triggerWarmup() {
   void fetch(endpoint("/v1/warmup"), { method: "POST" }).catch(() => undefined);
 }
 
-/** Show the $0.01 test top-up when the gateway has ALLOW_TEST_CENT on. */
+let publicConfig: Promise<ReturnType<typeof publicConfigSchema.safeParse>> | undefined;
+let publicConfigBase = "";
+/** Gateway flags (ALLOW_TEST_CENT, DEMO_CENT_MODE); shows the demo badge as soon as the flag is known. */
+function loadPublicConfig() {
+  if (!publicConfig || publicConfigBase !== base) {
+    publicConfigBase = base;
+    publicConfig = fetch(endpoint("/v1/public/config")).then((r) => r.json()).catch(() => null)
+      .then((body) => publicConfigSchema.safeParse(body));
+    void publicConfig.then((config) => { if (config.success && config.data.demo_cent_mode) showDemoCentBadge(); });
+  }
+  return publicConfig;
+}
+
+/** Show the $0.01 test top-up when the gateway has ALLOW_TEST_CENT on (not needed in DEMO_CENT_MODE). */
 async function loadTestCent() {
-  const config = publicConfigSchema.safeParse(await fetch(endpoint("/v1/public/config")).then((r) => r.json()).catch(() => null));
+  const config = await loadPublicConfig();
   const row = maybeEl("self-amounts");
-  if (!row || !config.success || !config.data.allow_test_cent || row.querySelector('[data-amount="0.01"]')) return;
+  if (!row || !config.success || !config.data.allow_test_cent || config.data.demo_cent_mode || row.querySelector('[data-amount="0.01"]')) return;
   testCent = true;
   const button = document.createElement("button");
   button.type = "button";
@@ -764,10 +780,14 @@ function renderCheckout() {
 async function shareCheckout(id: string) {
   app.innerHTML = `<main class="public-payment"><img src="${root}" width="104" height="96" alt="">
     <h1>Recarga RefillMX</h1><p id="public-status" role="status">Consultando el cobro…</p>
-    <strong id="public-amount"></strong><img id="public-qr" hidden alt="Código QR CoDi"></main>`;
+    <strong id="public-amount"></strong><small id="public-demo" class="demo-cent-note" hidden></small>
+    <img id="public-qr" hidden alt="Código QR CoDi"></main>`;
+  void loadPublicConfig();
   try {
     const result = chargeSchema.parse(await reply(await fetch(endpoint("/v1/public/charges/" + encodeURIComponent(id)))));
     say("public-amount", peso(result.amount_mxn) + " MXN");
+    say("public-demo", demoChargeNote(result));
+    el("public-demo").hidden = !result.demo_cent;
     if (result.status === "PAID") { say("public-status", "Pago confirmado."); return; }
     if (result.status !== "PENDING" || !result.qr_payload) { say("public-status", "Este cobro ya no está disponible."); return; }
     say("public-status", "Escanea desde CoDi en tu app bancaria y autoriza el pago.");
@@ -787,7 +807,8 @@ async function shareCheckout(id: string) {
 }
 
 const chargePanel = `<div id="charge" class="charge" hidden>
-            <strong id="charge-amount"></strong><p id="charge-caption"></p>
+            <strong id="charge-amount"></strong><small id="charge-demo" class="demo-cent-note" hidden></small>
+            <p id="charge-caption"></p>
             <img id="charge-qr" width="196" height="196" alt="Código QR CoDi para escanear" hidden>
             <a id="share-link" target="_blank" rel="noopener noreferrer" hidden>Abrir enlace de pago</a>
           </div>`;
@@ -812,6 +833,7 @@ async function fundCheckout(pathHandle: string) {
     <p id="fund-status" role="status"></p>
     ${chargePanel}
   </main>`;
+  void loadPublicConfig();
   const form = el<HTMLFormElement>("fund-form");
   const selector = el<HTMLSelectElement>("fund-method");
   const phone = el<HTMLInputElement>("fund-phone");

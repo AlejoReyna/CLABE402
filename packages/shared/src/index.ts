@@ -10,6 +10,9 @@ export const chargeSchema = z.object({
   qr_payload: z.string().nullable(),
   payment_url: z.string().url().nullable(),
   expires_at: z.string().datetime().nullable(),
+  // Present only while DEMO_CENT_MODE is on: CoDi collects charged_mxn (0.01) and the ledger credits amount_mxn.
+  demo_cent: z.literal(true).optional(),
+  charged_mxn: moneySchema.optional(),
 });
 const fundAmount = z.union([z.literal(10), z.literal(20), z.literal(50)]);
 // 0.01 MXN lets the owner verify the production CoDi flow end to end with a real payment (ALLOW_TEST_CENT).
@@ -26,7 +29,11 @@ export function createChargeInput(allowTestCent = false) {
   return z.object({ ...chargeFields, amount_mxn: allowTestCent ? testCentAmount : fundAmount }).strict().refine(hasPushPhone);
 }
 export const chargeInput = createChargeInput(true);
-export const publicConfigSchema = z.object({ allow_test_cent: z.boolean() });
+export const publicConfigSchema = z.object({
+  allow_test_cent: z.boolean(),
+  // DEMO_CENT_MODE: every CoDi charge is a symbolic 0.01 MXN while the ledger credits the nominal package.
+  demo_cent_mode: z.boolean().default(false),
+});
 export const fundHandle = z.string().regex(/^@?[a-zA-Z0-9_-]{1,64}$/).transform((handle) => handle.replace(/^@/, ""));
 const supporterText = z.string().trim().max(140).optional();
 export const fundInput = z.object({
