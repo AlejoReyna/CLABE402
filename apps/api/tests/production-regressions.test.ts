@@ -146,3 +146,31 @@ test("completion cap defaults to 2048, honors lower settings and rejects setting
   assert.equal(createChatInput().safeParse({ ...input, max_tokens: 2049 }).success, false);
   assert.equal(createChatInput(512).safeParse({ ...input, max_completion_tokens: 513 }).success, false);
 });
+
+test("a 0.01 MXN CoDi top-up is accepted, credited and pays for one short answer", integration, async (t) => {
+  const f = await fixture(false, undefined, 10_000n);
+  t.after(f.close);
+  const user = await f.session();
+  const response = await fetch(f.url + "/v1/charges/codi", {
+    method: "POST", headers: { ...user.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ method: "qr", amount_mxn: 0.01 }),
+  });
+  assert.equal(response.status, 201);
+  const charge = await response.json() as Parameters<typeof f.makeCharge>[0];
+  assert.equal(charge.amount_mxn, "0.010000");
+  const event = await f.makeCharge(charge);
+  assert.equal(event.amount, 0.01);
+  assert.equal((await f.postWebhook(JSON.stringify(event))).status, 200);
+  assert.equal((await user.snapshot()).balance_mxn, "0.010000");
+  const fund = await fetch(f.url + "/v1/charges/codi/fund", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ handle: user.handle, method: "qr", amount_mxn: 0.01 }),
+  });
+  assert.equal(fund.status, 400);
+  const chat = await fetch(f.url + "/v1/chat/completions", {
+    method: "POST", headers: { ...user.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...input, max_tokens: 64 }),
+  });
+  assert.notEqual(chat.status, 402);
+  await chat.arrayBuffer();
+});

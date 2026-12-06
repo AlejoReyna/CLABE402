@@ -36,7 +36,7 @@ const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
   return charges.create(account, { method: "qr", amount_mxn: 20 });
-}, settings.fx, settings.markup);
+}, settings.fx, settings.markup, settings.minReservation);
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });

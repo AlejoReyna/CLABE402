@@ -28,6 +28,8 @@ const schema = z.object({
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(180_000),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
+  // Smallest hold per chat request. Lower it to 0.01 only to prove a 0.01 MXN top-up end to end.
+  MIN_CHAT_RESERVE_MXN: decimalSetting.default("0.10"),
   MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
 });
@@ -41,5 +43,6 @@ export function config(env: NodeJS.ProcessEnv) {
     ...values,
     fx: decimal(values.USD_TO_MXN_RATE),
     markup: decimal(values.MARKUP_MULTIPLIER),
+    minReservation: decimal(values.MIN_CHAT_RESERVE_MXN),
   };
 }
