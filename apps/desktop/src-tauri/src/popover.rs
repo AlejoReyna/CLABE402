@@ -1,10 +1,13 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
+use std::time::Instant;
 
 use serde::Serialize;
+#[cfg(not(target_os = "linux"))]
+use tauri::tray::TrayIcon;
 use tauri::{
-    tray::TrayIcon,
     AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Position, Size, WebviewWindow,
 };
 
@@ -34,7 +37,10 @@ pub struct PopoverFrame {
 }
 
 pub struct PopoverState {
+    #[cfg(not(target_os = "linux"))]
     pub tray: TrayIcon,
+    #[cfg(target_os = "linux")]
+    pub _tray: Option<crate::linux_tray::LinuxTrayHandle>,
     pub last_anchor: Mutex<Option<PopoverAnchor>>,
     pub pending_tray_down: Mutex<Option<(Instant, bool)>>,
     pub last_shown_at: Mutex<Option<Instant>>,
@@ -42,9 +48,11 @@ pub struct PopoverState {
     pub menu_action_generation: AtomicU64,
     pub select_open: AtomicBool,
     pub context_menu_open: AtomicBool,
+    pub desktop_view: AtomicBool,
 }
 
 impl PopoverState {
+    #[cfg(not(target_os = "linux"))]
     pub fn new(tray: TrayIcon) -> Self {
         Self {
             tray,
@@ -55,6 +63,22 @@ impl PopoverState {
             menu_action_generation: AtomicU64::new(0),
             select_open: AtomicBool::new(false),
             context_menu_open: AtomicBool::new(false),
+            desktop_view: AtomicBool::new(false),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn new(tray: Option<crate::linux_tray::LinuxTrayHandle>) -> Self {
+        Self {
+            _tray: tray,
+            last_anchor: Mutex::new(None),
+            pending_tray_down: Mutex::new(None),
+            last_shown_at: Mutex::new(None),
+            blur_generation: AtomicU64::new(0),
+            menu_action_generation: AtomicU64::new(0),
+            select_open: AtomicBool::new(false),
+            context_menu_open: AtomicBool::new(false),
+            desktop_view: AtomicBool::new(false),
         }
     }
 }
@@ -109,14 +133,80 @@ pub fn initialize_platform(app: &AppHandle, window: &WebviewWindow) {
     #[cfg(target_os = "macos")]
     {
         let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-        let _ = window.set_visible_on_all_workspaces(true);
-        macos::configure_window_and_app_nap(window);
+        macos::set_panel_behavior(window, true);
+        macos::prevent_app_nap();
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let _ = app;
+        // Keep the window reachable in the taskbar on Linux (Wayland/Wayfire/X11)
+        // so users can always recover it even if a panel has no tray widget enabled.
+        let _ = window.set_skip_taskbar(false);
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
     {
         let _ = app;
         let _ = window;
     }
+}
+
+pub fn set_desktop_view(app: &AppHandle, desktop: bool) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    let state = app.state::<PopoverState>();
+    if state.desktop_view.load(Ordering::SeqCst) == desktop {
+        return Ok(());
+    }
+    state.blur_generation.fetch_add(1, Ordering::SeqCst);
+    if window.is_minimized()? {
+        window.unminimize()?;
+    }
+
+    #[cfg(target_os = "macos")]
+    app.set_activation_policy(if desktop {
+        tauri::ActivationPolicy::Regular
+    } else {
+        tauri::ActivationPolicy::Accessory
+    })?;
+    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
+    window.set_skip_taskbar(!desktop)?;
+    #[cfg(target_os = "linux")]
+    window.set_skip_taskbar(false)?;
+
+    window.set_decorations(desktop)?;
+    window.set_resizable(desktop)?;
+    window.set_minimizable(desktop)?;
+    window.set_always_on_top(!desktop)?;
+    #[cfg(target_os = "macos")]
+    macos::set_panel_behavior(&window, !desktop);
+
+    let (width, height) = if desktop {
+        window
+            .current_monitor()?
+            .map(|monitor| {
+                let work = monitor
+                    .work_area()
+                    .size
+                    .to_logical::<f64>(monitor.scale_factor());
+                (
+                    (work.width - 32.0).clamp(340.0, 1040.0),
+                    (work.height - 64.0).clamp(360.0, 760.0),
+                )
+            })
+            .unwrap_or((960.0, 680.0))
+    } else {
+        (PANEL_WIDTH, PREFERRED_HEIGHT)
+    };
+    window.set_size(LogicalSize::new(width, height))?;
+
+    state.desktop_view.store(desktop, Ordering::SeqCst);
+    app.emit_to("main", "desktop-view", desktop)?;
+    if desktop {
+        window.center()?;
+    }
+    show_panel(app);
+    Ok(())
 }
 
 pub fn show_panel(app: &AppHandle) {
@@ -124,13 +214,19 @@ pub fn show_panel(app: &AppHandle) {
         return;
     };
     let state = app.state::<PopoverState>();
+    if state.desktop_view.load(Ordering::SeqCst) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return;
+    }
     state.blur_generation.fetch_add(1, Ordering::SeqCst);
     state.select_open.store(false, Ordering::SeqCst);
     if let Ok(mut shown) = state.last_shown_at.lock() {
         *shown = Some(Instant::now());
     }
 
-    if let Some(anchor) = anchor_window(app, &window, &state.tray) {
+    if let Some(anchor) = anchor_window(app, &window, &state) {
         if let Ok(mut guard) = state.last_anchor.lock() {
             *guard = Some(anchor);
         }
@@ -141,6 +237,19 @@ pub fn show_panel(app: &AppHandle) {
     let _ = window.set_focus();
     #[cfg(target_os = "macos")]
     macos::invalidate_shadow(&window);
+}
+
+pub fn toggle_panel(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    let is_visible = window.is_visible().unwrap_or(false);
+    let is_minimized = window.is_minimized().unwrap_or(false);
+    if is_visible && !is_minimized {
+        hide_panel(app);
+    } else {
+        show_panel(app);
+    }
 }
 
 pub fn hide_panel(app: &AppHandle) {
@@ -167,7 +276,12 @@ pub fn schedule_startup_show(app: AppHandle) {
                 let prev = last_rect;
                 if app
                     .run_on_main_thread(move || {
-                        let current = macos::settled_tray_origin(&handle.state::<PopoverState>().tray);
+                        let state = handle.state::<PopoverState>();
+                        if state.desktop_view.load(Ordering::SeqCst) {
+                            let _ = tx.send((true, None));
+                            return;
+                        }
+                        let current = macos::settled_tray_origin(&state.tray);
                         let settled = matches!((prev, current), (Some(a), Some(b)) if a == b);
                         if settled || attempt == 19 {
                             show_panel(&handle);
@@ -196,6 +310,7 @@ pub fn schedule_startup_show(app: AppHandle) {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn is_control_pressed() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -207,6 +322,7 @@ pub fn is_control_pressed() -> bool {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn is_cursor_over_tray(tray: &TrayIcon) -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -219,6 +335,7 @@ pub fn is_cursor_over_tray(tray: &TrayIcon) -> bool {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
 pub fn is_app_active() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -230,18 +347,49 @@ pub fn is_app_active() -> bool {
     }
 }
 
-fn anchor_window(_app: &AppHandle, window: &WebviewWindow, tray: &TrayIcon) -> Option<PopoverAnchor> {
+fn anchor_window(_app: &AppHandle, window: &WebviewWindow, state: &PopoverState) -> Option<PopoverAnchor> {
     #[cfg(target_os = "macos")]
     {
-        macos::anchor_window_macos(window, tray)
+        macos::anchor_window_macos(window, &state.tray)
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     {
-        anchor_window_fallback(window, tray)
+        let _ = state;
+        anchor_window_work_area(window)
+    }
+    #[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
+    {
+        anchor_window_fallback(window, &state.tray)
     }
 }
 
 #[cfg(not(target_os = "macos"))]
+fn anchor_window_work_area(window: &WebviewWindow) -> Option<PopoverAnchor> {
+    let monitors = window.available_monitors().ok()?;
+    let primary = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| monitors.first().cloned())?;
+    let scale = primary.scale_factor();
+    let work = primary.work_area();
+    let sx = work.position.x as f64 / scale;
+    let sy = work.position.y as f64 / scale;
+    let sw = work.size.width as f64 / scale;
+    let sh = work.size.height as f64 / scale;
+    let width = PANEL_WIDTH.min((sw - SCREEN_EDGE_MARGIN * 2.0).max(MIN_PANEL_WIDTH));
+    let height = PREFERRED_HEIGHT.min((sh - SCREEN_EDGE_MARGIN * 2.0).max(MIN_PANEL_HEIGHT));
+    let x = sx + sw - width - SCREEN_EDGE_MARGIN;
+    let y = sy + SCREEN_EDGE_MARGIN;
+    let _ = window.set_size(Size::Logical(LogicalSize::new(width, height)));
+    let _ = window.set_position(Position::Logical(LogicalPosition::new(x, y)));
+    Some(PopoverAnchor {
+        panel_width: width,
+        caret_x: None,
+    })
+}
+
+#[cfg(all(not(target_os = "macos"), not(target_os = "linux")))]
 fn anchor_window_fallback(window: &WebviewWindow, tray: &TrayIcon) -> Option<PopoverAnchor> {
     let monitors = window.available_monitors().ok()?;
     let primary = window.primary_monitor().ok().flatten().or_else(|| monitors.first().cloned())?;
@@ -321,22 +469,7 @@ fn anchor_window_fallback(window: &WebviewWindow, tray: &TrayIcon) -> Option<Pop
         });
     }
 
-    let scale = primary.scale_factor();
-    let work = primary.work_area();
-    let sx = work.position.x as f64 / scale;
-    let sy = work.position.y as f64 / scale;
-    let sw = work.size.width as f64 / scale;
-    let sh = work.size.height as f64 / scale;
-    let width = PANEL_WIDTH.min((sw - SCREEN_EDGE_MARGIN * 2.0).max(MIN_PANEL_WIDTH));
-    let height = PREFERRED_HEIGHT.min((sh - SCREEN_EDGE_MARGIN * 2.0).max(MIN_PANEL_HEIGHT));
-    let x = sx + sw - width - SCREEN_EDGE_MARGIN;
-    let y = sy + SCREEN_EDGE_MARGIN;
-    let _ = window.set_size(Size::Logical(LogicalSize::new(width, height)));
-    let _ = window.set_position(Position::Logical(LogicalPosition::new(x, y)));
-    Some(PopoverAnchor {
-        panel_width: width,
-        caret_x: None,
-    })
+    anchor_window_work_area(window)
 }
 
 #[cfg(target_os = "macos")]
@@ -348,17 +481,21 @@ mod macos {
     };
     use objc2_foundation::{MainThreadMarker, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSActivityOptions};
 
-    pub fn configure_window_and_app_nap(window: &WebviewWindow) {
+    pub fn set_panel_behavior(window: &WebviewWindow, panel: bool) {
         if let Ok(ptr) = window.ns_window() {
             unsafe {
                 let ns_window = &*(ptr as *const NSWindow);
-                let behavior = ns_window.collectionBehavior()
-                    | NSWindowCollectionBehavior::CanJoinAllSpaces
+                let panel_behavior = NSWindowCollectionBehavior::CanJoinAllSpaces
                     | NSWindowCollectionBehavior::FullScreenAuxiliary
                     | NSWindowCollectionBehavior::IgnoresCycle;
+                let mut behavior = ns_window.collectionBehavior();
+                behavior.set(panel_behavior, panel);
                 ns_window.setCollectionBehavior(behavior);
             }
         }
+    }
+
+    pub fn prevent_app_nap() {
         // Keep background SSE listener alive while the panel window is hidden.
         let reason = NSString::from_str("Mantener escucha SSE de RefillMX en segundo plano");
         let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
