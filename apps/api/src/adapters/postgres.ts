@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage, UsageStats } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
-import type { ChargeStore, GiftIssueResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+import type { ChargeStore, GiftIssueResult, VoucherRedeemResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -353,6 +353,62 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
           supporter_note: charge.supporter_note ?? undefined }
         : { type: "CHARGE_PAID", ...credit });
       return "credited";
+    });
+  }
+
+  /** Stores new voucher codes (hashed). Returns how many were inserted. */
+  async createVouchers(input: { codes: string[]; campaign: string; amount: bigint; maxRedemptions: number; expiresAt: Date }) {
+    let inserted = 0;
+    await this.db.transaction(async (tx) => {
+      for (const code of input.codes) {
+        const { rowCount } = await tx.execute(sql`INSERT INTO vouchers
+          (code_hash, campaign, amount_micros, max_redemptions, expires_at)
+          VALUES (${hash(code)}, ${input.campaign}, ${input.amount}, ${input.maxRedemptions}, ${input.expiresAt.toISOString()}::timestamptz)
+          ON CONFLICT DO NOTHING`);
+        inserted += rowCount ?? 0;
+      }
+    });
+    return inserted;
+  }
+
+  /**
+   * Redeems a voucher into a brand-new account with its own API key.
+   * Limits: the code's own max_redemptions, one redemption per code per network,
+   * and at most perIpDaily redemptions per network in 24 h.
+   */
+  async redeemVoucher(code: string, ipHash: string, perIpDaily: number): Promise<VoucherRedeemResult> {
+    const codeHash = hash(code);
+    return this.db.transaction(async (tx) => {
+      const { rows: [voucher] } = await tx.execute<{
+        campaign: string; amount_micros: string; max_redemptions: number; redemptions: number; expired: boolean;
+      }>(sql`SELECT campaign, amount_micros, max_redemptions, redemptions, expires_at <= now() AS expired
+        FROM vouchers WHERE code_hash = ${codeHash} FOR UPDATE`);
+      if (!voucher) return { ok: false, reason: "not_found" };
+      if (voucher.expired) return { ok: false, reason: "expired" };
+      if (voucher.redemptions >= voucher.max_redemptions) return { ok: false, reason: "exhausted" };
+      // Serialize redemptions from the same network so the daily cap cannot be raced.
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"voucher-ip:" + ipHash}))`);
+      const { rows: [seen] } = await tx.execute<{ same_code: boolean; today: string }>(sql`
+        SELECT bool_or(code_hash = ${codeHash}) AS same_code, count(*) AS today FROM voucher_redemptions
+        WHERE ip_hash = ${ipHash} AND (code_hash = ${codeHash} OR created_at > now() - interval '1 day')`);
+      if (seen?.same_code) return { ok: false, reason: "already_redeemed" };
+      if (Number(seen?.today ?? 0) >= perIpDaily) return { ok: false, reason: "ip_limit" };
+
+      const id = randomUUID();
+      const key = "sk-refill-" + randomBytes(32).toString("base64url");
+      const handle = "guest-" + randomBytes(6).toString("hex");
+      const amount = BigInt(voucher.amount_micros);
+      await tx.execute(sql`INSERT INTO accounts (id, handle, balance_micros) VALUES (${id}, ${handle}, ${amount})`);
+      await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix)
+        VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
+      await tx.execute(sql`INSERT INTO ledger_entries
+        (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+        VALUES (${id}, 'ADJUSTMENT', ${amount}, 'ADJUSTMENTS', ${amount}, ${"voucher:" + id},
+          ${JSON.stringify({ kind: "VOUCHER_REDEEMED", campaign: voucher.campaign })}::jsonb)`);
+      await tx.execute(sql`UPDATE vouchers SET redemptions = redemptions + 1 WHERE code_hash = ${codeHash}`);
+      await tx.execute(sql`INSERT INTO voucher_redemptions (code_hash, account_id, ip_hash)
+        VALUES (${codeHash}, ${id}, ${ipHash})`);
+      return { ok: true, api_key: key, handle, balance: amount };
     });
   }
 

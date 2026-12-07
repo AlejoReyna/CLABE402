@@ -75,3 +75,7 @@ export interface GiftLedger {
     note?: string;
   }): Promise<GiftIssueResult>;
 }
+
+export type VoucherRedeemResult =
+  | { ok: true; api_key: string; handle: string; balance: bigint }
+  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" };

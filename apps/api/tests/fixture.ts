@@ -106,7 +106,8 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
   const indexPage = serveStatic({ path: ui + "index.html" });
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
-    publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined });
+    publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined,
+    terminalOrigins: ["https://terminal.example"] });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/", indexPage);
