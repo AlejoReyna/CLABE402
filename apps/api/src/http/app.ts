@@ -17,6 +17,8 @@ import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
+import { redeemInput } from "../domain/voucher.js";
+import { money } from "../domain/money.js";
 import type { catalog } from "../domain/catalog.js";
 
 type Deps = {
@@ -29,6 +31,10 @@ type Deps = {
   warmup?: () => Promise<boolean>;
   maxCompletionTokens?: number;
   publicOrigin?: string;
+  /** Extra browser origins allowed by CORS on /v1/*, e.g. the static voucher terminal. */
+  terminalOrigins?: string[];
+  /** Max voucher redemptions per network (hashed IP) in 24 h. */
+  voucherPerIpDaily?: number;
   allowTestCent?: boolean;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
 };
@@ -44,6 +50,7 @@ function clientIp(c: Context) {
 
 export function createApp({
   store, charges, chat, webhook, gifts, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
+  terminalOrigins = [], voucherPerIpDaily = 2,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -58,8 +65,8 @@ export function createApp({
     c.header("Referrer-Policy", "no-referrer");
   });
   app.use("/v1/*", cors({
-    origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin]
-      .includes(origin) ? origin : undefined,
+    origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin,
+      ...terminalOrigins].includes(origin) ? origin : undefined,
     allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session"],
     allowMethods: ["GET", "POST", "OPTIONS"],
     maxAge: 600,
@@ -108,6 +115,27 @@ export function createApp({
   app.post("/v1/demo/session", async (c) => {
     if (!await store.rate("demo:ip:" + clientIp(c), 10, 60) || !await store.rate("demo:global", 80)) return limit();
     return c.json(await store.createSession(), 201);
+  });
+  // Free trial vouchers: each code makes a fresh account with a fixed balance. The code caps total spend
+  // (amount × max_redemptions); the hashed IP caps how many codes one network can claim per day.
+  const voucherErrors = {
+    not_found: [404, "voucher_not_found", "Ese código no existe."],
+    expired: [410, "voucher_expired", "Ese código ya venció."],
+    exhausted: [410, "voucher_exhausted", "Ese código ya se usó por completo."],
+    already_redeemed: [409, "voucher_already_redeemed", "Ya canjeaste este código desde esta red."],
+    ip_limit: [429, "voucher_ip_limit", "Esta red ya canjeó suficientes códigos hoy."],
+  } as const;
+  app.post("/v1/vouchers/redeem", async (c) => {
+    const ip = clientIp(c);
+    if (!await store.rate("voucher:ip:" + ip, 10, 3600) || !await store.rate("voucher:global", 60)) return limit();
+    const input = redeemInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_voucher", "Escribe un código válido.");
+    const outcome = await store.redeemVoucher(input.data.code, ip, voucherPerIpDaily);
+    if (!outcome.ok) {
+      const [status, code, message] = voucherErrors[outcome.reason];
+      return apiError(status, code, message);
+    }
+    return c.json({ api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance) }, 201);
   });
   app.get("/v1/public/charges/:id", async (c) => {
     const id = chargeId.safeParse(c.req.param("id"));

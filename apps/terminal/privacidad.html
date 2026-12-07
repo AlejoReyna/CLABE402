@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark">
+  <title>Privacidad · 402</title>
+  <link rel="stylesheet" href="/src/terminal.css">
+</head>
+<body>
+  <main class="doc">
+    <h1>Privacidad</h1>
+    <p class="dim">En corto y sin letra chica. Actualizado el 7 de diciembre de 2026.</p>
+
+    <h2>Lo que NO guardamos</h2>
+    <ul>
+      <li><strong>Lo que escribes ni lo que responde el modelo.</strong> El gateway reenvía tu mensaje al modelo y te
+        devuelve la respuesta, pero no guarda el texto en su base de datos ni lo escribe en sus registros.</li>
+      <li>Tu nombre, correo o teléfono. Canjear un código no los pide.</li>
+      <li>Tu llave en claro. Solo guardamos una huella (hash SHA-256) para reconocerla.</li>
+      <li>Cookies, analítica ni rastreadores en esta página.</li>
+    </ul>
+
+    <h2>Lo que SÍ guardamos</h2>
+    <ul>
+      <li><strong>Una cuenta anónima</strong> con un nombre al azar (<code>guest-…</code>) y su saldo.</li>
+      <li><strong>Cada uso:</strong> qué modelo, cuántos tokens entraron y salieron, cuánto costó y cuándo. Es lo que
+        necesitamos para cobrarte bien.</li>
+      <li><strong>El canje:</strong> la huella del código, la hora y una huella de tu dirección IP (un hash, no la IP
+        en texto). Sirve para que una misma red no canjee códigos sin límite.</li>
+      <li><strong>Contadores de abuso:</strong> cuántas solicitudes llegan por minuto desde la misma huella de IP.</li>
+      <li><strong>Si pagas con CoDi:</strong> el monto, el estado del cobro y su referencia. Tus datos bancarios los
+        ve tu banco y el procesador de pagos, no nosotros.</li>
+    </ul>
+
+    <h2>Lo que pasa por terceros</h2>
+    <ul>
+      <li><strong>El proveedor del modelo.</strong> Para responderte, tu mensaje tiene que llegar al modelo. Hoy es un
+        modelo abierto (Qwen) que corre en GPUs que rentamos en la nube. Ese servidor procesa tu texto; no lo
+        configuramos para guardarlo, pero la nube donde corre tiene sus propios registros técnicos. No escribas
+        contraseñas, datos de salud ni nada que no le dirías a un desconocido.</li>
+      <li><strong>Quien hospeda esta página</strong> puede ver tu IP al cargarla, como cualquier sitio web.</li>
+      <li><strong>Tu llave vive en tu navegador</strong> (almacenamiento local). <code>logout</code> la borra.
+        Quien tenga tu llave puede gastar tu saldo.</li>
+    </ul>
+
+    <h2>¿Algo más?</h2>
+    <p>Si quieres cerrar tu cuenta anónima, escríbenos desde donde recibiste el código con los primeros caracteres de
+      tu llave (<code>sk-refill-xxxxx</code>), nunca la llave completa. Desactivamos la llave. Los movimientos
+      contables (montos y tokens, sin texto) se conservan porque el libro de saldos no se puede editar.</p>
+
+    <p><a href="./">← volver a la terminal</a></p>
+  </main>
+</body>
+</html>
