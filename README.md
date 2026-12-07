@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/marca/logo.png" width="112" alt="Logo de RefillMX: águila con serpiente"></p>
+
 # RefillMX
 
 Servicio de créditos de cómputo en pesos mexicanos (MXN) sobre inferencia propia de un modelo de pesos abiertos con licencia **Apache 2.0** (`Qwen/Qwen3.6-35B-A3B-FP8` servido con **vLLM** en **Modal**), expuesto mediante una API compatible con OpenAI para editores y agentes. Cuando falta saldo, Kubo muestra una recarga CoDi (integrada a través del API de pey), recibe la confirmación firmada y permite continuar con la misma clave.
