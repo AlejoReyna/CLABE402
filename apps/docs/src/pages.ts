@@ -137,6 +137,7 @@ function exchange(sent: string, receivedLabel: string, received: string) {
 const home = () => `
 <section class="hero">
   <div class="hero-copy">
+    <pre class="ascii-bg" aria-hidden="true">${esc(aguila.replace(/\n+$/, ""))}</pre>
     <h1>IA que pagas con CoDi, en pesos y sin tarjeta.</h1>
     <p class="lead">Recarga con CoDi, pon una URL base y una llave en cualquier app compatible con OpenAI y pregunta.
     Cuando se acaba el saldo, la API responde <code>402</code> con un cobro CoDi listo para pagar.</p>
@@ -154,7 +155,6 @@ const home = () => `
 </section>
 
 <section class="band">
-  <pre class="ascii" aria-label="Logo de RefillMX: águila con serpiente">${esc(aguila.replace(/\n+$/, ""))}</pre>
   <div class="band-copy">
     <h2>Configúralo en tres pasos</h2>
     <ol class="steps">
