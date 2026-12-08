@@ -11,11 +11,12 @@
 #   ./infra/aws-gpu/gpu.sh gateway            # imprime las variables para .env.production
 #   ./infra/aws-gpu/gpu.sh destruir           # borra instancia e IP (pide confirmación)
 #
-# Variables: AWS_PROFILE (alexis), AWS_REGION (us-east-2), GPU_INSTANCE_TYPE (g6e.xlarge),
+# Variables: AWS_PROFILE (alexis; se ignora en CloudShell), AWS_REGION (us-east-2), GPU_INSTANCE_TYPE (g6e.xlarge),
 #            GPU_DISK_GB (100), GPU_NAME (refillmx-gpu).
 set -euo pipefail
 
-export AWS_PROFILE="${AWS_PROFILE:-alexis}"
+# En CloudShell (o con credenciales en el entorno) no se usa perfil.
+if [ -z "${AWS_EXECUTION_ENV:-}" ] && [ -z "${AWS_ACCESS_KEY_ID:-}" ]; then export AWS_PROFILE="${AWS_PROFILE:-alexis}"; fi
 export AWS_REGION="${AWS_REGION:-us-east-2}"
 export AWS_PAGER=""
 NAME="${GPU_NAME:-refillmx-gpu}"
@@ -129,16 +130,26 @@ cmd_crear() {
   local userdata id
   userdata=$(mktemp)
   sed -e "s|__REGION__|$AWS_REGION|" -e "s|__PARAM_PREFIX__|$PREFIX|" "$DIR/user-data.sh" > "$userdata"
-  id=$(aws ec2 run-instances --image-id "$ami" --instance-type "$TYPE" \
-    --iam-instance-profile "Name=$role" --security-group-ids "$sg" \
-    --instance-initiated-shutdown-behavior stop \
-    --metadata-options HttpTokens=required,HttpEndpoint=enabled \
-    --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":$DISK_GB,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true}}]" \
-    --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$NAME},{Key=project,Value=refillmx}]" \
-      "ResourceType=volume,Tags=[{Key=Name,Value=$NAME},{Key=project,Value=refillmx}]" \
-    --user-data "file://$userdata" --query 'Instances[0].InstanceId' --output text)
+  # Las L40S se agotan seguido: si una zona no tiene capacidad, prueba la siguiente.
+  local subnet zone err
+  id=""
+  for subnet in ${GPU_SUBNET_ID:-$(aws ec2 describe-subnets --filters Name=default-for-az,Values=true "Name=vpc-id,Values=$vpc" --query 'Subnets[].SubnetId' --output text)}; do
+    zone=$(aws ec2 describe-subnets --subnet-ids "$subnet" --query 'Subnets[0].AvailabilityZone' --output text)
+    if id=$(aws ec2 run-instances --image-id "$ami" --instance-type "$TYPE" --subnet-id "$subnet" \
+      --iam-instance-profile "Name=$role" --security-group-ids "$sg" \
+      --instance-initiated-shutdown-behavior stop \
+      --metadata-options HttpTokens=required,HttpEndpoint=enabled \
+      --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":$DISK_GB,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true}}]" \
+      --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$NAME},{Key=project,Value=refillmx}]" \
+        "ResourceType=volume,Tags=[{Key=Name,Value=$NAME},{Key=project,Value=refillmx}]" \
+      --user-data "file://$userdata" --query 'Instances[0].InstanceId' --output text 2>/tmp/refillmx-run.err); then
+      echo "  $zone: $id" >&2; break
+    fi
+    err=$(cat /tmp/refillmx-run.err); id=""
+    case "$err" in *InsufficientInstanceCapacity*) echo "  $zone: sin capacidad, probando otra zona" >&2 ;; *) rm -f "$userdata"; die "$err" ;; esac
+  done
+  [ -n "$id" ] || { rm -f "$userdata"; die "Ninguna zona de $AWS_REGION tiene $TYPE libre ahora. Reintenta en unos minutos."; }
   rm -f "$userdata"
-  echo "  $id" >&2
   aws ec2 wait instance-running --instance-ids "$id"
 
   say "6/6 Asociando la IP fija"
