@@ -18,7 +18,7 @@ App / Kubo / CLI ──HTTPS──▶ Gateway (Lightsail "refillmx") ──HTTPS
 | Concepto | Precio aprox. | Cuándo cobra |
 |---|---|---|
 | g6e.xlarge on-demand | ~USD 1.86/h | solo encendida |
-| Disco gp3 100 GB (pesos + imagen) | ~USD 8/mes | siempre, aunque esté apagada |
+| Disco gp3 200 GB (la AMI ocupa ~60 GB, la imagen de vLLM ~25 GB y cada modelo 15-40 GB) | ~USD 16/mes | siempre, aunque esté apagada |
 | Elastic IP | ~USD 3.6/mes | siempre |
 
 Con los créditos (USD 200, vencen dic 2027) alcanzan ~100 h de GPU. **Antes de crearla, sube el límite de gasto mensual** en AWS Settings (settings.aws.com/billing): con USD 20 el proyecto se pausa a las ~6 h de GPU.
@@ -59,7 +59,7 @@ Mientras la instancia está apagada, el gateway responde error de proveedor: pre
 
 ## Prender y apagar (cuidar créditos)
 
-- `gpu.sh prender` / `gpu.sh apagar`. Apagada no cobra GPU; el disco conserva los pesos, así que el siguiente arranque no vuelve a descargar (~2-4 min hasta responder).
+- `gpu.sh prender` / `gpu.sh apagar`. Apagada no cobra GPU; el disco (200 GB) conserva los pesos, así que el siguiente arranque no vuelve a descargar; aun así tarda ~6-8 min en responder, porque el disco gp3 lee a 125 MB/s (35 GB de pesos). Subirle el throughput del volumen a 500 MB/s lo baja a ~3 min por ~USD 15/mes extra.
 - **Auto-apagado**: si vLLM no recibe peticiones en `IDLE_MINUTES` (30 por defecto), la instancia se detiene sola. Para una demo larga: `gpu.sh modelo <modelo-actual> IDLE_MINUTES=0` y luego regrésalo a 30.
 - Recomendado además: una alarma de AWS Budgets a USD 20/40/60.
 

@@ -12,7 +12,7 @@
 #   ./infra/aws-gpu/gpu.sh destruir           # borra instancia e IP (pide confirmación)
 #
 # Variables: AWS_PROFILE (alexis; se ignora en CloudShell), AWS_REGION (us-east-2), GPU_INSTANCE_TYPE (g6e.xlarge),
-#            GPU_DISK_GB (100), GPU_NAME (refillmx-gpu).
+#            GPU_DISK_GB (200), GPU_NAME (refillmx-gpu).
 set -euo pipefail
 
 # En CloudShell (o con credenciales en el entorno) no se usa perfil.
@@ -21,7 +21,7 @@ export AWS_REGION="${AWS_REGION:-us-east-2}"
 export AWS_PAGER=""
 NAME="${GPU_NAME:-refillmx-gpu}"
 TYPE="${GPU_INSTANCE_TYPE:-g6e.xlarge}"
-DISK_GB="${GPU_DISK_GB:-100}"
+DISK_GB="${GPU_DISK_GB:-200}"
 PREFIX="/refillmx/$NAME"
 DIR="$(cd "$(dirname "$0")" && pwd)"
 for bin in aws jq curl openssl; do command -v "$bin" >/dev/null || { echo "Falta '$bin' en tu PATH" >&2; exit 1; }; done
