@@ -26,7 +26,7 @@ Con los créditos (USD 200, vencen dic 2027) alcanzan ~100 h de GPU. **Antes de 
 ## Requisitos (una vez)
 
 1. Cuota "Running On-Demand G and VT instances" ≥ 4 vCPU en `us-east-2` (aprobada: 8 vCPU, alcanza para dos g6e.xlarge o una g6e.2xlarge).
-2. AWS CLI con sesión: `aws login --profile alexis` (el script usa `AWS_PROFILE=alexis` y `AWS_REGION=us-east-2` por defecto).
+2. AWS CLI con sesión: `aws login --profile alexis` (el script usa `AWS_PROFILE=alexis` y `AWS_REGION=us-east-2` por defecto). También corre tal cual en AWS CloudShell (us-east-2), sin perfil.
 3. `jq`, `curl` y `openssl` instalados.
 
 ## Paso a paso
@@ -95,7 +95,7 @@ Después de cambiar de modelo, actualiza `UPSTREAM_MODEL_ID` en el gateway y red
 
 ## Problemas comunes
 
-- `InsufficientInstanceCapacity`: no hay L40S libres en esa zona; reintenta en unos minutos.
+- `InsufficientInstanceCapacity`: `crear` ya prueba todas las zonas de la región; si ninguna tiene L40S libre, reintenta en unos minutos (o fija una zona con `GPU_SUBNET_ID=subnet-…`).
 - `VcpuLimitExceeded`: la cuota no aplica aún o ya hay otra instancia G encendida.
 - Certificado HTTPS: Caddy lo pide a Let's Encrypt al arrancar; si `prender` se queda en HTTP 000 más de 15 min, revisa `aws ssm start-session` → `journalctl -u refillmx-caddy`.
 - Bootstrap: `/var/log/refillmx-bootstrap.log` en la instancia.
