@@ -61,11 +61,19 @@ args=(
 # shellcheck disable=SC2206
 [ -n "${EXTRA_ARGS:-}" ] && args+=($EXTRA_ARGS)
 
+# Pesos: por defecto en el NVMe local de la g6e (rápido; se borra al apagar y se vuelven a
+# bajar de Hugging Face en ~4 min). MODEL_CACHE=ebs los guarda en el disco EBS persistente,
+# que con gp3 base lee a ~125 MB/s (~5 min por 35 GB) y mucho más lento tras agrandarlo.
+HF_DIR=/opt/refillmx/hf
+if [ "${MODEL_CACHE:-nvme}" = nvme ] && mountpoint -q /opt/dlami/nvme; then
+  HF_DIR=/opt/dlami/nvme/hf; mkdir -p "$HF_DIR"
+fi
+
 docker rm -f vllm >/dev/null 2>&1 || true
 exec docker run --rm --name vllm --gpus all --ipc=host \
   -p 127.0.0.1:8000:8000 \
   --env-file /run/refillmx-vllm.env \
-  -v /opt/refillmx/hf:/root/.cache/huggingface \
+  -v "$HF_DIR":/root/.cache/huggingface \
   -v /opt/refillmx/vllm-cache:/root/.cache/vllm \
   -v /opt/refillmx/flashinfer-cache:/root/.cache/flashinfer \
   "${VLLM_IMAGE:-vllm/vllm-openai:v0.34.0}" "${args[@]}"
