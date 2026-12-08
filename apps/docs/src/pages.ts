@@ -1,4 +1,3 @@
-import aguila from "./aguila.txt?raw";
 
 /* Content lives here as small HTML fragments. Everything is static: no page calls the gateway,
  * and examples use $REFILLMX_BASE_URL / $REFILLMX_API_KEY instead of real hosts or keys. */
@@ -136,7 +135,7 @@ function exchange(sent: string, receivedLabel: string, received: string) {
 
 const home = () => `
 <section class="hero">
-  <pre class="ascii-bg" aria-hidden="true">${esc(aguila.replace(/\n+$/, ""))}</pre>
+  <div class="eagle-bg" aria-hidden="true"></div>
   <div class="hero-copy">
     <h1>IA que pagas con CoDi, en pesos y sin tarjeta.</h1>
     <p class="lead">Recarga con CoDi, pon una URL base y una llave en cualquier app compatible con OpenAI y pregunta.
