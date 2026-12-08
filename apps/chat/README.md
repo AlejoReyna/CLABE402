@@ -32,8 +32,15 @@ cd apps/api && TEST_DATABASE_URL=… TEST_BROWSER=chromium CHAT_SHOTS=/tmp/captu
 
 ## Publicar
 
+**En producción lo sirve el propio gateway en `/chat/`** (el Dockerfile lo construye con `CHAT_BASE=/chat/`).
+Mismo origen que `/v1`: no hace falta CORS ni otro hosting. Cada deploy a Lightsail lo actualiza.
+Un voucher se comparte como `https://<gateway>/chat/#RFL-XXXX-XXXX-XXXX` (el código no viaja al servidor; abre
+«Canjear voucher» con el código escrito).
+
+En otro hosting estático:
+
 ```sh
 VITE_GATEWAY_URL=https://TU-GATEWAY pnpm --filter chat build   # sale en apps/chat/dist
 ```
 
-Agrega el origen de la página a `TERMINAL_ORIGINS` del gateway (CORS).
+y agrega el origen de la página a `TERMINAL_ORIGINS` del gateway (CORS).

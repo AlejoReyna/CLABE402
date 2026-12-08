@@ -65,6 +65,14 @@ app.get("/install.sh", serveStatic({
   onFound: (_path, c) => { c.header("Content-Type", "text/plain; charset=utf-8"); },
 }));
 app.get("/", indexPage);
+// Web chat (apps/chat built with CHAT_BASE=/chat/). Same origin as /v1, so it needs no CORS entry.
+const chatDist = fileURLToPath(new URL("../../chat/dist/", import.meta.url));
+const chatPage = serveStatic({ path: chatDist + "index.html" });
+app.get("/chat", (c) => c.redirect("/chat/" + new URL(c.req.url).search, 301));
+app.get("/chat/", chatPage);
+app.get("/chat/privacidad.html", serveStatic({ path: chatDist + "privacidad.html" }));
+app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (path) => path.replace(/^\/chat/, "") }));
+app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
 app.get("/pay/:id", indexPage);
 
 const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("RefillMX · puerto", port));
