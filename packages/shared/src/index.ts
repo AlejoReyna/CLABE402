@@ -165,3 +165,16 @@ export async function* readSse(body: ReadableStream<Uint8Array>) {
     reader.releaseLock();
   }
 }
+
+/** GET /v1/account/usage/today: spend per model since midnight in Mexico City. */
+export const usageTodaySchema = z.object({
+  total_mxn: moneySchema,
+  models: z.array(z.object({
+    model: z.string(),
+    requests: z.number().int().nonnegative(),
+    prompt_tokens: z.number().int().nonnegative(),
+    completion_tokens: z.number().int().nonnegative(),
+    cost_mxn: moneySchema,
+  })),
+});
+export type UsageToday = z.infer<typeof usageTodaySchema>;

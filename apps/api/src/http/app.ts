@@ -198,6 +198,14 @@ export function createApp({
   });
 
   authenticated.get("/account/balance", async (c) => c.json(await store.snapshot(c.get("account"))));
+  authenticated.get("/account/usage/today", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("usage-today:" + account, 60)) return limit();
+    return c.json(await store.usageToday(account));
+  });
+  // Reserved for "guarda tu saldo con tu correo" (magic link). The chat already calls it; it answers 501 until built.
+  authenticated.post("/account/email", () =>
+    apiError(501, "email_not_available", "Muy pronto podrás guardar tu saldo con tu correo."));
   authenticated.post("/account/routing", async (c) => {
     const account = c.get("account");
     if (!await store.rate("routing:" + account, 30)) return limit();

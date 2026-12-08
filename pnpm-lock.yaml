@@ -55,6 +55,25 @@ importers:
         specifier: ^4.20.0
         version: 4.23.15
 
+  apps/chat:
+    dependencies:
+      '@refillmx/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      lucide:
+        specifier: npm:lucide-static@^0.554.0
+        version: lucide-static@0.554.0
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
+    devDependencies:
+      '@types/qrcode':
+        specifier: ^1.5.5
+        version: 1.5.6
+      vite:
+        specifier: ^6.4.0
+        version: 6.4.6(@types/node@22.20.7)(jiti@1.21.7)(tsx@4.23.15)
+
   apps/desktop:
     devDependencies:
       '@tauri-apps/cli':

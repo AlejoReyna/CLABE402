@@ -136,6 +136,27 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return row?.routing_mode ?? "manual";
   }
 
+  /** Today's spend per model, with "today" counted in Mexico City time (what the chat's balance panel shows). */
+  async usageToday(account: string) {
+    const { rows } = await this.db.execute<{
+      model_id: string; requests: string; prompt_tokens: string; completion_tokens: string; cost: string;
+    }>(sql`
+      SELECT model_id, count(*) AS requests, COALESCE(sum(prompt_tokens), 0) AS prompt_tokens,
+        COALESCE(sum(completion_tokens), 0) AS completion_tokens, COALESCE(sum(cost_mxn_micros), 0) AS cost
+      FROM usage_logs
+      WHERE account_id = ${account} AND http_status = 200
+        AND created_at >= (date_trunc('day', now() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City')
+      GROUP BY model_id ORDER BY sum(cost_mxn_micros) DESC`);
+    const total = rows.reduce((sum, row) => sum + BigInt(row.cost), 0n);
+    return {
+      total_mxn: money(total),
+      models: rows.map((row) => ({
+        model: row.model_id, requests: Number(row.requests), prompt_tokens: Number(row.prompt_tokens),
+        completion_tokens: Number(row.completion_tokens), cost_mxn: money(BigInt(row.cost)),
+      })),
+    };
+  }
+
   async updateRouting(account: string, mode: RoutingMode) {
     await this.db.execute(sql`UPDATE accounts SET routing_mode = ${mode} WHERE id = ${account}`);
   }
