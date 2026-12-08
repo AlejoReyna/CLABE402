@@ -1,3 +1,4 @@
+import "./storage-guard";
 import { createGiftCheckout, renderGiftCheckout } from "../../ui/src/gift";
 import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
@@ -721,6 +722,7 @@ function mountGift() {
 
 /* ─── Boot ────────────────────────────────────────────────────────────────── */
 async function boot() {
+  if (import.meta.env.VITE_MOCK === "1") (await import("./mock")).install();
   applyBreakpoints();
   renderThreadList();
   renderConversation();
@@ -742,7 +744,8 @@ async function boot() {
   proButton.hidden = !catalog.some((m) => m.tier === "pro");
   if (!proButton.hidden && localStorage.getItem(PRO_STORE)) proButton.setAttribute("aria-pressed", "true");
   renderWalletMain();
-  renderConversation();
+  // Re-render only to label models now that the catalog is known, never over a reply or payment in progress.
+  if (!busy && !pendingPayment) renderConversation();
   input.focus({ preventScroll: true });
 }
 

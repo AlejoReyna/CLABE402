@@ -296,3 +296,8 @@ body.doc-page { overflow: auto; }
 .doc h1 { font-size: 2rem; letter-spacing: -.03em; }
 .doc h2 { font-size: 1.1rem; margin-top: 1rem; color: var(--gold); }
 .doc ul { list-style: disc; padding-left: 1.2rem; display: grid; gap: .5rem; }
+.demo-badge {
+  position: fixed; left: 50%; bottom: 5.4rem; transform: translateX(-50%); z-index: 10; pointer-events: none;
+  padding: .3rem .7rem; border-radius: 999px; background: #2a2414; border: 1px solid #5a4a24; color: #ffdc78;
+  font-size: .72rem; white-space: nowrap; max-width: calc(100vw - 2rem); overflow: hidden; text-overflow: ellipsis;
+}
