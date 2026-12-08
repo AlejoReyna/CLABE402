@@ -110,6 +110,8 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
     terminalOrigins: ["https://terminal.example"] });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
+  app.get("/logo.png", serveStatic({ root: ui }));
+  app.get("/favicon.png", serveStatic({ root: ui }));
   app.get("/", indexPage);
   app.get("/pay/:id", indexPage);
   const fixtureIp = "2001:db8::" + randomBytes(8).toString("hex").match(/.{4}/g)!.join(":");
