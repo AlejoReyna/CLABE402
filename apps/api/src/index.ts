@@ -57,6 +57,8 @@ const app = createApp({
 });
 app.get("/assets/*", serveStatic({ root: ui }));
 app.get("/kubo.svg", serveStatic({ root: ui }));
+app.get("/logo.png", serveStatic({ root: ui }));
+app.get("/favicon.png", serveStatic({ root: ui }));
 // One-line installer for coding apps (Kubo → Conectar). Static and readable: curl it and read it before running.
 app.get("/install.sh", serveStatic({
   path: ui + "install.sh",

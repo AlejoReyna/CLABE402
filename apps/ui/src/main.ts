@@ -64,6 +64,7 @@ const usagePrice = new Intl.NumberFormat("es-MX", {
   style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 6,
 });
 const root = "/kubo.svg";
+const logo = "/logo.png";
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const maybeEl = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
 const say = (id: string, message: string) => {
@@ -767,7 +768,7 @@ function renderCheckout() {
 }
 
 async function shareCheckout(id: string) {
-  app.innerHTML = `<main class="public-payment"><img src="${root}" width="104" height="96" alt="">
+  app.innerHTML = `<main class="public-payment"><img src="${logo}" width="104" height="104" alt="RefillMX">
     <h1>Recarga RefillMX</h1><p id="public-status" role="status">Consultando el cobro…</p>
     <strong id="public-amount"></strong><img id="public-qr" hidden alt="Código QR CoDi"></main>`;
   try {
@@ -799,7 +800,7 @@ const chargePanel = `<div id="charge" class="charge" hidden>
 
 async function fundCheckout(pathHandle: string) {
   app.innerHTML = `<main class="public-payment fund-payment">
-    <img src="${root}" width="104" height="96" alt="">
+    <img src="${logo}" width="104" height="104" alt="RefillMX">
     <h1 id="fund-title">Compra créditos de API</h1>
     <p>Créditos de cómputo prepagados para RefillMX, no retirables en efectivo.</p>
     <form id="fund-form" hidden>
@@ -1011,7 +1012,7 @@ function launch() {
         <div id="popover-panel" class="popover-panel" data-anchored="true">
           <header class="site-header">
             <div class="brand">
-              <span class="brand-mark">${icon.zap}</span>
+              <span class="brand-mark"><img src="${logo}" alt=""></span>
               <span>Refill<span>MX</span></span>
               <span id="live" class="live" title="Sin conexión" aria-label="Sin conexión"><i aria-hidden="true"></i><span id="live-text">Sin conexión</span></span>
             </div>
@@ -1044,7 +1045,7 @@ function launch() {
   } else {
     app.innerHTML = `
       <header class="site-header" data-tauri-drag-region>
-        <div class="brand"><span class="brand-mark">${icon.zap}</span><span>Refill<span>MX</span></span></div>
+        <div class="brand"><span class="brand-mark"><img src="${logo}" alt=""></span><span>Refill<span>MX</span></span></div>
         <nav class="header-controls" aria-label="Sesión">
           <button id="audio-toggle" class="secondary" type="button" aria-pressed="false">Silenciar</button>
           <span id="live" class="live"><i></i><span id="live-text">Sin conexión</span></span>
