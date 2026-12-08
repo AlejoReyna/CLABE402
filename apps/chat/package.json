@@ -1,0 +1,20 @@
+{
+  "name": "chat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@refillmx/shared": "workspace:*",
+    "lucide": "npm:lucide-static@^0.554.0",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/qrcode": "^1.5.5",
+    "vite": "^6.4.0"
+  }
+}
