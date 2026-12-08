@@ -8,8 +8,23 @@ export type Page = { slug: string; title: string; group: string; html: () => str
 const esc = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** Light JSON/HTTP coloring on already-escaped text: keys, strings, numbers, literals, verbs. */
+function highlight(text: string) {
+  return esc(text.trim())
+    .replace(/"((?:[^"\\\n])*)"(\s*:)?/g, (_m, body: string, colon?: string) =>
+      colon ? `<span class="t-key">&quot;${body}&quot;</span>${colon}` : `<span class="t-str">&quot;${body}&quot;</span>`)
+    .replace(/(:\s*)(-?\d+(?:\.\d+)?|null|true|false)(?=[,\s}\]]|$)/gm, '$1<span class="t-num">$2</span>')
+    .replace(/^(POST|GET)( .*)$/gm, '<span class="t-verb">$1</span>$2')
+    .replace(/^(\d{3} [A-Za-z ]+)$/gm, '<span class="t-status">$1</span>')
+    .replace(/^(Authorization:.*)$/gm, '<span class="t-dim">$1</span>');
+}
+
+function pills(id: string, items: { label: string; body: string }[]) {
+  return tabs(id, items).replace('class="tabs"', 'class="tabs pills"');
+}
+
 function code(label: string, text: string) {
-  return `<figure class="code"><figcaption><span>${esc(label)}</span><button type="button" class="copy">copiar</button></figcaption><pre><code>${esc(text.trim())}</code></pre></figure>`;
+  return `<figure class="code"><figcaption><span>${esc(label)}</span><button type="button" class="copy">copiar</button></figcaption><pre><code>${highlight(text)}</code></pre></figure>`;
 }
 
 function tabs(id: string, items: { label: string; body: string }[]) {
@@ -74,46 +89,94 @@ HTTP/1.1 402 Payment Required
   }
 }`;
 
+const heroRequest = `
+POST $REFILLMX_BASE_URL/chat/completions
+Authorization: Bearer sk-refill-…
+
+{
+  "model": "qwen3.6-35b-a3b",
+  "messages": [
+    { "role": "user", "content": "¿Qué es CoDi?" }
+  ]
+}`;
+
+const heroOk = `
+200 OK
+
+{
+  "choices": [{
+    "message": {
+      "role": "assistant",
+      "content": "CoDi es el cobro digital de Banxico…"
+    }
+  }],
+  "usage": { "prompt_tokens": 14, "completion_tokens": 62 }
+}`;
+
+const hero402 = `
+402 Payment Required
+
+{
+  "error": {
+    "code": "payment_required",
+    "balance_mxn": "0.120000",
+    "required_mxn": "0.350000",
+    "charge": {
+      "method": "qr",
+      "amount_mxn": "20.000000",
+      "qr_payload": "…"
+    }
+  }
+}`;
+
+function exchange(sent: string, receivedLabel: string, received: string) {
+  return `<div class="ex"><p class="ex-label">Tú envías</p><pre>${highlight(sent)}</pre></div>
+    <div class="ex"><p class="ex-label">${esc(receivedLabel)}</p><pre>${highlight(received)}</pre></div>`;
+}
+
 const home = () => `
 <section class="hero">
-  <pre class="ascii" aria-label="Logo de RefillMX: águila con serpiente">${esc(aguila.replace(/\n+$/, ""))}</pre>
   <div class="hero-copy">
-    <p class="eyebrow">API compatible con OpenAI · saldo en pesos</p>
     <h1>IA que pagas con CoDi, en pesos y sin tarjeta.</h1>
-    <p class="lead">RefillMX es un gateway de modelos de lenguaje. Recargas $10, $20 o $50 MXN con CoDi,
-    pones una URL base y una llave en tu app, y preguntas. Cuando se acaba el saldo, la API responde
-    <code>402</code> con un cobro CoDi listo para pagar.</p>
+    <p class="lead">Recarga con CoDi, pon una URL base y una llave en cualquier app compatible con OpenAI y pregunta.
+    Cuando se acaba el saldo, la API responde <code>402</code> con un cobro CoDi listo para pagar.</p>
     <div class="cta">
-      <a class="btn primary" href="#/inicio-rapido">Inicio rápido</a>
-      <a class="btn" href="#/chat">Explorar la referencia</a>
+      <a class="btn primary" href="#/inicio-rapido">Obtener una llave</a>
+      <a class="btn" href="#/chat">Explorar la referencia de la API</a>
     </div>
+  </div>
+  <div class="hero-card">
+    ${pills("hero", [
+      { label: "Con saldo", body: exchange(heroRequest, "Tú recibes", heroOk) },
+      { label: "Sin saldo (402)", body: exchange(heroRequest, "Tú recibes, cuando no alcanza", hero402) },
+    ])}
   </div>
 </section>
 
-<section class="steps">
-  <h2>Cómo se usa, en tres pasos</h2>
-  <ol>
-    <li><span class="n">01</span><h3>Recarga o canjea</h3><p>Abre Kubo, la app de barra de menú, y paga un QR CoDi desde la app de tu banco. Si te regalaron un código, canjéalo y empiezas con saldo.</p></li>
-    <li><span class="n">02</span><h3>Pon la URL base y tu llave</h3><p>Cualquier app que hable OpenAI Chat Completions sirve: Kimi Code, opencode, Continue, Cursor, Cline o tu propio código.</p></li>
-    <li><span class="n">03</span><h3>Pregunta</h3><p>Cada respuesta descuenta su costo exacto en MXN. Si no alcanza, recibes un <code>402</code> con el QR para recargar y reintentar.</p></li>
-  </ol>
-</section>
-
-<section>
-  <h2>Así se ve</h2>
-  ${tabs("hero", [
-    { label: "Tú envías", body: code("Solicitud", chatCurl) },
-    { label: "Tú recibes", body: code("Respuesta con saldo", chatReply) },
-    { label: "Sin saldo: 402", body: code("Respuesta sin saldo", reply402) },
-  ])}
+<section class="band">
+  <pre class="ascii" aria-label="Logo de RefillMX: águila con serpiente">${esc(aguila.replace(/\n+$/, ""))}</pre>
+  <div class="band-copy">
+    <h2>Configúralo en tres pasos</h2>
+    <ol class="steps">
+      <li><span class="n">01</span><div><h3>Recarga o canjea</h3><p>Abre Kubo, la app de barra de menú, y paga un QR CoDi de $10, $20 o $50 MXN desde tu banco. Si te regalaron un código, canjéalo.</p></div></li>
+      <li><span class="n">02</span><div><h3>Pon la URL base y tu llave</h3><p>Kimi Code, opencode, Continue, Cursor, Cline o tu propio código: cualquier cliente de OpenAI Chat Completions.</p></div></li>
+      <li><span class="n">03</span><div><h3>Pregunta</h3><p>Cada respuesta descuenta su costo exacto en MXN. Si no alcanza, recibes un <code>402</code> con el QR para recargar y reintentar.</p></div></li>
+    </ol>
+  </div>
 </section>
 
 <section class="cards">
-  <a href="#/conectar"><h3>Conectar tu app</h3><p>Configuración para Kimi Code, opencode, Continue y más.</p></a>
-  <a href="#/pagos-402"><h3>Pagos con CoDi y 402</h3><p>Qué pasa cuando no hay saldo y cómo reintentar.</p></a>
-  <a href="#/autenticacion"><h3>Autenticación</h3><p>Llaves <code>sk-refill-…</code> y cómo cuidarlas.</p></a>
-  <a href="#/errores"><h3>Errores</h3><p>Formato compatible con OpenAI y todos los códigos.</p></a>
-</section>`;
+  <a href="#/conectar"><h3>Conectar tu app →</h3><p>Configuración para Kimi Code, opencode, Continue y más.</p></a>
+  <a href="#/pagos-402"><h3>Pagos con CoDi y 402 →</h3><p>Qué pasa cuando no hay saldo y cómo reintentar.</p></a>
+  <a href="#/autenticacion"><h3>Autenticación →</h3><p>Llaves <code>sk-refill-…</code> y cómo cuidarlas.</p></a>
+  <a href="#/errores"><h3>Errores →</h3><p>Formato compatible con OpenAI y todos los códigos.</p></a>
+</section>
+
+<footer class="foot">
+  <div><p class="group">Primeros pasos</p><a href="#/inicio-rapido">Inicio rápido</a><a href="#/conectar">Conectar tu app</a></div>
+  <div><p class="group">Referencia</p><a href="#/chat">Chat completions</a><a href="#/errores">Errores</a></div>
+  <div><p class="group">RefillMX</p><a href="#/cambios">Registro de cambios</a></div>
+</footer>`;
 
 const quickstart = () => `
 <h1>Inicio rápido</h1>
@@ -360,7 +423,7 @@ const changelog = () => `
 </div>`;
 
 export const pages: Page[] = [
-  { slug: "", title: "Resumen", group: "Introducción", html: home },
+  { slug: "", title: "Inicio", group: "Introducción", html: home },
   { slug: "inicio-rapido", title: "Inicio rápido", group: "Primeros pasos", html: quickstart },
   { slug: "conectar", title: "Conectar tu app", group: "Primeros pasos", html: connect },
   { slug: "pagos-402", title: "Pagos con CoDi y 402", group: "Conceptos", html: pay402 },
