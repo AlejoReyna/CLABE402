@@ -62,6 +62,16 @@ body.home .side { display: none; }
 body.home .layout { grid-template-columns: minmax(0, 1fr); max-width: 1240px; padding: 0 40px; }
 body.home .content { max-width: none; padding: 0 0 72px; }
 .hero { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr); gap: 64px; align-items: center; min-height: calc(100dvh - var(--nav-h)); padding: 48px 0; }
+/* The ASCII eagle sits behind the headline: large, faint and blurred so the text stays readable. */
+.hero-copy { position: relative; isolation: isolate; }
+.hero-copy > :not(.ascii-bg) { position: relative; }
+.ascii-bg {
+  position: absolute; z-index: -1; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  margin: 0; font: 20px/1 var(--mono); letter-spacing: 0.06em; white-space: pre;
+  color: var(--accent); opacity: 0.24; filter: blur(0.9px); pointer-events: none; user-select: none;
+  -webkit-mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, #000 55%, transparent 100%);
+  mask-image: radial-gradient(ellipse 72% 72% at 50% 50%, #000 55%, transparent 100%);
+}
 .hero h1 { font-size: 54px; line-height: 1.04; letter-spacing: -0.035em; margin-bottom: 22px; }
 .hero .lead { font-size: 18px; max-width: 34em; }
 .cta { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 30px; }
@@ -80,7 +90,7 @@ body.home .content { max-width: none; padding: 0 0 72px; }
 .ex-label { margin: 0 0 8px; font-size: 13px; color: var(--dim); }
 .ex pre { margin: 0 0 12px; font: 13px/1.62 var(--mono); color: #d6d6db; overflow-x: auto; }
 
-.band { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 64px; align-items: center; padding: 56px 0; border-top: 1px solid var(--line); }
+.band { display: block; padding: 56px 0; border-top: 1px solid var(--line); }
 .band h2 { margin-top: 0; font-size: 26px; }
 .ascii { margin: 0; font: 10px/1.05 var(--mono); color: var(--fg); letter-spacing: 0.02em; user-select: none; text-shadow: 0 0 18px rgba(232, 198, 106, 0.14); }
 .steps { list-style: none; padding: 0; margin: 18px 0 0; display: grid; gap: 4px; }
@@ -156,8 +166,7 @@ td { padding: 9px 10px; border-bottom: 1px solid #151518; color: #cfcfd4; vertic
   body.home .layout { padding: 0 20px; }
   .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; min-height: 0; padding: 36px 0; }
   .hero h1 { font-size: 36px; }
-  .band { grid-template-columns: minmax(0, 1fr); gap: 28px; }
-  .ascii { font-size: 7px; justify-self: center; }
+  .ascii-bg { font-size: 11px; }
   .cards { grid-template-columns: 1fr; }
   .foot { flex-direction: column; gap: 20px; }
   table { display: block; overflow-x: auto; }
