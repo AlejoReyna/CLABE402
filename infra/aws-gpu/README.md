@@ -1,6 +1,6 @@
 # RefillMX · GPU propia en AWS (EC2 + vLLM)
 
-Sirve el mismo modelo que `infra/modal/` (Qwen3.6-35B-A3B FP8, Apache 2.0) en una instancia **EC2 g6e.xlarge** (1× NVIDIA L40S de 48 GB, 4 vCPU, 32 GB RAM) en `us-east-2`. Es infraestructura nuestra: la GPU, el disco con los pesos y la llave viven en nuestra cuenta de AWS. Modal queda como respaldo.
+Sirve el mismo modelo que `infra/modal/` (Qwen3.6-35B-A3B FP8, Apache 2.0), con un cambio: el parser de herramientas es `qwen3_coder` (con `hermes`, Qwen3.6 devuelve las llamadas a herramientas como texto `<tool_call>` en `content`) en una instancia **EC2 g6e.xlarge** (1× NVIDIA L40S de 48 GB, 4 vCPU, 32 GB RAM) en `us-east-2`. Es infraestructura nuestra: la GPU, el disco con los pesos y la llave viven en nuestra cuenta de AWS. Modal queda como respaldo.
 
 ```
 App / Kubo / CLI ──HTTPS──▶ Gateway (Lightsail "refillmx") ──HTTPS + Bearer──▶ Caddy :443 ──▶ vLLM :8000 (solo localhost) ──▶ L40S
@@ -59,7 +59,7 @@ Mientras la instancia está apagada, el gateway responde error de proveedor: pre
 
 ## Prender y apagar (cuidar créditos)
 
-- `gpu.sh prender` / `gpu.sh apagar`. Apagada no cobra GPU; el disco (200 GB) conserva los pesos, así que el siguiente arranque no vuelve a descargar; aun así tarda ~6-8 min en responder, porque el disco gp3 lee a 125 MB/s (35 GB de pesos). Subirle el throughput del volumen a 500 MB/s lo baja a ~3 min por ~USD 15/mes extra.
+- `gpu.sh prender` / `gpu.sh apagar`. Apagada no cobra GPU. Los pesos van por defecto al NVMe local de la g6e (`MODEL_CACHE=nvme`): se borran al apagar y se vuelven a bajar de Hugging Face al prender. Medido el 8 dic 2026: bajar 35 GB ~4 min, cargar a GPU + compilar ~3 min, total ~7 min hasta responder; reiniciar vLLM con los pesos ya en NVMe ~3.5 min. Con `MODEL_CACHE=ebs` se guardan en el disco EBS, pero un gp3 base lee a 125 MB/s y justo después de agrandarlo bajó a ~11 MB/s (la carga iba a tardar 40 min).
 - **Auto-apagado**: si vLLM no recibe peticiones en `IDLE_MINUTES` (30 por defecto), la instancia se detiene sola. Para una demo larga: `gpu.sh modelo <modelo-actual> IDLE_MINUTES=0` y luego regrésalo a 30.
 - Recomendado además: una alarma de AWS Budgets a USD 20/40/60.
 
@@ -85,6 +85,13 @@ Después de cambiar de modelo, actualiza `UPSTREAM_MODEL_ID` en el gateway y red
 **Dos modelos a la vez** (p. ej. el gateway ya soporta `UPSTREAM_SECONDARY_MODEL_ID`): la cuota de 8 vCPU permite una segunda instancia: `GPU_NAME=refillmx-gpu-2 ./infra/aws-gpu/gpu.sh crear` y luego `GPU_NAME=refillmx-gpu-2 ./infra/aws-gpu/gpu.sh modelo …`. El gateway hoy usa una sola `UPSTREAM_LLM_BASE_URL`, así que ambos modelos tendrían que estar detrás del mismo host (pendiente si se necesita).
 
 **Más grande**: `GPU_INSTANCE_TYPE=g6e.2xlarge` (misma GPU, más CPU/RAM) o p5 con H100 (otra cuota, ~USD 6.9/h) para gpt-oss-120b.
+
+## Prueba del 8 dic 2026
+
+- `crear` en CloudShell (us-east-2): `InsufficientInstanceCapacity` en las 3 zonas al primer intento; salió al reintentar ~1 min después.
+- `/v1/models` sin llave → 401; `/metrics` → 404; certificado de Let's Encrypt para `<ip>.sslip.io` sin intervención.
+- Chat de 35 → 186 tokens (código Python correcto) en 1.5 s: ~120 tokens/s con una sola petición, sin razonamiento (`reasoning_tokens: 0`).
+- Llamada a herramienta: con `qwen3_coder` sale en `tool_calls` con `finish_reason: tool_calls`.
 
 ## Seguridad y privacidad
 
