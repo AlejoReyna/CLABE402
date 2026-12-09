@@ -16,8 +16,10 @@ import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
+import { createResponsesInput, toChatRequest } from "../domain/responses.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
 import type { catalog } from "../domain/catalog.js";
+import type { ChatRequest } from "../ports/services.js";
 
 type Deps = {
   store: PostgresStore;
@@ -49,6 +51,7 @@ export function createApp({
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
   const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);
+  const responsesInput = createResponsesInput(maxCompletionTokens);
   const WARMUP_DEBOUNCE_MS = 30_000;
   let lastWarmupAt = 0;
   let warmupStatus: "warming" | "ready" = "warming";
@@ -178,27 +181,63 @@ export function createApp({
     await store.updateRouting(account, input.data.routing_mode);
     return c.json(input.data);
   });
-  authenticated.post("/chat/completions", async (c) => {
-    const account = c.get("account");
-    if (!await store.rate("chat:ip:" + clientIp(c), 30, 60) ||
-      !await store.rate("chat:" + account, 60) || !await store.rate("chat:global", 120, 60)) return limit();
-    const input = chatInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, mensajes y opciones.", {
-      fields: input.error.issues.map((issue) => issue.path.join(".")),
-    });
+  async function prepareInference(c: Context, account: string, request: Pick<ChatRequest, "model" | "messages">) {
     const mode = await store.routingMode(account);
     const primary = models[0]!;
     const secondary = models[1];
     const strategy = modelRoutingStrategy(mode, primary.public.id, secondary?.public.id);
-    const selected = strategy.select(input.data);
+    const selected = strategy.select(request);
     const model = models.find((m) => m.public.id === selected);
-    if (!model) return apiError(404, "model_not_found", "El modelo no existe en este catálogo.");
+    if (!model) return { error: apiError(404, "model_not_found", "El modelo no existe en este catálogo.") };
     const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
-    if (!session.success) return apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.");
+    if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
     const fallbackModel = mode === "auto_saver" && secondary && selected === secondary.public.id
       ? primary : undefined;
-    return chat.run(account, model, input.data, {
-      sessionId: session.data, fallbackModel, signal: c.req.raw.signal, maxCompletionTokens,
+    return { model, sessionId: session.data, fallbackModel };
+  }
+
+  async function checkChatRateLimit(c: Context, account: string) {
+    return await store.rate("chat:ip:" + clientIp(c), 30, 60) &&
+      await store.rate("chat:" + account, 60) &&
+      await store.rate("chat:global", 120, 60);
+  }
+
+  authenticated.post("/chat/completions", async (c) => {
+    const account = c.get("account");
+    if (!await checkChatRateLimit(c, account)) return limit();
+    const input = chatInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, mensajes y opciones.", {
+      fields: input.error.issues.map((issue) => issue.path.join(".")),
+    });
+    const resolved = await prepareInference(c, account, input.data);
+    if ("error" in resolved) return resolved.error;
+    return chat.run(account, resolved.model, input.data, {
+      sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel,
+      signal: c.req.raw.signal, maxCompletionTokens,
+    });
+  });
+
+  authenticated.post("/responses", async (c) => {
+    const account = c.get("account");
+    if (!await checkChatRateLimit(c, account)) return limit();
+    const input = responsesInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, input y opciones.", {
+      fields: input.error.issues.map((issue) => issue.path.join(".")),
+    });
+    const chatRequest = toChatRequest(input.data);
+    const resolved = await prepareInference(c, account, chatRequest);
+    if ("error" in resolved) return resolved.error;
+    return chat.runResponses(account, resolved.model, chatRequest, {
+      sessionId: resolved.sessionId,
+      fallbackModel: resolved.fallbackModel,
+      signal: c.req.raw.signal,
+      maxCompletionTokens,
+      suggestCharge: publicOrigin ? async (targetAccount: string) => {
+        if (!await store.rate("automatic:" + targetAccount, 6) || !await store.rate("automatic:global", 60)) {
+          return null;
+        }
+        return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
+      } : undefined,
     });
   });
   authenticated.post("/charges/codi", async (c) => {
