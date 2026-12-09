@@ -34,6 +34,10 @@ const schema = z.object({
   ALLOW_TEST_CENT: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
+  // Comma-separated https origins of the static voucher terminal (apps/terminal), allowed by CORS.
+  TERMINAL_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
+    .pipe(z.array(https.transform((value) => new URL(value).origin))),
+  VOUCHER_MAX_PER_IP_DAY: z.coerce.number().int().min(1).max(50).default(2),
   GIFT_EMAIL_LAMBDA_NAME: optionalString,
   GIFT_EMAIL_AWS_REGION: optionalString,
   // GPU propia bajo demanda: si está, el gateway prende esta EC2 cuando vLLM no responde.

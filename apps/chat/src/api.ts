@@ -1,0 +1,168 @@
+/* Gateway client. The page only talks to the gateway (VITE_GATEWAY_URL, or same origin in dev). */
+import { accountSchema, chargeSchema, usageTodaySchema } from "@refillmx/shared";
+import type { Account, Charge, UsageToday } from "@refillmx/shared";
+
+export const GATEWAY = String(import.meta.env.VITE_GATEWAY_URL ?? "").replace(/\/+$/, "");
+const KEY_STORE = "rfl.k";
+const VOUCHER_STORE = "rfl.voucher";
+
+export type Model = { id: string; tier: "normal" | "pro"; name: string; input: number; output: number; maxOutput: number };
+export type ApiError = Error & { status: number; code?: string };
+
+export const account = {
+  get key() { return localStorage.getItem(KEY_STORE) ?? ""; },
+  set(key: string, fromVoucher = false) {
+    localStorage.setItem(KEY_STORE, key);
+    if (fromVoucher) localStorage.setItem(VOUCHER_STORE, key.slice(-12));
+    else localStorage.removeItem(VOUCHER_STORE);
+  },
+  /** One voucher per account: true when the current account was opened with a voucher. */
+  get usedVoucher() { return Boolean(this.key) && localStorage.getItem(VOUCHER_STORE) === this.key.slice(-12); },
+  forget() {
+    localStorage.removeItem(KEY_STORE);
+    localStorage.removeItem(VOUCHER_STORE);
+  },
+};
+
+export const endpoint = (path: string) => GATEWAY + path;
+
+export function authHeaders(json = false): Record<string, string> {
+  const headers: Record<string, string> = {};
+  if (account.key) headers.Authorization = "Bearer " + account.key;
+  if (json) headers["Content-Type"] = "application/json";
+  return headers;
+}
+
+export async function reply(response: Response): Promise<unknown> {
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw apiError(response.status, data);
+  return data;
+}
+
+export function apiError(status: number, data: any): ApiError {
+  const error = new Error(friendly(status, data?.error?.code, data?.error?.message)) as ApiError;
+  error.status = status;
+  error.code = data?.error?.code;
+  return error;
+}
+
+function friendly(status: number, code?: string, message?: string) {
+  if (status === 429) return "Vas muy rápido. Espera un momento y vuelve a intentar.";
+  if (status === 401) return "No reconocimos tu cuenta en este navegador.";
+  if (status >= 500 && !message) return "El servicio no respondió. Intenta en un momento.";
+  if (code === "invalid_request") return "No pudimos enviar ese mensaje. Intenta con uno más corto.";
+  return message || "Algo salió mal. Intenta de nuevo.";
+}
+
+async function call(path: string, init: RequestInit = {}) {
+  const response = await fetch(endpoint("/v1" + path), {
+    ...init, headers: { ...authHeaders(Boolean(init.body)), ...(init.headers as Record<string, string> | undefined) },
+    referrerPolicy: "no-referrer", credentials: "omit",
+  });
+  return reply(response);
+}
+
+/** Creates an anonymous account the first time someone writes. Its key lives only in this browser. */
+export async function ensureAccount() {
+  if (account.key) return;
+  const body = await call("/demo/session", { method: "POST" }) as { api_key: string };
+  account.set(body.api_key);
+}
+
+export async function redeemVoucher(code: string) {
+  const body = await call("/vouchers/redeem", { method: "POST", body: JSON.stringify({ code: code.trim() }) }) as
+    { api_key: string; balance_mxn: string };
+  account.set(body.api_key, true);
+  return body;
+}
+
+export const balance = async (): Promise<Account> => accountSchema.parse(await call("/account/balance"));
+export const usageToday = async (): Promise<UsageToday> => usageTodaySchema.parse(await call("/account/usage/today"));
+export const config = async () => (await call("/public/config")) as { allow_test_cent: boolean };
+
+export async function createCharge(amount: number): Promise<Charge> {
+  return chargeSchema.parse(await call("/charges/codi", { method: "POST", body: JSON.stringify({ method: "qr", amount_mxn: amount }) }));
+}
+
+/** Gap for "guarda tu saldo con tu correo": the gateway answers 501 until magic links exist. */
+export async function saveWithEmail(email: string) {
+  return call("/account/email", { method: "POST", body: JSON.stringify({ email }) });
+}
+
+let modelCache: Promise<Model[]> | undefined;
+/** Only the first two catalog models are shown: Normal (Qwen3.6) and Pro (Qwen3.8). */
+export function models(): Promise<Model[]> {
+  modelCache ??= (async () => {
+    const body = await call("/models") as { data: any[] };
+    return body.data.slice(0, 2).map((m, index) => ({
+      id: m.id,
+      tier: index === 0 ? "normal" : "pro",
+      name: modelName(m.id),
+      input: Number(m.pricing_mxn_per_million?.input ?? 0),
+      output: Number(m.pricing_mxn_per_million?.output ?? 0),
+      maxOutput: Number(m.max_output_tokens ?? 2048),
+    } satisfies Model));
+  })().catch((error) => {
+    modelCache = undefined;
+    throw error;
+  });
+  return modelCache;
+}
+
+export function modelName(id: string) {
+  const version = /qwen[-_ ]?(\d+(?:\.\d+)?)/i.exec(id)?.[1];
+  return version ? "Qwen" + version : id;
+}
+
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+export type StreamResult =
+  | { kind: "done"; text: string; usage?: { prompt_tokens: number; completion_tokens: number } }
+  | { kind: "payment"; charge: Charge | null; balance?: string };
+
+/** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge. */
+export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
+  signal: AbortSignal): Promise<StreamResult> {
+  const response = await fetch(endpoint("/v1/chat/completions"), {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      model: model.id, messages, stream: true, stream_options: { include_usage: true },
+      max_tokens: Math.min(1500, model.maxOutput),
+    }),
+    signal, referrerPolicy: "no-referrer", credentials: "omit",
+  });
+  if (response.status === 402) {
+    const body = await response.json().catch(() => ({})) as { error?: { charge?: unknown; balance_mxn?: string } };
+    const parsed = chargeSchema.safeParse(body.error?.charge);
+    return { kind: "payment", charge: parsed.success ? parsed.data : null, balance: body.error?.balance_mxn };
+  }
+  if (!response.ok || !response.body) throw apiError(response.status, await response.json().catch(() => null));
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  let text = "";
+  let usage: { prompt_tokens: number; completion_tokens: number } | undefined;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let cut: number;
+    while ((cut = buffer.indexOf("\n\n")) !== -1) {
+      const frame = buffer.slice(0, cut);
+      buffer = buffer.slice(cut + 2);
+      for (const raw of frame.split("\n")) {
+        if (!raw.startsWith("data:")) continue;
+        const data = raw.slice(5).trim();
+        if (!data || data === "[DONE]") continue;
+        const chunk = JSON.parse(data);
+        if (chunk.error) throw apiError(502, chunk);
+        if (chunk.usage) usage = chunk.usage;
+        const delta = chunk.choices?.[0]?.delta?.content;
+        if (delta) {
+          text += delta;
+          onText(text);
+        }
+      }
+    }
+  }
+  return { kind: "done", text, usage };
+}
