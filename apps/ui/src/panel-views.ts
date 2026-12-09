@@ -1,4 +1,4 @@
-export type PanelViewId = "companion" | "recharge";
+export type PanelViewId = "companion" | "recharge" | "connect";
 
 export interface PanelViewDefinition {
   id: PanelViewId;

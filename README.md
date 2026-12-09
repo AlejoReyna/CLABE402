@@ -1,10 +1,12 @@
+<p align="center"><img src="docs/marca/logo.png" width="112" alt="Logo de RefillMX: águila con serpiente"></p>
+
 # RefillMX
 
 Servicio de créditos de cómputo en pesos mexicanos (MXN) sobre inferencia propia de un modelo de pesos abiertos con licencia **Apache 2.0** (`Qwen/Qwen3.6-35B-A3B-FP8` servido con **vLLM** en **Modal**), expuesto mediante una API compatible con OpenAI para editores y agentes. Cuando falta saldo, Kubo muestra una recarga CoDi (integrada a través del API de pey), recibe la confirmación firmada y permite continuar con la misma clave.
 
 ## Inferencia propia en Modal (vLLM)
 
-La inferencia corre en nuestra propia infraestructura GPU en Modal usando vLLM y pesos abiertos bajo licencia Apache 2.0. Consulta [infra/modal/README.md](infra/modal/README.md) para crear el secreto `VLLM_API_KEY`, desplegar `infra/modal/vllm_server.py` y conectar `UPSTREAM_LLM_BASE_URL`, `UPSTREAM_LLM_API_KEY`, `UPSTREAM_MODEL_ID` y `UPSTREAM_TIMEOUT_MS=180000`.
+La inferencia corre en nuestra propia infraestructura GPU en Modal usando vLLM y pesos abiertos bajo licencia Apache 2.0. Consulta [infra/modal/README.md](infra/modal/README.md) para crear el secreto `VLLM_API_KEY`, desplegar `infra/modal/vllm_server.py` y conectar `UPSTREAM_LLM_BASE_URL`, `UPSTREAM_LLM_API_KEY`, `UPSTREAM_MODEL_ID` y `UPSTREAM_TIMEOUT_MS=180000`. Para correrlo en una GPU propia de AWS (EC2 g6e.xlarge, NVIDIA L40S) en lugar de Modal, usa [infra/aws-gpu/README.md](infra/aws-gpu/README.md).
 
 El catálogo activo expone `qwen3.6-35b-a3b` mapeado a `UPSTREAM_MODEL_ID` con tarifa transparente en MXN (referencia configurable de USD 0.40 por millón de tokens de entrada y USD 1.20 por millón de salida, multiplicada por `USD_TO_MXN_RATE` y `MARKUP_MULTIPLIER`). Para eliminar fricción por arranque en frío (*cold start*), la demo web y Kubo disparan automáticamente `POST /v1/warmup` en segundo plano al abrirse, y si la GPU aún está encendiendo el gateway libera la reserva ($0.00 MXN cobrados) y responde `503` (`gpu_warming_up`).
 

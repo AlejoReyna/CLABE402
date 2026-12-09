@@ -7,6 +7,8 @@ import {
 } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent } from "@refillmx/shared";
 import { icon } from "./icons";
+import { playTicketArrival } from "./gift-ticket";
+import { createConnect, renderConnectCard, type ConnectController } from "./connect";
 import {
   createGiftCheckout, renderCheckoutModeSwitch, renderGiftCheckout,
   type CheckoutMode, type GiftCheckoutController,
@@ -53,6 +55,7 @@ let warmedUpBase = "";
 let panelViews: PanelViewController | null = null;
 let checkoutMode: CheckoutMode = "self";
 let giftCheckout: GiftCheckoutController | null = null;
+let connectPanel: ConnectController | null = null;
 const liveRequests = new Set<string>();
 
 const prices = new Intl.NumberFormat("es-MX", { style: "currency", currency: "MXN" });
@@ -61,6 +64,7 @@ const usagePrice = new Intl.NumberFormat("es-MX", {
   style: "currency", currency: "MXN", minimumFractionDigits: 2, maximumFractionDigits: 6,
 });
 const root = "/kubo.svg";
+const logo = "/logo.png";
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const maybeEl = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T | null;
 const say = (id: string, message: string) => {
@@ -74,7 +78,7 @@ let lastHop = 0;
 /** Kubo gives a small hop each time the panel opens (focus), skipped under prefers-reduced-motion. */
 function hopKubo() {
   const card = maybeEl("companion-card");
-  if (!card || prefersReducedMotion() || panelViews?.getActive() === "recharge") return;
+  if (!card || prefersReducedMotion() || panelViews?.getActive() !== "companion") return;
   const now = Date.now();
   if (now - lastHop < 800) return;
   lastHop = now;
@@ -399,6 +403,7 @@ function applyAccount(result: Account) {
   if (Number(result.balance_mxn) < Number(result.low_balance_threshold_mxn) && status === "IDLE") setStatus("LOW_BALANCE");
   setHeroError("");
   syncPrimaryAction();
+  connectPanel?.refresh();
 }
 
 function triggerWarmup() {
@@ -598,6 +603,7 @@ function receive(event: DomainEvent) {
         void notification("RefillMX · Créditos recibidos", event.supporter_note ? summary + " " + event.supporter_note : summary)
           .catch(() => undefined);
         giftCheckout?.onGiftReceived(event.charge_id);
+        playTicketArrival(peso(event.amount_mxn));
       } else {
         delete el("companion-card").dataset.celebration;
         const banner = maybeEl("gift-banner");
@@ -762,7 +768,7 @@ function renderCheckout() {
 }
 
 async function shareCheckout(id: string) {
-  app.innerHTML = `<main class="public-payment"><img src="${root}" width="104" height="96" alt="">
+  app.innerHTML = `<main class="public-payment"><img src="${logo}" width="104" height="104" alt="RefillMX">
     <h1>Recarga RefillMX</h1><p id="public-status" role="status">Consultando el cobro…</p>
     <strong id="public-amount"></strong><img id="public-qr" hidden alt="Código QR CoDi"></main>`;
   try {
@@ -794,7 +800,7 @@ const chargePanel = `<div id="charge" class="charge" hidden>
 
 async function fundCheckout(pathHandle: string) {
   app.innerHTML = `<main class="public-payment fund-payment">
-    <img src="${root}" width="104" height="96" alt="">
+    <img src="${logo}" width="104" height="104" alt="RefillMX">
     <h1 id="fund-title">Compra créditos de API</h1>
     <p>Créditos de cómputo prepagados para RefillMX, no retirables en efectivo.</p>
     <form id="fund-form" hidden>
@@ -991,6 +997,7 @@ function launch() {
   const nativeViews: readonly PanelViewDefinition[] = [
     { id: "companion", label: "Companion", icon: icon.panel, render: () => companionCard },
     { id: "recharge", label: "Recargar", icon: icon.qr, render: () => checkoutCard },
+    { id: "connect", label: "Conectar", icon: icon.code, render: () => renderConnectCard(true) },
   ];
 
   if (native) {
@@ -1005,7 +1012,7 @@ function launch() {
         <div id="popover-panel" class="popover-panel" data-anchored="true">
           <header class="site-header">
             <div class="brand">
-              <span class="brand-mark">${icon.zap}</span>
+              <span class="brand-mark"><img src="${logo}" alt=""></span>
               <span>Refill<span>MX</span></span>
               <span id="live" class="live" title="Sin conexión" aria-label="Sin conexión"><i aria-hidden="true"></i><span id="live-text">Sin conexión</span></span>
             </div>
@@ -1038,7 +1045,7 @@ function launch() {
   } else {
     app.innerHTML = `
       <header class="site-header" data-tauri-drag-region>
-        <div class="brand"><span class="brand-mark">${icon.zap}</span><span>Refill<span>MX</span></span></div>
+        <div class="brand"><span class="brand-mark"><img src="${logo}" alt=""></span><span>Refill<span>MX</span></span></div>
         <nav class="header-controls" aria-label="Sesión">
           <button id="audio-toggle" class="secondary" type="button" aria-pressed="false">Silenciar</button>
           <span id="live" class="live"><i></i><span id="live-text">Sin conexión</span></span>
@@ -1059,6 +1066,7 @@ function launch() {
           ${checkoutCard}
           ${consoleCard}
           ${historyCard}
+          ${renderConnectCard(false)}
         </div>
         <footer><span>RefillMX</span> · Integrado con CoDi a través del API de pey</footer>
       </main>
@@ -1082,6 +1090,13 @@ function launch() {
     notify: notification,
     onPendingChange: syncRechargeBadge,
     onGoCompanion: () => setPanelView("companion"),
+  });
+  connectPanel = createConnect({
+    native,
+    origin: () => base,
+    apiKey: () => key,
+    startSession: ensureSession,
+    humanError,
   });
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-checkout-mode]")) {
     button.addEventListener("click", () => {
@@ -1136,6 +1151,10 @@ function launch() {
       void createCharge(method, amount, true);
       return;
     }
+    if (intent === "connect-editor" && native) {
+      setPanelView("connect", { focusTab: true });
+      return;
+    }
     if (intent === "connect-editor") {
       el<HTMLInputElement>("editor-url").value = endpoint("/v1");
       el<HTMLInputElement>("editor-key").value = key;
@@ -1185,6 +1204,10 @@ function launch() {
     button.addEventListener("click", () => { method = button.dataset.method as Charge["method"]; renderCheckout(); });
   }
   el("integration").addEventListener("click", () => {
+    if (native) {
+      setPanelView("connect", { focusTab: true });
+      return;
+    }
     el<HTMLInputElement>("editor-url").value = endpoint("/v1");
     el<HTMLInputElement>("editor-key").value = key;
     say("copy-status", "");

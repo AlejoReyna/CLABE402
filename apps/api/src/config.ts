@@ -36,6 +36,12 @@ const schema = z.object({
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
   GIFT_EMAIL_LAMBDA_NAME: optionalString,
   GIFT_EMAIL_AWS_REGION: optionalString,
+  // GPU propia bajo demanda: si está, el gateway prende esta EC2 cuando vLLM no responde.
+  GPU_INSTANCE_ID: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().regex(/^i-[0-9a-f]{8,17}$/).optional()),
+  GPU_AWS_REGION: optionalString,
+  GPU_AWS_ACCESS_KEY_ID: optionalString,
+  GPU_AWS_SECRET_ACCESS_KEY: optionalString,
 });
 
 export function config(env: NodeJS.ProcessEnv) {

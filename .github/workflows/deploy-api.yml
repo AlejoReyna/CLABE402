@@ -89,6 +89,10 @@ jobs:
           MAX_COMPLETION_TOKENS: ${{ vars.MAX_COMPLETION_TOKENS || '2048' }}
           USD_TO_MXN_RATE: ${{ vars.USD_TO_MXN_RATE }}
           MARKUP_MULTIPLIER: ${{ vars.MARKUP_MULTIPLIER }}
+          GPU_INSTANCE_ID: ${{ vars.GPU_INSTANCE_ID }}
+          GPU_AWS_REGION: ${{ vars.GPU_AWS_REGION }}
+          GPU_AWS_ACCESS_KEY_ID: ${{ vars.GPU_AWS_ACCESS_KEY_ID }}
+          GPU_AWS_SECRET_ACCESS_KEY: ${{ secrets.GPU_AWS_SECRET_ACCESS_KEY }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log
