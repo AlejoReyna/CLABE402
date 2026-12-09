@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="es-MX">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0b0c">
+  <meta name="description" content="Pregúntale a la IA y paga en pesos con CoDi, solo lo que usas.">
+  <title>RefillMX · Chat</title>
+  <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="stylesheet" href="/src/chat.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <aside id="threads" class="panel panel-left" aria-label="Tus hilos" data-open="false">
+      <div class="panel-head">
+        <h2>Tus hilos</h2>
+        <button class="icon-btn panel-close" type="button" data-close="threads" aria-label="Cerrar hilos"></button>
+      </div>
+      <button id="new-thread" class="new-thread" type="button"></button>
+      <ul id="thread-list" class="thread-list"></ul>
+      <p id="thread-empty" class="panel-note">Aquí aparecerán tus conversaciones.</p>
+      <div class="panel-foot">
+        <p class="panel-note"><span data-icon="lock"></span> Tus hilos se guardan solo en este navegador. No los guardamos en ningún servidor.</p>
+        <p class="panel-links"><a href="./privacidad.html">Privacidad</a><button id="clear-threads" class="link-btn" type="button">Borrar todos</button></p>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="top">
+        <button id="open-threads" class="chip" type="button" aria-controls="threads" aria-expanded="false"><span data-icon="menu"></span><span>Hilos</span></button>
+        <a class="logo" href="./" aria-label="RefillMX, inicio"><img src="/logo.png" alt="" width="34" height="34"></a>
+        <button id="open-wallet" class="chip balance-pill" type="button" aria-controls="wallet" aria-expanded="false">
+          <span data-icon="wallet"></span><span id="balance-pill">$0.00</span><span class="sr-only"> de saldo, ver detalle</span>
+        </button>
+      </header>
+
+      <section id="conversation" class="conversation" aria-live="polite">
+        <div id="home" class="home">
+          <h1 id="greeting">¿En qué te ayudo hoy?</h1>
+          <p class="home-sub">Pregunta lo que quieras. Pagas solo lo que usas, en pesos.</p>
+          <div class="shortcuts" role="group" aria-label="Atajos">
+            <button type="button" data-shortcut="study"><span data-icon="book"></span><strong>Estudiar</strong><small>Explícame un tema</small></button>
+            <button type="button" data-shortcut="write"><span data-icon="pen"></span><strong>Escribir</strong><small>Un correo o un texto</small></button>
+            <button type="button" data-shortcut="code"><span data-icon="code"></span><strong>Programar</strong><small>Revisa mi código</small></button>
+            <button type="button" data-shortcut="translate"><span data-icon="languages"></span><strong>Traducir</strong><small>Al inglés o al español</small></button>
+          </div>
+        </div>
+        <ol id="messages" class="messages"></ol>
+      </section>
+
+      <form id="composer" class="composer" autocomplete="off">
+        <div class="composer-pill">
+          <button id="model-pro" class="model-chip" type="button" aria-pressed="false" hidden
+            title="Pro: más capaz para tareas difíciles. Cuesta más por mensaje.">Pro</button>
+          <label class="sr-only" for="input">Escribe tu mensaje</label>
+          <textarea id="input" rows="1" maxlength="12000" placeholder="Escribe tu mensaje…" enterkeyhint="send"></textarea>
+          <button id="send" class="send" type="submit" aria-label="Enviar"></button>
+        </div>
+        <p class="composer-note">Puede equivocarse. No compartas datos sensibles.</p>
+      </form>
+    </main>
+
+    <aside id="wallet" class="panel panel-right" aria-label="Tu saldo" data-open="false">
+      <div class="panel-head">
+        <button id="wallet-back" class="icon-btn" type="button" aria-label="Volver" hidden></button>
+        <h2 id="wallet-title">Tu saldo</h2>
+        <button class="icon-btn panel-close" type="button" data-close="wallet" aria-label="Cerrar saldo"></button>
+      </div>
+      <div id="wallet-body" class="wallet-body"></div>
+    </aside>
+    <div id="scrim" class="scrim" hidden></div>
+  </div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

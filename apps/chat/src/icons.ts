@@ -1,0 +1,21 @@
+import menu from "lucide/icons/menu.svg?raw";
+import wallet from "lucide/icons/wallet.svg?raw";
+import send from "lucide/icons/arrow-up.svg?raw";
+import stop from "lucide/icons/square.svg?raw";
+import x from "lucide/icons/x.svg?raw";
+import back from "lucide/icons/chevron-left.svg?raw";
+import plus from "lucide/icons/plus.svg?raw";
+import trash from "lucide/icons/trash-2.svg?raw";
+import lock from "lucide/icons/lock-keyhole.svg?raw";
+import book from "lucide/icons/graduation-cap.svg?raw";
+import pen from "lucide/icons/pen-line.svg?raw";
+import code from "lucide/icons/code-xml.svg?raw";
+import languages from "lucide/icons/languages.svg?raw";
+import ticket from "lucide/icons/ticket.svg?raw";
+import gift from "lucide/icons/gift.svg?raw";
+import qr from "lucide/icons/qr-code.svg?raw";
+import mail from "lucide/icons/mail.svg?raw";
+import retry from "lucide/icons/rotate-ccw.svg?raw";
+
+export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry };
+export type IconName = keyof typeof icons;

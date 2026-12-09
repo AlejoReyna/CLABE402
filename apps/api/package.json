@@ -8,7 +8,8 @@
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.build.json",
     "migrate": "tsx --env-file-if-exists=../../.env src/migrate.ts",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "vouchers": "tsx --env-file-if-exists=../../.env src/vouchers.ts"
   },
   "dependencies": {
     "@aws-sdk/client-ec2": "^3.1187.0",

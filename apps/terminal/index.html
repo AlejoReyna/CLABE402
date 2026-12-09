@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#050605">
+  <meta name="description" content="402 Payment Required. Tienes un código. Úsalo.">
+  <meta property="og:title" content="402 Payment Required">
+  <meta property="og:description" content="Tienes un código. Úsalo.">
+  <title>402</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%23050605'/%3E%3Crect x='3' y='11' width='7' height='2' fill='%2333ff99'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/src/terminal.css">
+</head>
+<body>
+  <main id="screen" aria-label="Terminal">
+    <div id="log" role="log" aria-live="polite"></div>
+    <form id="prompt" autocomplete="off">
+      <label for="input" class="ps1"><span class="who">anon</span>@<span class="host">402</span>:~$</label>
+      <input id="input" name="cmd" type="text" spellcheck="false" autocapitalize="off" autocorrect="off"
+        enterkeyhint="send" aria-label="Escribe un comando">
+    </form>
+  </main>
+  <footer><a href="./privacidad.html">privacidad</a></footer>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
