@@ -45,6 +45,7 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
     secondaryStatus: undefined as number | undefined,
     upstreamBody: {} as Record<string, unknown>,
     upstreamModels: [] as unknown[],
+    onChatCompletion: undefined as undefined | ((body: Record<string, unknown>) => Response | undefined),
     peyRequests: [] as { path: string; body: Record<string, unknown> }[],
   };
   const provider = new Hono();
@@ -66,6 +67,8 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
     if (state.upstreamBody.model === "Qwen/Qwen3.6-35B-A3B-Pro" && state.secondaryStatus) {
       return Response.json({ error: "model unavailable" }, { status: state.secondaryStatus });
     }
+    const custom = state.onChatCompletion?.(state.upstreamBody);
+    if (custom) return custom;
     if (!state.upstreamBody.stream) return c.json({
       id: "chatcmpl-fixture", object: "chat.completion", created: 0, model: state.upstreamBody.model, choices, usage,
     });
