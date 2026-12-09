@@ -3,6 +3,10 @@ import { readSse, usageSchema } from "@refillmx/shared";
 import type { Charge, Usage } from "@refillmx/shared";
 import { z } from "zod";
 import { money, quote } from "../domain/money.js";
+import {
+  buildResponseObject, newResponseId,
+  type ResponseFunctionCallItem, type ResponseMessageItem, type ResponseOutputItem,
+} from "../domain/responses.js";
 import type { catalog } from "../domain/catalog.js";
 import type { ChatRequest, LlmProvider, UsageLedger } from "../ports/services.js";
 
@@ -19,6 +23,15 @@ function timeout(error: unknown) {
 }
 
 const providerReply = z.object({ usage: usageSchema, choices: z.array(z.unknown()) }).passthrough();
+const providerChoice = z.object({
+  message: z.object({
+    content: z.string().nullish(),
+    tool_calls: z.array(z.object({
+      id: z.string(),
+      function: z.object({ name: z.string(), arguments: z.string() }),
+    })).nullish(),
+  }).passthrough(),
+}).passthrough();
 const streamChunk = z.object({
   model: z.string().optional(),
   usage: usageSchema.nullish(),
@@ -30,7 +43,12 @@ const streamChoice = z.object({
     reasoning_content: z.string().nullish(),
     refusal: z.string().nullish(),
     tool_calls: z.array(z.object({
-      function: z.object({ arguments: z.string().nullish() }).nullish(),
+      index: z.number().int().nonnegative().optional(),
+      id: z.string().optional(),
+      function: z.object({
+        name: z.string().nullish(),
+        arguments: z.string().nullish(),
+      }).nullish(),
     })).nullish(),
   }),
 });
@@ -41,6 +59,57 @@ type ChatOptions = {
   signal?: AbortSignal;
   maxCompletionTokens?: number;
 };
+
+type ResponsesOptions = ChatOptions & {
+  suggestCharge?: (account: string) => Promise<Charge | null>;
+};
+
+type ExecuteContext = {
+  response: Response;
+  model: Model;
+  promptBudget: number;
+  upstreamAbort: AbortController;
+  settle: (usage: Usage) => Promise<void>;
+  release: () => Promise<void>;
+};
+
+const sseHeaders = {
+  "Content-Type": "text/event-stream; charset=utf-8",
+  "Cache-Control": "no-cache, no-transform",
+  "X-Accel-Buffering": "no",
+};
+
+function countDeltaChars(delta: z.infer<typeof streamChoice>["delta"]) {
+  let chars = (delta.content?.length ?? 0) + (delta.reasoning_content?.length ?? 0);
+  for (const call of delta.tool_calls ?? []) chars += call.function?.arguments?.length ?? 0;
+  return chars;
+}
+
+async function settleStreamUsage(params: {
+  usage?: Usage;
+  deliveredOutput: boolean;
+  done: boolean;
+  promptBudget: number;
+  streamedChars: number;
+  settle: (usage: Usage) => Promise<void>;
+  release: () => Promise<void>;
+}) {
+  let usage = params.usage;
+  let settled = true;
+  try {
+    if (!usage && params.deliveredOutput) {
+      const prompt_tokens = Math.max(1, Math.ceil(params.promptBudget / 2));
+      const completion_tokens = Math.max(1, Math.ceil(params.streamedChars / 3));
+      usage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+    }
+    if (usage && (params.done || params.deliveredOutput)) await params.settle(usage);
+    else await params.release();
+  } catch {
+    settled = false;
+    console.error("No se pudo finalizar la reserva de streaming");
+  }
+  return { usage, settled };
+}
 
 export class ChatGateway {
   constructor(
@@ -53,6 +122,86 @@ export class ChatGateway {
   ) {}
 
   async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
+    return this.execute(account, model, input, options, {}, async ({
+      response, model: resolved, promptBudget, upstreamAbort, settle, release,
+    }) => {
+      if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+        return this.stream(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release);
+      }
+      if (input.stream) {
+        upstreamAbort.abort();
+        throw new Error("Expected an upstream stream");
+      }
+      const body = providerReply.parse(await response.json());
+      await settle(body.usage);
+      return Response.json({ ...body, model: resolved.public.id });
+    });
+  }
+
+  async runResponses(account: string, model: Model, input: ChatRequest, options: ResponsesOptions = {}) {
+    return this.execute(account, model, input, options, {
+      suggestCharge: options.suggestCharge,
+      format402: (balance, required, charge) => {
+        const summary = `Saldo insuficiente en RefillMX (disponible: $${money(balance)} MXN, requerido: $${money(required)} MXN).`;
+        return charge?.payment_url
+          ? `${summary} Recarga con CoDi en: ${charge.payment_url}`
+          : `${summary} Recarga saldo en MXN vía CoDi y vuelve a enviar la solicitud.`;
+      },
+    }, async ({ response, model: resolved, promptBudget, upstreamAbort, settle, release }) => {
+      if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+        return this.streamResponses(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release);
+      }
+      if (input.stream) {
+        upstreamAbort.abort();
+        throw new Error("Expected an upstream stream");
+      }
+      const body = providerReply.parse(await response.json());
+      await settle(body.usage);
+      const parsed = providerChoice.safeParse(body.choices[0]);
+      const message = parsed.success ? parsed.data.message : undefined;
+      const toolCalls = message?.tool_calls ?? [];
+      const output: ResponseOutputItem[] = [];
+      if (message?.content || toolCalls.length === 0) {
+        output.push({
+          id: newResponseId("msg"),
+          type: "message",
+          status: "completed",
+          role: "assistant",
+          content: [{ type: "output_text", text: message?.content ?? "", annotations: [] }],
+        });
+      }
+      for (const tc of toolCalls) {
+        output.push({
+          id: newResponseId("fc"),
+          type: "function_call",
+          status: "completed",
+          call_id: tc.id,
+          name: tc.function.name,
+          arguments: tc.function.arguments,
+        });
+      }
+      return Response.json(buildResponseObject({
+        id: newResponseId("resp"),
+        model: resolved.public.id,
+        createdAt: Math.floor(Date.now() / 1000),
+        status: "completed",
+        output,
+        usage: body.usage,
+      }));
+    });
+  }
+
+  private async execute(
+    account: string,
+    model: Model,
+    input: ChatRequest,
+    options: ChatOptions,
+    billing: {
+      suggestCharge?: (account: string) => Promise<Charge | null>;
+      format402?: (balance: bigint, required: bigint, charge: Charge | null) => string;
+    },
+    render: (context: ExecuteContext) => Promise<Response>,
+  ) {
     const id = randomUUID();
     const maxTokens = input.max_completion_tokens ?? input.max_tokens ?? Math.min(1024, options.maxCompletionTokens ?? 1024);
     const promptBudget = Buffer.byteLength(JSON.stringify(input)) * 2 + 512;
@@ -60,9 +209,11 @@ export class ChatGateway {
     const required = predicted > this.minReservation ? predicted : this.minReservation;
     const balance = await this.ledger.reserve(id, account, required, model.public.id);
     if (balance !== null) {
-      const charge = await this.suggestCharge(account).catch(() => null);
+      const charge = await (billing.suggestCharge ?? this.suggestCharge)(account).catch(() => null);
       await this.ledger.emit(account, { type: "PAYMENT_REQUIRED_402", balance_mxn: money(balance), charge });
-      return apiError(402, "payment_required", "Recarga saldo en MXN y vuelve a enviar la solicitud.", {
+      const message = billing.format402?.(balance, required, charge)
+        ?? "Recarga saldo en MXN y vuelve a enviar la solicitud.";
+      return apiError(402, "payment_required", message, {
         balance_mxn: money(balance), required_mxn: money(required), charge,
       });
     }
@@ -89,16 +240,7 @@ export class ChatGateway {
           ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en ~30-60 segundos.")
           : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
       }
-      if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
-        return this.stream(response.body, model.public.id, promptBudget, upstreamAbort, settle, release);
-      }
-      if (input.stream) {
-        upstreamAbort.abort();
-        throw new Error("Expected an upstream stream");
-      }
-      const body = providerReply.parse(await response.json());
-      await settle(body.usage);
-      return Response.json({ ...body, model: model.public.id });
+      return await render({ response, model, promptBudget, upstreamAbort, settle, release });
     } catch (error) {
       await release();
       return timeout(error)
@@ -155,32 +297,22 @@ export class ChatGateway {
             for (const choice of chunk.choices) {
               const parsed = streamChoice.safeParse(choice);
               if (!parsed.success) continue;
-              const { content, reasoning_content, refusal, tool_calls } = parsed.data.delta;
-              streamedChars += (content?.length ?? 0) + (reasoning_content?.length ?? 0);
-              for (const call of tool_calls ?? []) streamedChars += call.function?.arguments?.length ?? 0;
-              if (streamedChars > 0 || refusal || tool_calls?.length) deliveredOutput = true;
+              const { delta } = parsed.data;
+              streamedChars += countDeltaChars(delta);
+              if (streamedChars > 0 || delta.refusal || delta.tool_calls?.length) deliveredOutput = true;
             }
           }
         } catch (error) {
           interruption = error;
         }
 
-        let settled = true;
-        try {
-          if (!usage && deliveredOutput) {
-            const prompt_tokens = Math.max(1, Math.ceil(promptBudget / 2));
-            const completion_tokens = Math.max(1, Math.ceil(streamedChars / 3));
-            usage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
-          }
-          if (usage && (done || deliveredOutput)) await settle(usage);
-          else await release();
-        } catch {
-          settled = false;
-          console.error("No se pudo finalizar la reserva de streaming");
-        }
+        const settlement = await settleStreamUsage({
+          usage, deliveredOutput, done, promptBudget, streamedChars, settle, release,
+        });
+        usage = settlement.usage;
 
         try {
-          if (done && settled) {
+          if (done && settlement.settled) {
             if (usage) send(JSON.stringify({
               object: "chat.completion.chunk", ...(usageFrame ?? lastChunk), model, choices: [], usage,
             }));
@@ -203,9 +335,212 @@ export class ChatGateway {
       },
       cancel: disconnect,
     });
-    return new Response(stream, { headers: {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no",
-    } });
+    return new Response(stream, { headers: sseHeaders });
+  }
+
+  private streamResponses(body: ReadableStream<Uint8Array>, model: string, promptBudget: number,
+    upstreamAbort: AbortController, settle: (usage: Usage) => Promise<void>, release: () => Promise<void>) {
+    const encoder = new TextEncoder();
+    const responseId = newResponseId("resp");
+    const createdAt = Math.floor(Date.now() / 1000);
+    let disconnected = false;
+    const disconnect = () => {
+      disconnected = true;
+      upstreamAbort.abort();
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let seq = 0;
+        const emit = (type: string, payload: Record<string, unknown>) => {
+          if (disconnected) return false;
+          const frame = `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: seq++, ...payload })}\n\n`;
+          try {
+            controller.enqueue(encoder.encode(frame));
+            return true;
+          } catch {
+            disconnect();
+            return false;
+          }
+        };
+
+        const completedOutput: ResponseOutputItem[] = [];
+        let nextOutputIndex = 0;
+        let textItem: { id: string; outputIndex: number; text: string } | undefined;
+        const toolItems = new Map<number, {
+          id: string; callId: string; outputIndex: number; name: string; arguments: string;
+        }>();
+
+        const openTextItem = () => {
+          if (textItem) return true;
+          const id = newResponseId("msg");
+          const outputIndex = nextOutputIndex++;
+          textItem = { id, outputIndex, text: "" };
+          return emit("response.output_item.added", {
+            output_index: outputIndex,
+            item: { id, type: "message", status: "in_progress", role: "assistant", content: [] },
+          }) && emit("response.content_part.added", {
+            item_id: id,
+            output_index: outputIndex,
+            content_index: 0,
+            part: { type: "output_text", text: "", annotations: [] },
+          });
+        };
+
+        const closeTextItem = () => {
+          if (!textItem) return true;
+          const current = textItem;
+          textItem = undefined;
+          const doneItem: ResponseMessageItem = {
+            id: current.id,
+            type: "message",
+            status: "completed",
+            role: "assistant",
+            content: [{ type: "output_text", text: current.text, annotations: [] }],
+          };
+          completedOutput[current.outputIndex] = doneItem;
+          return emit("response.output_text.done", {
+            item_id: current.id, output_index: current.outputIndex, content_index: 0, text: current.text, logprobs: [],
+          }) && emit("response.content_part.done", {
+            item_id: current.id,
+            output_index: current.outputIndex,
+            content_index: 0,
+            part: { type: "output_text", text: current.text, annotations: [] },
+          }) && emit("response.output_item.done", {
+            output_index: current.outputIndex, item: doneItem,
+          });
+        };
+
+        const shell = (status: "in_progress" | "completed" | "failed",
+          extra: { output?: ResponseOutputItem[]; usage?: Usage; error?: { code: string; message: string } } = {}) =>
+          buildResponseObject({
+            id: responseId, model, createdAt, status, output: extra.output ?? [], usage: extra.usage, error: extra.error,
+          });
+
+        let usage: Usage | undefined;
+        let streamedChars = 0;
+        let deliveredOutput = false;
+        let done = false;
+        let interruption: unknown;
+
+        if (emit("response.created", { response: shell("in_progress") }) &&
+          emit("response.in_progress", { response: shell("in_progress") })) {
+          try {
+            for await (const frame of readSse(body)) {
+              if (disconnected) break;
+              if (frame.data === "[DONE]") {
+                done = true;
+                break;
+              }
+              const chunk = streamChunk.parse(JSON.parse(frame.data));
+              if (chunk.usage) {
+                usage = chunk.usage;
+                if (chunk.choices.length === 0) continue;
+              }
+              for (const choice of chunk.choices) {
+                const parsed = streamChoice.safeParse(choice);
+                if (!parsed.success) continue;
+                const { delta } = parsed.data;
+                streamedChars += countDeltaChars(delta);
+                if (streamedChars > 0 || delta.refusal || delta.tool_calls?.length) deliveredOutput = true;
+
+                const textDelta = delta.content && delta.content.length > 0 ? delta.content
+                  : (delta.refusal && delta.refusal.length > 0 ? delta.refusal : undefined);
+                if (textDelta) {
+                  if (!openTextItem()) break;
+                  textItem!.text += textDelta;
+                  if (!emit("response.output_text.delta", {
+                    item_id: textItem!.id,
+                    output_index: textItem!.outputIndex,
+                    content_index: 0,
+                    delta: textDelta,
+                    logprobs: [],
+                  })) break;
+                }
+
+                for (const tc of delta.tool_calls ?? []) {
+                  if (!closeTextItem()) break;
+                  const tcIndex = tc.index ?? 0;
+                  let state = toolItems.get(tcIndex);
+                  if (!state) {
+                    const itemId = newResponseId("fc");
+                    const callId = tc.id && tc.id.length > 0 ? tc.id : newResponseId("call");
+                    const outputIndex = nextOutputIndex++;
+                    const name = tc.function?.name ?? "";
+                    state = { id: itemId, callId, outputIndex, name, arguments: "" };
+                    toolItems.set(tcIndex, state);
+                    if (!emit("response.output_item.added", {
+                      output_index: outputIndex,
+                      item: {
+                        id: itemId, type: "function_call", status: "in_progress",
+                        call_id: callId, name, arguments: "",
+                      },
+                    })) break;
+                  } else if (tc.function?.name) {
+                    state.name += tc.function.name;
+                  }
+                  if (tc.function?.arguments && tc.function.arguments.length > 0) {
+                    state.arguments += tc.function.arguments;
+                    if (!emit("response.function_call_arguments.delta", {
+                      item_id: state.id, output_index: state.outputIndex, delta: tc.function.arguments,
+                    })) break;
+                  }
+                }
+              }
+            }
+            if (done && !disconnected) {
+              if (!textItem && toolItems.size === 0) openTextItem();
+              closeTextItem();
+              for (const state of [...toolItems.values()].sort((a, b) => a.outputIndex - b.outputIndex)) {
+                if (!emit("response.function_call_arguments.done", {
+                  item_id: state.id, name: state.name, output_index: state.outputIndex, arguments: state.arguments,
+                })) break;
+                const doneItem: ResponseFunctionCallItem = {
+                  id: state.id,
+                  type: "function_call",
+                  status: "completed",
+                  call_id: state.callId,
+                  name: state.name,
+                  arguments: state.arguments,
+                };
+                completedOutput[state.outputIndex] = doneItem;
+                if (!emit("response.output_item.done", { output_index: state.outputIndex, item: doneItem })) break;
+              }
+            }
+          } catch (error) {
+            interruption = error;
+          }
+        }
+
+        const settlement = await settleStreamUsage({
+          usage, deliveredOutput, done, promptBudget, streamedChars, settle, release,
+        });
+
+        try {
+          if (done && settlement.settled) {
+            emit("response.completed", {
+              response: shell("completed", { output: completedOutput, usage: settlement.usage }),
+            });
+          } else {
+            const code = timeout(interruption) ? "upstream_timeout" : "upstream_stream_error";
+            emit("response.failed", {
+              response: shell("failed", {
+                output: completedOutput,
+                error: { code, message: "No se pudo completar la respuesta." },
+              }),
+            });
+          }
+        } finally {
+          if (!disconnected) {
+            try {
+              controller.close();
+            } catch {
+              disconnect();
+            }
+          }
+        }
+      },
+      cancel: disconnect,
+    });
+    return new Response(stream, { headers: sseHeaders });
   }
 }
