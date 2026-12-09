@@ -86,7 +86,7 @@ export class ChatGateway {
         await response.body?.cancel();
         await release();
         return [502, 503, 504, 408].includes(response.status)
-          ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en ~30-60 segundos.")
+          ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en 1-3 minutos.")
           : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
       }
       if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
@@ -102,7 +102,7 @@ export class ChatGateway {
     } catch (error) {
       await release();
       return timeout(error)
-        ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en ~30-60 segundos.")
+        ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en 1-3 minutos.")
         : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
     }
   }

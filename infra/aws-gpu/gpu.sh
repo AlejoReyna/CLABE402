@@ -9,6 +9,10 @@
 #   ./infra/aws-gpu/gpu.sh config             # muestra la configuración de vLLM guardada en SSM
 #   ./infra/aws-gpu/gpu.sh logs [n]           # últimas n líneas del log de vLLM
 #   ./infra/aws-gpu/gpu.sh gateway            # imprime las variables para .env.production
+#   ./infra/aws-gpu/gpu.sh s3-subir           # copia los pesos a S3 para arrancar rápido (instancia prendida)
+#   ./infra/aws-gpu/gpu.sh disco <MB/s>       # cambia el throughput del disco gp3 (125 base, 625 tope de la g6e.xlarge)
+#   ./infra/aws-gpu/gpu.sh actualizar         # pasa a la instancia la versión nueva de start-vllm.sh
+#   ./infra/aws-gpu/gpu.sh medir              # prende desde detenida y mide cada fase del arranque en frío
 #   ./infra/aws-gpu/gpu.sh destruir           # borra instancia e IP (pide confirmación)
 #
 # Variables: AWS_PROFILE (alexis; se ignora en CloudShell), AWS_REGION (us-east-2), GPU_INSTANCE_TYPE (g6e.xlarge),
@@ -36,10 +40,11 @@ GPU_MEMORY_UTILIZATION=0.92
 TOOL_CALL_PARSER=qwen3_coder
 REASONING_PARSER=qwen3
 DEFAULT_CHAT_TEMPLATE_KWARGS='{"enable_thinking":false}'
-EXTRA_ARGS=--language-model-only
+EXTRA_ARGS='--language-model-only --cudagraph-capture-sizes 1 2 4 8 16 32 64'
 VLLM_IMAGE=vllm/vllm-openai:v0.34.0
 IDLE_MINUTES=30
 MODEL_CACHE=nvme
+MODEL_S3_URI=
 CONF
 )
 
@@ -56,12 +61,13 @@ host() { param host; }
 param() { aws ssm get-parameter --with-decryption --name "$PREFIX/$1" --query Parameter.Value --output text; }
 config_value() { param config | sed -n "s/^$1=//p"; }
 
-run_remote() {  # run_remote "<comando>" → imprime la salida (vía SSM, sin SSH)
-  local id cmd_id status
+run_remote() {  # run_remote "<comando>" [segundos] → imprime la salida (vía SSM, sin SSH)
+  local id cmd_id status limit="${2:-120}"
   id=$(need_instance)
   cmd_id=$(aws ssm send-command --instance-ids "$id" --document-name AWS-RunShellScript \
-    --parameters "$(jq -cn --arg c "$1" '{commands:[$c]}')" --query Command.CommandId --output text)
-  for _ in $(seq 1 60); do
+    --parameters "$(jq -cn --arg c "$1" --arg t "$limit" '{commands:[$c],executionTimeout:[$t]}')" \
+    --query Command.CommandId --output text)
+  for _ in $(seq 1 $((limit / 2))); do
     sleep 2
     status=$(aws ssm get-command-invocation --command-id "$cmd_id" --instance-id "$id" --query Status --output text 2>/dev/null || echo Pending)
     case "$status" in Pending|InProgress|Delayed) continue ;; esac
@@ -202,6 +208,7 @@ cmd_modelo() {
   set_var() { cfg=$(printf '%s\n' "$cfg" | grep -v "^$1=" ; printf '%s=%q' "$1" "$2"); }
   set_var MODEL "$model"
   set_var SERVED_MODEL_NAME "$model"
+  set_var MODEL_S3_URI ""   # los pesos en S3 eran del modelo anterior; vuelve a correr s3-subir
   for kv in "$@"; do set_var "${kv%%=*}" "${kv#*=}"; done
   aws ssm put-parameter --name "$PREFIX/config" --type String --overwrite --value "$cfg" >/dev/null
   say "Config guardada:"; printf '%s\n' "$cfg"
@@ -227,6 +234,82 @@ cmd_gateway() {
   echo "UPSTREAM_TIMEOUT_MS=180000"
 }
 
+instance_state() { aws ec2 describe-instances --instance-ids "$1" --query 'Reservations[0].Instances[0].State.Name' --output text; }
+
+cmd_s3_subir() {
+  local id account bucket model dir dest role="$NAME-role"
+  id=$(need_instance)
+  [ "$(instance_state "$id")" = running ] || die "Prende la instancia primero: $0 prender"
+  account=$(aws sts get-caller-identity --query Account --output text)
+  bucket="${MODEL_BUCKET:-refillmx-modelos-$account-$AWS_REGION}"
+  model=$(config_value MODEL)
+  dest="s3://$bucket/$model"
+  say "1/4 Bucket privado $bucket (misma región: sin costo de transferencia a la GPU)"
+  if ! aws s3api head-bucket --bucket "$bucket" 2>/dev/null; then
+    aws s3api create-bucket --bucket "$bucket" --create-bucket-configuration "LocationConstraint=$AWS_REGION" >/dev/null
+    aws s3api put-public-access-block --bucket "$bucket" --public-access-block-configuration \
+      BlockPublicAcls=true,IgnorePublicAcls=true,BlockPublicPolicy=true,RestrictPublicBuckets=true
+  fi
+  say "2/4 Permisos del rol: leer el bucket siempre, escribir solo durante la subida"
+  aws iam put-role-policy --role-name "$role" --policy-name read-models --policy-document \
+    "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:GetObject\",\"s3:ListBucket\"],\"Resource\":[\"arn:aws:s3:::$bucket\",\"arn:aws:s3:::$bucket/*\"]}]}"
+  aws iam put-role-policy --role-name "$role" --policy-name write-models-temp --policy-document \
+    "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":[\"s3:PutObject\",\"s3:AbortMultipartUpload\"],\"Resource\":\"arn:aws:s3:::$bucket/*\"}]}"
+  sleep 10  # IAM tarda en propagar
+  say "3/4 Bajando $model de Hugging Face al NVMe y copiándolo a $dest (~5-8 min)"
+  dir="/opt/dlami/nvme/export/$model"
+  run_remote "set -e; mkdir -p '$dir'
+    image=\$(sed -n 's/^VLLM_IMAGE=//p' /etc/refillmx/vllm.conf); image=\${image:-vllm/vllm-openai:v0.34.0}
+    docker run --rm -v /opt/dlami/nvme/export:/export --entrypoint hf \"\$image\" download '$model' --local-dir '/export/$model' >/dev/null
+    aws s3 sync '$dir' '$dest' --exclude '.cache/*' --only-show-errors
+    aws s3 ls '$dest/' --summarize --human-readable | tail -2" 1800 || { aws iam delete-role-policy --role-name "$role" --policy-name write-models-temp; die "La subida falló"; }
+  aws iam delete-role-policy --role-name "$role" --policy-name write-models-temp
+  say "4/4 Config: MODEL_S3_URI=$dest"
+  local cfg; cfg=$(param config | grep -v '^MODEL_S3_URI='; printf 'MODEL_S3_URI=%s' "$dest")
+  aws ssm put-parameter --name "$PREFIX/config" --type String --overwrite --value "$cfg" >/dev/null
+  say "Listo. Si la instancia es de antes de este cambio, corre '$0 actualizar' y luego reinicia vLLM o apágala."
+  say "Al cambiar de modelo con '$0 modelo' se borra MODEL_S3_URI; vuelve a correr s3-subir para ese modelo."
+}
+
+cmd_disco() {
+  [ $# -eq 1 ] || die "Uso: $0 disco <MB/s>   (125 = base sin costo; 625 = tope de ráfaga de la g6e.xlarge; ~USD 0.04 por MB/s extra al mes)"
+  local id vol
+  id=$(need_instance)
+  vol=$(aws ec2 describe-instances --instance-ids "$id" --query 'Reservations[0].Instances[0].BlockDeviceMappings[0].Ebs.VolumeId' --output text)
+  aws ec2 modify-volume --volume-id "$vol" --throughput "$1" >/dev/null
+  say "Disco $vol → $1 MB/s. AWS permite un cambio cada 6 h; mientras se optimiza puede leer más lento, hazlo con horas de anticipación."
+}
+
+cmd_actualizar() {
+  local body
+  body=$(awk '/^cat > \/opt\/refillmx\/start-vllm.sh <<.SH.$/{f=1;next} f&&/^SH$/{exit} f' "$DIR/user-data.sh" | base64 | tr -d '\n')
+  [ -n "$body" ] || die "No encontré start-vllm.sh dentro de user-data.sh"
+  run_remote "echo '$body' | base64 -d > /opt/refillmx/start-vllm.sh && chmod 700 /opt/refillmx/start-vllm.sh && echo ok" >/dev/null
+  say "start-vllm.sh actualizado. Se usa en el próximo arranque de vLLM (systemctl restart refillmx-vllm o apagar/prender)."
+}
+
+cmd_medir() {
+  local id key model t0 t_run t_ssm t_health t_tok
+  id=$(need_instance)
+  [ "$(instance_state "$id")" = stopped ] || die "Para medir un arranque en frío la instancia debe estar detenida: $0 apagar"
+  key=$(param api-key); model=$(config_value SERVED_MODEL_NAME)
+  now() { date +%s; }
+  t0=$(now); aws ec2 start-instances --instance-ids "$id" >/dev/null
+  aws ec2 wait instance-running --instance-ids "$id"; t_run=$(now)
+  until [ "$(aws ssm describe-instance-information --filters "Key=InstanceIds,Values=$id" --query 'InstanceInformationList[0].PingStatus' --output text 2>/dev/null)" = Online ]; do sleep 2; done; t_ssm=$(now)
+  until [ "$(health)" = 200 ]; do sleep 2; done; t_health=$(now)
+  curl -s "https://$(host)/v1/chat/completions" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+    -d "$(jq -cn --arg m "$model" '{model:$m,messages:[{role:"user",content:"Hola"}],max_tokens:1}')" >/dev/null; t_tok=$(now)
+  echo "start-instances → running        $((t_run - t0)) s"
+  echo "running → agente SSM (≈ SO)      $((t_ssm - t_run)) s"
+  echo "SO → /health 200                 $((t_health - t_ssm)) s   (contenedor + pesos + motor)"
+  echo "/health → primer token           $((t_tok - t_health)) s"
+  echo "TOTAL                            $((t_tok - t0)) s"
+  echo "--- adentro (vLLM) ---"
+  run_remote "journalctl -u refillmx-vllm -b --no-pager -o cat | grep -E 'Loading weights took|Model loading took|torch.compile takes|Graph capturing finished|init engine|Starting vLLM API server' | tail -12"
+  say "La GPU quedó prendida (se apaga sola tras $(config_value IDLE_MINUTES) min sin uso). Para apagar ya: $0 apagar"
+}
+
 cmd_destruir() {
   local id; id=$(instance_id)
   read -r -p "Esto BORRA la instancia ${id:-(ninguna)}, su disco con los pesos y la IP fija. Escribe '$NAME' para seguir: " ok
@@ -239,6 +322,7 @@ cmd_destruir() {
 
 sub="${1:-}"; shift || true
 case "$sub" in
-  crear|prender|apagar|estado|modelo|config|logs|gateway|destruir) "cmd_$sub" "$@" ;;
-  *) sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
+  crear|prender|apagar|estado|modelo|config|logs|gateway|destruir|disco|actualizar|medir) "cmd_$sub" "$@" ;;
+  s3-subir) cmd_s3_subir "$@" ;;
+  *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

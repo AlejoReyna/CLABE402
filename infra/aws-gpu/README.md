@@ -63,6 +63,31 @@ Mientras la instancia está apagada, el gateway responde error de proveedor: pre
 - **Auto-apagado**: si vLLM no recibe peticiones en `IDLE_MINUTES` (30 por defecto), la instancia se detiene sola. Para una demo larga: `gpu.sh modelo <modelo-actual> IDLE_MINUTES=0` y luego regrésalo a 30.
 - Recomendado además: una alarma de AWS Budgets a USD 20/40/60.
 
+## Arranque rápido (bajo demanda, ~2.3 min en vez de ~7.8)
+
+Modelado como programa entero mixto en [`optimizacion/milp_arranque_frio.py`](optimizacion/milp_arranque_frio.py) (`pip install numpy scipy && python3 optimizacion/milp_arranque_frio.py`). De los ~465 s del arranque en frío, ~263 s eran bajar los 35 GB de Hugging Face. Tres cambios:
+
+| Cambio | Ahorro estimado | Cómo |
+|---|---|---|
+| Pesos en S3 (misma región), leídos directo a la GPU con Run:ai Model Streamer | ~4 min | `gpu.sh s3-subir` una vez, con la instancia prendida (~USD 0.80/mes por 35 GB) |
+| Capturar solo 7 CUDA graphs (1…64) en vez de ~50 (hasta 512) | ~1 min | ya en la config por defecto (`EXTRA_ARGS`); misma velocidad con 1-64 peticiones |
+| Disco gp3 a 625 MB/s solo en la semana de evaluación | ~25 s | `gpu.sh disco 625` (~USD 0.70/día); después `gpu.sh disco 125` |
+
+Instancia creada antes de este cambio: `gpu.sh actualizar` (sube el `start-vllm.sh` nuevo) y agrega la flag a su config: `gpu.sh modelo Qwen/Qwen3.6-35B-A3B-FP8 EXTRA_ARGS='--language-model-only --cudagraph-capture-sizes 1 2 4 8 16 32 64'` (esto borra `MODEL_S3_URI`: corre `s3-subir` después). Para comprobar el resultado: `gpu.sh apagar`, espera a que se detenga y `gpu.sh medir` (imprime cada fase y los tiempos internos de vLLM).
+
+Auto-apagado sugerido por el modelo: `IDLE_MINUTES=10` en días normales y 60 durante la evaluación del jurado.
+
+### El gateway la prende solo
+
+Con `GPU_INSTANCE_ID` configurado, el gateway sondea `/v1/models` (3 s) si vLLM no ha respondido en el último minuto. Si no contesta, manda `StartInstances` (a lo más una vez cada 30 s) y responde `503 gpu_warming_up` al instante, sin cobrar. Abrir el chat (`POST /v1/warmup`) también la prende. El auto-apagado la vuelve a detener.
+
+Credenciales para Lightsail (no tiene rol IAM): un usuario IAM con solo esta política, y sus llaves en `GPU_AWS_ACCESS_KEY_ID` (variable) y `GPU_AWS_SECRET_ACCESS_KEY` (secreto) de GitHub, más `GPU_INSTANCE_ID` y `GPU_AWS_REGION`:
+
+```json
+{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ec2:StartInstances",
+ "Resource":"arn:aws:ec2:us-east-2:<cuenta>:instance/<id-de-la-instancia>"}]}
+```
+
 ## Poner o cambiar modelos
 
 Un modelo por GPU. Cambiar = actualizar la config en SSM y reiniciar vLLM (descarga los pesos de Hugging Face la primera vez):
