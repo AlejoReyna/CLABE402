@@ -6,6 +6,7 @@ import { PostgresStore } from "./adapters/postgres.js";
 import { PeyHttp } from "./adapters/pey.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
+import { Ec2GpuWaker, WakingProvider } from "./adapters/gpu-waker.js";
 import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
 import { ChatGateway } from "./application/chat.js";
@@ -16,11 +17,20 @@ import { createApp } from "./http/app.js";
 const settings = config(process.env);
 const store = new PostgresStore(settings.DATABASE_URL);
 const pey = new PeyHttp(settings.PEY_BASE_URL, settings.PEY_API_KEY, settings.PUBLIC_ORIGIN, settings.PEY_BANK_ACCOUNT_ID);
-const upstream = new UpstreamHttp(
+const vllm = new UpstreamHttp(
   settings.UPSTREAM_LLM_BASE_URL,
   settings.UPSTREAM_LLM_API_KEY,
   settings.UPSTREAM_TIMEOUT_MS,
 );
+const upstream = settings.GPU_INSTANCE_ID
+  ? new WakingProvider(vllm, new Ec2GpuWaker(
+    settings.GPU_INSTANCE_ID,
+    settings.GPU_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+    settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_SECRET_ACCESS_KEY
+      ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
+      : undefined,
+  ))
+  : vllm;
 const models = catalog(settings.fx, settings.markup, {
   upstreamModelId: settings.UPSTREAM_MODEL_ID,
   inputUsd: settings.UPSTREAM_MODEL_INPUT_USD,

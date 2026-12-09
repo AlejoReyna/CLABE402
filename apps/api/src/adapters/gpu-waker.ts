@@ -1,0 +1,86 @@
+import { EC2Client, StartInstancesCommand } from "@aws-sdk/client-ec2";
+import type { ChatRequest, LlmProvider } from "../ports/services.js";
+
+export interface Ec2Starter {
+  send(command: StartInstancesCommand): Promise<unknown>;
+}
+
+/**
+ * Prende la EC2 de la GPU propia cuando el gateway la necesita (bajo demanda).
+ * StartInstances sobre una instancia ya prendida no hace nada, así que repetirlo es seguro;
+ * aun así se limita a una llamada cada `throttleMs`. La instancia se apaga sola por inactividad.
+ */
+export class Ec2GpuWaker {
+  private lastCall = 0;
+  private readonly client: Ec2Starter;
+
+  constructor(
+    private readonly instanceId: string,
+    region: string,
+    credentials?: { accessKeyId: string; secretAccessKey: string },
+    client?: Ec2Starter,
+    private readonly throttleMs = 30_000,
+    private readonly now = () => Date.now(),
+  ) {
+    this.client = client ?? new EC2Client({ region, ...(credentials ? { credentials } : {}) });
+  }
+
+  wake(): void {
+    const now = this.now();
+    if (now - this.lastCall < this.throttleMs) return;
+    this.lastCall = now;
+    this.client.send(new StartInstancesCommand({ InstanceIds: [this.instanceId] })).then(
+      () => console.log("GPU: StartInstances enviado a", this.instanceId),
+      (error: unknown) => console.warn("GPU: StartInstances falló:",
+        error instanceof Error ? error.name : "error desconocido"),
+    );
+  }
+}
+
+interface WarmableProvider extends LlmProvider {
+  warmup(timeoutMs?: number): Promise<boolean>;
+}
+
+/**
+ * Envuelve al proveedor vLLM. Con la instancia detenida su IP no contesta y un fetch normal
+ * esperaría hasta UPSTREAM_TIMEOUT_MS; por eso, si no hubo respuestas recientes, primero se
+ * sondea /models con un timeout corto. Si no responde, se prende la GPU y se contesta 503 al
+ * momento (el chat lo muestra como "la GPU está arrancando, reintenta").
+ */
+export class WakingProvider implements LlmProvider {
+  private lastOk = 0;
+
+  constructor(
+    private readonly inner: WarmableProvider,
+    private readonly waker: Pick<Ec2GpuWaker, "wake">,
+    private readonly probeTimeoutMs = 3_000,
+    private readonly freshMs = 60_000,
+    private readonly now = () => Date.now(),
+  ) {}
+
+  async complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
+    if (this.now() - this.lastOk > this.freshMs) {
+      if (!await this.inner.warmup(this.probeTimeoutMs)) {
+        this.waker.wake();
+        return new Response(null, { status: 503 });
+      }
+      this.lastOk = this.now();
+    }
+    try {
+      const response = await this.inner.complete(request, upstreamModel, maxTokens, signal);
+      if ([502, 503, 504].includes(response.status)) this.waker.wake();
+      else this.lastOk = this.now();
+      return response;
+    } catch (error) {
+      if (!signal?.aborted) this.waker.wake();
+      throw error;
+    }
+  }
+
+  async warmup(timeoutMs?: number) {
+    const ready = await this.inner.warmup(timeoutMs);
+    if (ready) this.lastOk = this.now();
+    else this.waker.wake();
+    return ready;
+  }
+}
