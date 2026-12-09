@@ -61,6 +61,20 @@ args=(
 # shellcheck disable=SC2206
 [ -n "${EXTRA_ARGS:-}" ] && args+=($EXTRA_ARGS)
 
+# Arranque rápido: pesos en S3 (misma región) leídos directo a la GPU con Run:ai Model Streamer
+# (viene en la imagen vllm-openai). 35 GB en ~20 s contra ~4 min bajándolos de Hugging Face.
+# Lo prepara `gpu.sh s3-subir`. El contenedor no alcanza el IMDSv2 de la instancia (hop limit 1),
+# así que se le pasan credenciales temporales del rol, que solo se usan al cargar los pesos.
+if [ -n "${MODEL_S3_URI:-}" ]; then
+  args[0]="$MODEL_S3_URI"
+  args+=(--load-format runai_streamer --model-loader-extra-config "{\"concurrency\":${RUNAI_CONCURRENCY:-32}}")
+  {
+    echo "AWS_REGION=$AWS_REGION"
+    echo "AWS_DEFAULT_REGION=$AWS_REGION"
+    aws configure export-credentials --format env-no-export
+  } >> /run/refillmx-vllm.env
+fi
+
 # Pesos: por defecto en el NVMe local de la g6e (rápido; se borra al apagar y se vuelven a
 # bajar de Hugging Face en ~4 min). MODEL_CACHE=ebs los guarda en el disco EBS persistente,
 # que con gp3 base lee a ~125 MB/s (~5 min por 35 GB) y mucho más lento tras agrandarlo.
