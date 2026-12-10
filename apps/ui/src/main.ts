@@ -548,7 +548,7 @@ function receive(event: DomainEvent) {
       if (!liveRequests.size && !paused && status !== "PAYMENT_PENDING_402") {
         if (status !== "LOW_BALANCE") {
           const left = autonomyText();
-          void notification("RefillMX · Saldo bajo", left ? "Te alcanza para " + left + ". Recarga con CoDi." : "Recarga con CoDi.")
+          void notification("Clabe402 · Saldo bajo", left ? "Te alcanza para " + left + ". Recarga con CoDi." : "Recarga con CoDi.")
             .catch(() => undefined);
         }
         setStatus("LOW_BALANCE");
@@ -572,7 +572,7 @@ function receive(event: DomainEvent) {
             ? "Costó " + cost + (left ? ". Te alcanza para " + left + "." : ".")
             : label + " · Costo " + cost);
         }
-        void notification("RefillMX · Solicitud terminada", cost ? label + " · Costo " + cost : label).catch(() => undefined);
+        void notification("Clabe402 · Solicitud terminada", cost ? label + " · Costo " + cost : label).catch(() => undefined);
       }
       break;
     case "THREAD_FAILED":
@@ -600,7 +600,7 @@ function receive(event: DomainEvent) {
         el("gift-note").hidden = !event.supporter_note;
         say("gift-note", event.supporter_note ?? "");
         addActivity(event.supporter_note ? summary + " «" + event.supporter_note + "»" : summary, "+" + peso(event.amount_mxn));
-        void notification("RefillMX · Créditos recibidos", event.supporter_note ? summary + " " + event.supporter_note : summary)
+        void notification("Clabe402 · Créditos recibidos", event.supporter_note ? summary + " " + event.supporter_note : summary)
           .catch(() => undefined);
         giftCheckout?.onGiftReceived(event.charge_id);
         playTicketArrival(peso(event.amount_mxn));
@@ -610,7 +610,7 @@ function receive(event: DomainEvent) {
         if (banner) banner.hidden = true;
         el("gift-note").hidden = true;
         addActivity("Recarga CoDi confirmada", "+" + peso(event.amount_mxn));
-        void notification("RefillMX · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
+        void notification("Clabe402 · Recarga confirmada", peso(event.amount_mxn) + " MXN acreditados").catch(() => undefined);
       }
       if (charge?.id === event.charge_id) void showCharge({ ...charge, status: "PAID" });
       if (native) {
@@ -718,7 +718,7 @@ async function runPrompt(prompt: string, model: string) {
         if (parsed.success && (!charge || charge.status !== "PAID")) void showCharge(parsed.data, true);
       }
       addActivity("Solicitud pausada", "HTTP 402");
-      output.textContent = "Saldo insuficiente. RefillMX volverá a enviar esta solicitud al confirmar tu recarga.";
+      output.textContent = "Saldo insuficiente. Clabe402 volverá a enviar esta solicitud al confirmar tu recarga.";
       return;
     }
     if (response.status === 503) {
@@ -768,8 +768,8 @@ function renderCheckout() {
 }
 
 async function shareCheckout(id: string) {
-  app.innerHTML = `<main class="public-payment"><img src="${logo}" width="104" height="104" alt="RefillMX">
-    <h1>Recarga RefillMX</h1><p id="public-status" role="status">Consultando el cobro…</p>
+  app.innerHTML = `<main class="public-payment"><img src="${logo}" width="104" height="104" alt="Clabe402">
+    <h1>Recarga Clabe402</h1><p id="public-status" role="status">Consultando el cobro…</p>
     <strong id="public-amount"></strong><img id="public-qr" hidden alt="Código QR CoDi"></main>`;
   try {
     const result = chargeSchema.parse(await reply(await fetch(endpoint("/v1/public/charges/" + encodeURIComponent(id)))));
@@ -800,9 +800,9 @@ const chargePanel = `<div id="charge" class="charge" hidden>
 
 async function fundCheckout(pathHandle: string) {
   app.innerHTML = `<main class="public-payment fund-payment">
-    <img src="${logo}" width="104" height="104" alt="RefillMX">
+    <img src="${logo}" width="104" height="104" alt="Clabe402">
     <h1 id="fund-title">Compra créditos de API</h1>
-    <p>Créditos de cómputo prepagados para RefillMX, no retirables en efectivo.</p>
+    <p>Créditos de cómputo prepagados para Clabe402, no retirables en efectivo.</p>
     <form id="fund-form" hidden>
       <label>Monto en MXN <select name="amount"><option value="10">$10</option>
         <option value="20" selected>$20</option><option value="50">$50</option></select></label>
@@ -986,7 +986,7 @@ function launch() {
       <p id="copy-status" role="status"></p>
     </dialog>
     <dialog id="settings-dialog"><form method="dialog" class="dialog-close"><button class="icon-button" aria-label="Cerrar">${icon.x}</button></form>
-      <h2>Conectar RefillMX</h2><p>Conecta el companion con la misma sesión que usas en el navegador o en tu editor.</p>
+      <h2>Conectar Clabe402</h2><p>Conecta el companion con la misma sesión que usas en el navegador o en tu editor.</p>
       <form id="connect-form">
         <label>URL HTTPS del servidor<input id="server-url" type="url" placeholder="https://refill.example" required></label>
         <label>Clave de acceso<input id="server-key" type="password" autocomplete="off"></label>
@@ -1013,7 +1013,7 @@ function launch() {
           <header class="site-header">
             <div class="brand">
               <span class="brand-mark"><img src="${logo}" alt=""></span>
-              <span>Refill<span>MX</span></span>
+              <span>Clabe<span>402</span></span>
               <span id="live" class="live" title="Sin conexión" aria-label="Sin conexión"><i aria-hidden="true"></i><span id="live-text">Sin conexión</span></span>
             </div>
             <nav class="header-controls" aria-label="Sesión">
@@ -1045,7 +1045,7 @@ function launch() {
   } else {
     app.innerHTML = `
       <header class="site-header" data-tauri-drag-region>
-        <div class="brand"><span class="brand-mark"><img src="${logo}" alt=""></span><span>Refill<span>MX</span></span></div>
+        <div class="brand"><span class="brand-mark"><img src="${logo}" alt=""></span><span>Clabe<span>402</span></span></div>
         <nav class="header-controls" aria-label="Sesión">
           <button id="audio-toggle" class="secondary" type="button" aria-pressed="false">Silenciar</button>
           <span id="live" class="live"><i></i><span id="live-text">Sin conexión</span></span>
@@ -1068,7 +1068,7 @@ function launch() {
           ${historyCard}
           ${renderConnectCard(false)}
         </div>
-        <footer><span>RefillMX</span> · Integrado con CoDi a través del API de pey</footer>
+        <footer><span>Clabe402</span> · Integrado con CoDi a través del API de pey</footer>
       </main>
       ${dialogs}`;
   }

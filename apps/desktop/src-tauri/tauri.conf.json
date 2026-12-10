@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "RefillMX",
+  "productName": "Clabe402",
   "version": "0.1.0",
   "identifier": "mx.refill.companion",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "RefillMX",
+        "title": "Clabe402",
         "width": 396,
         "height": 560,
         "minWidth": 340,

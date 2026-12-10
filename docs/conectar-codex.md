@@ -1,10 +1,10 @@
-# Conectar Codex CLI a RefillMX
+# Conectar Codex CLI a Clabe402
 
-RefillMX expone el endpoint `POST /v1/responses` compatible con la API Responses de OpenAI, permitiendo usar **Codex CLI** (`wire_api = "responses"`) con saldo prepagado en MXN vía CoDi.
+Clabe402 expone el endpoint `POST /v1/responses` compatible con la API Responses de OpenAI, permitiendo usar **Codex CLI** (`wire_api = "responses"`) con saldo prepagado en MXN vía CoDi.
 
 ## 1. Obtener tu API key
 
-Obtén una clave `sk-refill-…` desde la demo web de RefillMX (`https://refillmx.app`) o desde Kubo.
+Obtén una clave `sk-refill-…` desde la demo web de Clabe402 (`https://refillmx.app`) o desde Kubo.
 
 ## 2. Configurar `~/.codex/config.toml`
 
@@ -19,7 +19,7 @@ model = "qwen3.6-35b-a3b"
 model_provider = "refillmx"
 
 [model_providers.refillmx]
-name = "RefillMX"
+name = "Clabe402"
 base_url = "https://refillmx.app/v1"
 env_key = "REFILLMX_API_KEY"
 wire_api = "responses"
