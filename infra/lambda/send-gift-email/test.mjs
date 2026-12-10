@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { renderGiftEmail, validateEvent } from "./template.mjs";
+import {
+  renderEmailByTemplate,
+  renderGiftEmail,
+  renderPaymentCreditedEmail,
+  renderPaymentFailedEmail,
+  validateEvent,
+} from "./template.mjs";
 
 test("validateEvent normalizes handles, note length, and amount", () => {
   const gift = validateEvent({
@@ -20,6 +26,7 @@ test("validateEvent normalizes handles, note length, and amount", () => {
 
   const rendered = renderGiftEmail(gift);
   assert.match(rendered.subject, /@alexis-dev.*\$50\.00 MXN/);
+  assert.match(rendered.html, /BOLETO DORADO/);
   assert.match(rendered.html, /CERTIFICADO DE REGALO/);
   assert.match(rendered.html, /&lt;script&gt;/);
   assert.doesNotMatch(rendered.html, /<script>/);
@@ -30,4 +37,52 @@ test("validateEvent normalizes handles, note length, and amount", () => {
 test("validateEvent rejects invalid email and non-positive amount", () => {
   assert.throws(() => validateEvent({ recipient_email: "bad", amount_mxn: 20 }), /recipient_email/);
   assert.throws(() => validateEvent({ recipient_email: "a@b.com", amount_mxn: 0 }), /amount_mxn/);
+});
+
+test("renderPaymentCreditedEmail renders credited amount, balance, and folio", () => {
+  const payload = validateEvent({
+    template: "payment_credited",
+    gift_id: "chg-001",
+    recipient_handle: "ada-dev",
+    recipient_email: "ada@example.com",
+    amount_mxn: 50,
+    balance_mxn: 72.5,
+    payment_method: "CoDi QR (0% comisión)",
+    redeem_url: "https://refillmx.app",
+    issued_at: "2026-12-07T17:20:00.000Z",
+  });
+
+  const rendered = renderEmailByTemplate(payload);
+  assert.match(rendered.subject, /Pago acreditado: \+\$50\.00 MXN/);
+  assert.match(rendered.html, /PAGO ACREDITADO/);
+  assert.match(rendered.html, /\$72\.50 MXN/);
+  assert.match(rendered.html, /chg-001/);
+  assert.match(rendered.text, /Pago acreditado/);
+
+  const direct = renderPaymentCreditedEmail(payload);
+  assert.equal(direct.html, rendered.html);
+});
+
+test("renderPaymentFailedEmail escapes failure_reason and omits charge impact", () => {
+  const payload = validateEvent({
+    template: "payment_failed",
+    gift_id: "chg-fail-02",
+    recipient_handle: "@ada-dev",
+    recipient_email: "ada@example.com",
+    amount_mxn: 20,
+    failure_reason: "El cobro CoDi expiró <img src=x>",
+    redeem_url: "https://refillmx.app",
+    issued_at: "2026-12-07T17:20:00.000Z",
+  });
+
+  const rendered = renderEmailByTemplate(payload);
+  assert.match(rendered.subject, /No se pudo completar tu recarga de \$20\.00 MXN/);
+  assert.match(rendered.html, /PAGO NO COMPLETADO/);
+  assert.match(rendered.html, /&lt;img src=x&gt;/);
+  assert.doesNotMatch(rendered.html, /<img src=x>/);
+  assert.match(rendered.html, /chg-fail-02/);
+  assert.match(rendered.text, /Pago no completado/);
+
+  const direct = renderPaymentFailedEmail(payload);
+  assert.equal(direct.html, rendered.html);
 });
