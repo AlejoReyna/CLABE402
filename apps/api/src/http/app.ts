@@ -259,7 +259,7 @@ export function createApp({
   authenticated.use("*", async (c, next) => {
     const key = /^Bearer (sk-refill-[\w-]{43})$/i.exec(c.req.header("Authorization") ?? "")?.[1];
     const account = key ? await store.authenticate(key) : undefined;
-    if (!account) return apiError(401, "invalid_api_key", "Proporciona una clave válida de RefillMX.");
+    if (!account) return apiError(401, "invalid_api_key", "Proporciona una clave válida de Clabe402.");
     c.set("account", account);
     await next();
   });
