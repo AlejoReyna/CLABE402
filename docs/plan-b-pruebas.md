@@ -63,7 +63,7 @@ Qué debe pasar, en orden:
 codex                       # trabajar hasta que salga "You've hit your usage limit"
 !clabe402 recargar          # dentro de Codex
 /exit
-clabe402 seguir             # espera la GPU y corre codex resume <id> -p clabe402
+clabe402 seguir             # espera la GPU y corre codex fork <id> -p clabe402 (o resume si ya era de clabe402)
 ```
 
 Si la sesión no cabe en 16k tokens, `seguir` abre una nueva con resumen (`--resume` lo fuerza a retomar, `--resumen` fuerza el resumen).
