@@ -87,7 +87,7 @@ app.get("/chat/privacidad.html", serveStatic({ path: chatDist + "privacidad.html
 app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (path) => path.replace(/^\/chat/, "") }));
 app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
 app.get("/pay/:id", indexPage);
-// Admin Console (apps/admin built with ADMIN_BASE=/admin/). Same origin as /v1, only the API key in sessionStorage.
+// Admin Console (apps/admin built with ADMIN_BASE=/admin/). Same origin as /v1, the API key is remembered in localStorage.
 const adminDist = fileURLToPath(new URL("../../admin/dist/", import.meta.url));
 const adminPage = serveStatic({ path: adminDist + "index.html" });
 app.get("/admin", (c) => c.redirect("/admin/"));

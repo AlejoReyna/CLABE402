@@ -578,7 +578,7 @@ function renderConfig() {
       </article>
       <article class="rounded-2xl border border-zinc-200/80 p-4">
         <p class="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-zinc-400">${ic("lock")} Acceso al panel</p>
-        <p class="mt-2 text-sm text-zinc-600">La clave vive solo en <span class="font-mono">sessionStorage</span> de esta pestaña. Ciérrala o usa “Cerrar sesión” en el menú <span class="font-mono">…</span>.</p>
+        <p class="mt-2 text-sm text-zinc-600">La clave queda guardada en este navegador (<span class="font-mono">localStorage</span>). Usa “Cerrar sesión” en el menú <span class="font-mono">…</span> para borrarla.</p>
       </article>
     </div>
   </section>`;
@@ -602,7 +602,7 @@ function renderLogin(message?: string) {
       </div>
       <form id="login-form" class="p-5 space-y-3" autocomplete="off">
         <h1 class="text-base font-semibold text-zinc-900">Clave de administración</h1>
-        <p class="text-sm text-zinc-500">Ingresa la <span class="font-mono">ADMIN_API_KEY</span> del servidor. Se guarda únicamente en esta pestaña (<span class="font-mono">sessionStorage</span>).</p>
+        <p class="text-sm text-zinc-500">Ingresa la <span class="font-mono">ADMIN_API_KEY</span> del servidor. Se queda guardada en este navegador: solo la pones una vez.</p>
         ${message ? `<p role="alert" class="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-sm text-rose-700">${esc(message)}</p>` : ""}
         <label class="block text-sm font-medium text-zinc-700">ADMIN_API_KEY
           <input id="login-key" type="password" required minlength="16" class="input mt-1 font-mono" placeholder="••••••••••••••••" autocomplete="current-password">
