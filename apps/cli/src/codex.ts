@@ -52,7 +52,7 @@ export async function writeProfile(gatewayUrl: string, model?: string, contextWi
 }
 
 type Item = { kind: "user" | "assistant" | "tool" | "output"; text: string };
-export type Session = { id: string; path: string; cwd: string; items: Item[]; chars: number };
+export type Session = { id: string; path: string; cwd: string; provider: string; items: Item[]; chars: number };
 
 async function rollouts(dir: string): Promise<string[]> {
   const found: string[] = [];
@@ -80,6 +80,7 @@ function textOf(content: unknown): string {
 export function parseRollout(raw: string) {
   let id = "";
   let cwd = "";
+  let provider = "";
   const items: Item[] = [];
   for (const line of raw.split("\n")) {
     if (!line.trim()) continue;
@@ -93,6 +94,7 @@ export function parseRollout(raw: string) {
     if (record.type === "session_meta") {
       id = String(payload.id ?? payload.session_id ?? "");
       cwd = String(payload.cwd ?? "");
+      provider = String(payload.model_provider ?? "");
     }
     if (record.type !== "response_item") continue;
     const type = payload.type;
@@ -111,7 +113,7 @@ export function parseRollout(raw: string) {
       items.push({ kind: "output", text: typeof output === "string" ? output : textOf(output) || JSON.stringify(output ?? "") });
     }
   }
-  return { id, cwd, items, chars: items.reduce((sum, item) => sum + item.text.length, 0) };
+  return { id, cwd, provider, items, chars: items.reduce((sum, item) => sum + item.text.length, 0) };
 }
 
 /** The session `codex resume --last` would open: the newest rollout whose cwd is this folder. */

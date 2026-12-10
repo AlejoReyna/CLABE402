@@ -81,7 +81,7 @@ export function parseClaudeTranscript(raw: string): Omit<Session, "path"> {
       }
     }
   }
-  return { id, cwd, items, chars: items.reduce((sum, item) => sum + item.text.length, 0) };
+  return { id, cwd, provider: "", items, chars: items.reduce((sum, item) => sum + item.text.length, 0) };
 }
 
 /** The conversation `claude --continue` would open: the newest transcript of this folder. */
