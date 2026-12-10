@@ -1,5 +1,5 @@
 #!/bin/sh
-# RefillMX · configura tus apps de código para usar tus créditos en pesos.
+# Clabe402 · configura tus apps de código para usar tus créditos en pesos.
 #
 # Uso rápido:
 #   curl -fsSL https://TU-GATEWAY/install.sh | sh -s -- https://TU-GATEWAY
@@ -9,7 +9,7 @@
 #   sh refillmx-install.sh https://TU-GATEWAY
 #
 # Qué hace:
-#   - Te pide tu llave de RefillMX sin mostrarla (o la toma de REFILLMX_API_KEY).
+#   - Te pide tu llave de Clabe402 sin mostrarla (o la toma de REFILLMX_API_KEY).
 #   - Busca Kimi Code, opencode y Continue, y te pregunta antes de tocar cada uno.
 #   - Antes de cambiar un archivo guarda tu original como <archivo>.refillmx-backup.
 #   - Los archivos que guardan la llave quedan con permisos 600 (solo tú).
@@ -23,7 +23,7 @@ set -eu
 umask 077
 
 say() { printf '%s\n' "$*"; }
-fail() { printf 'RefillMX: %s\n' "$*" >&2; exit 1; }
+fail() { printf 'Clabe402: %s\n' "$*" >&2; exit 1; }
 
 ASSUME_YES=0
 URL="${REFILLMX_URL:-}"
@@ -63,7 +63,7 @@ KEY="${REFILLMX_API_KEY:-}"
 unset REFILLMX_API_KEY 2>/dev/null || true
 if [ -z "$KEY" ]; then
   has_tty || fail "no hay terminal para pedir la llave; usa REFILLMX_API_KEY."
-  printf 'Pega tu llave de RefillMX (Kubo → Conectar → Copiar) y presiona Enter: ' > "$TTY"
+  printf 'Pega tu llave de Clabe402 (Kubo → Conectar → Copiar) y presiona Enter: ' > "$TTY"
   old_stty=$(stty -g < "$TTY" 2>/dev/null || true)
   stty -echo < "$TTY" 2>/dev/null || true
   read -r KEY < "$TTY" || KEY=""
@@ -75,7 +75,7 @@ KEY=$(printf '%s' "$KEY" | tr -d ' \r\n\t')
 PREFIX="s""k-refill-"
 case "$KEY" in
   "$PREFIX"*) ;;
-  *) fail "eso no parece una llave de RefillMX." ;;
+  *) fail "eso no parece una llave de Clabe402." ;;
 esac
 printf '%s' "$KEY" | grep -Eq '^[A-Za-z0-9_-]{20,200}$' || fail "la llave tiene caracteres inesperados."
 
@@ -158,7 +158,7 @@ configure_opencode() {
   "provider": {
     "refillmx": {
       "npm": "@ai-sdk/openai-compatible",
-      "name": "RefillMX",
+      "name": "Clabe402",
       "options": { "baseURL": "$BASE_URL", "apiKey": "{file:~/.config/refillmx/api-key}" },
       "models": {
         "$MODEL": { "name": "$MODEL", "limit": { "context": $CONTEXT, "output": $MAX_OUT } }
@@ -186,7 +186,7 @@ try:
 except Exception:
     sys.exit(3)
 prov = cfg.get("provider") if isinstance(cfg.get("provider"), dict) else {}
-prov["refillmx"] = {"npm": "@ai-sdk/openai-compatible", "name": "RefillMX",
+prov["refillmx"] = {"npm": "@ai-sdk/openai-compatible", "name": "Clabe402",
     "options": {"baseURL": e["RX_URL"], "apiKey": "{file:~/.config/refillmx/api-key}"},
     "models": {e["RX_MODEL"]: {"name": e["RX_MODEL"], "limit": {"context": int(e["RX_CTX"]), "output": int(e["RX_OUT"])}}}}
 cfg["provider"] = prov
@@ -201,7 +201,7 @@ const fs = require("fs"); const e = process.env;
 let cfg; try { cfg = JSON.parse(fs.readFileSync(e.RX_FILE, "utf8")); } catch { process.exit(3); }
 if (!cfg || typeof cfg !== "object" || Array.isArray(cfg)) process.exit(3);
 const prov = cfg.provider && typeof cfg.provider === "object" ? cfg.provider : {};
-prov.refillmx = { npm: "@ai-sdk/openai-compatible", name: "RefillMX",
+prov.refillmx = { npm: "@ai-sdk/openai-compatible", name: "Clabe402",
   options: { baseURL: e.RX_URL, apiKey: "{file:~/.config/refillmx/api-key}" },
   models: { [e.RX_MODEL]: { name: e.RX_MODEL, limit: { context: Number(e.RX_CTX), output: Number(e.RX_OUT) } } } };
 cfg.provider = prov; if (typeof cfg.model !== "string") cfg.model = e.RX_ALIAS;
@@ -219,7 +219,7 @@ configure_continue() {
   envfile="$HOME/.continue/.env"
   if [ -s "$file" ] && [ "$(head -n 1 "$file")" != "$MARK_START" ]; then
     say "  · Ya tienes ~/.continue/config.yaml; no lo reescribo. Agrega este modelo a tu lista models:"
-    say "      - name: $MODEL · RefillMX"
+    say "      - name: $MODEL · Clabe402"
     say "        provider: openai"
     say "        model: $MODEL"
     say "        apiBase: $BASE_URL"
@@ -229,11 +229,11 @@ configure_continue() {
     out=$(tmpfile)
     cat > "$out" <<EOF
 $MARK_START
-name: RefillMX
+name: Clabe402
 version: 0.0.1
 schema: v1
 models:
-  - name: "$MODEL · RefillMX"
+  - name: "$MODEL · Clabe402"
     provider: openai
     model: "$MODEL"
     apiBase: "$BASE_URL"
@@ -252,11 +252,11 @@ EOF
   envtmp=$(tmpfile)
   if [ -f "$envfile" ]; then grep -Ev '^[[:space:]]*(export[[:space:]]+)?REFILLMX_API_KEY[[:space:]]*=' "$envfile" > "$envtmp" || true; fi
   printf 'REFILLMX_API_KEY=%s\n' "$KEY" >> "$envtmp"
-  install_file "$envtmp" "$envfile" 1 && CONFIGURED="$CONFIGURED\n  - Continue: recarga la extensión y elige «$MODEL · RefillMX»"
+  install_file "$envtmp" "$envfile" 1 && CONFIGURED="$CONFIGURED\n  - Continue: recarga la extensión y elige «$MODEL · Clabe402»"
 }
 
 # --- detección ---------------------------------------------------------------
-say "RefillMX · $URL · modelo $MODEL"
+say "Clabe402 · $URL · modelo $MODEL"
 found=0
 if command -v kimi >/dev/null 2>&1 || [ -d "$HOME/.kimi-code" ]; then
   found=1; ask "¿Configurar Kimi Code?" && configure_kimi

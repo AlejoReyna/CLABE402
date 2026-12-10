@@ -31,7 +31,7 @@ const say = (id: string, text: string) => {
 const nextStep: Partial<Record<ClientId, (model: string) => string>> = {
   "kimi-code": (model) => `Abre Kimi Code y elige ${PROVIDER_ID}/${model} con /model.`,
   opencode: (model) => `Abre opencode y elige ${PROVIDER_ID}/${model} con /models.`,
-  continue: () => "Recarga Continue y elige el modelo «· RefillMX».",
+  continue: () => "Recarga Continue y elige el modelo «· Clabe402».",
 };
 
 export function renderConnectCard(native: boolean): string {
@@ -99,7 +99,7 @@ export function createConnect(deps: ConnectDeps): ConnectController {
     preview.dataset.format = info.format;
     preview.textContent = ctx
       ? previewText(selected, ctx)
-      : "Inicia tu sesión de RefillMX para generar\nla configuración con tu llave.";
+      : "Inicia tu sesión de Clabe402 para generar\nla configuración con tu llave.";
     const canWrite = deps.native && info.autoWrite;
     writeButton.hidden = !canWrite;
     writeButton.disabled = busy;

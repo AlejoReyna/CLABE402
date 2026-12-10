@@ -1,4 +1,4 @@
-"""RefillMX dedicated OpenAI-compatible vLLM server on Modal.
+"""Clabe402 dedicated OpenAI-compatible vLLM server on Modal.
 
 Serves an Apache 2.0 open-weights model (default: Qwen/Qwen3.6-35B-A3B-FP8)
 with persistent Hugging Face / vLLM / FlashInfer caches, Bearer token

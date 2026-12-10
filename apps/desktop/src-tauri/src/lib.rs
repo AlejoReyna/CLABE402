@@ -145,10 +145,10 @@ pub fn run() {
                 let builder = builder.icon(
                     app.default_window_icon()
                         .cloned()
-                        .ok_or("Missing RefillMX icon")?,
+                        .ok_or("Missing Clabe402 icon")?,
                 );
                 let builder = builder
-                    .tooltip("RefillMX")
+                    .tooltip("Clabe402")
                     .menu(&menu)
                     .show_menu_on_left_click(false)
                     .on_menu_event(|app, event| {
@@ -337,7 +337,7 @@ pub fn run() {
             _ => {}
         })
         .build(tauri::generate_context!())
-        .expect("RefillMX could not start")
+        .expect("Clabe402 could not start")
         .run(|_app, _event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = _event {

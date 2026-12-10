@@ -69,10 +69,10 @@ export function validateEvent(event, defaultAppUrl = "https://refillmx.app") {
 }
 
 export function renderGiftEmail(gift) {
-  const subject = `${gift.senderHandle} te regalo ${gift.amountLabel} en creditos de API (RefillMX)`;
+  const subject = `${gift.senderHandle} te regalo ${gift.amountLabel} en creditos de API (Clabe402)`;
   const recipientLine = gift.recipientHandle
     ? `Para <strong style="color:#f3f1e9;">${escapeHtml(gift.recipientHandle)}</strong>`
-    : "Para tu cuenta de RefillMX";
+    : "Para tu cuenta de Clabe402";
 
   const noteBlockHtml = gift.note
     ? `<tr>
@@ -102,8 +102,8 @@ export function renderGiftEmail(gift) {
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                 <tr>
                   <td style="vertical-align:middle;">
-                    <span style="display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;background-color:#f6cb58;color:#191b18;border-radius:6px;font-weight:800;font-size:15px;vertical-align:middle;">R</span>
-                    <span style="margin-left:8px;font-size:18px;font-weight:800;letter-spacing:-0.03em;color:#f3f1e9;vertical-align:middle;">Refill<span style="color:#f6cb58;">MX</span></span>
+                    <span style="display:inline-block;width:26px;height:26px;line-height:26px;text-align:center;background-color:#f6cb58;color:#191b18;border-radius:6px;font-weight:800;font-size:15px;vertical-align:middle;">C</span>
+                    <span style="margin-left:8px;font-size:18px;font-weight:800;letter-spacing:-0.03em;color:#f3f1e9;vertical-align:middle;">Clabe<span style="color:#f6cb58;">402</span></span>
                   </td>
                   <td align="right" style="vertical-align:middle;">
                     <span style="display:inline-block;padding:4px 10px;border-radius:999px;background-color:#3b3320;border:1px solid #a68235;color:#ffdc78;font-size:11px;font-weight:700;letter-spacing:0.04em;">CERTIFICADO DE REGALO</span>
@@ -143,7 +143,7 @@ export function renderGiftEmail(gift) {
 
           <tr>
             <td style="padding:0 28px 24px 28px;">
-              <a href="${escapeHtml(gift.ctaUrl)}" style="display:block;text-align:center;background-color:#f6cb58;color:#201c12;text-decoration:none;font-weight:700;font-size:15px;padding:13px 18px;border-radius:9px;">Abrir RefillMX</a>
+              <a href="${escapeHtml(gift.ctaUrl)}" style="display:block;text-align:center;background-color:#f6cb58;color:#201c12;text-decoration:none;font-weight:700;font-size:15px;padding:13px 18px;border-radius:9px;">Abrir Clabe402</a>
             </td>
           </tr>
 
@@ -157,7 +157,7 @@ export function renderGiftEmail(gift) {
                 </tr>
                 <tr>
                   <td style="padding-top:8px;">
-                    Creditos de computo prepagados para RefillMX, no retirables en efectivo. Integrado con CoDi a traves del API de pey.
+                    Creditos de computo prepagados para Clabe402, no retirables en efectivo. Integrado con CoDi a traves del API de pey.
                   </td>
                 </tr>
               </table>
@@ -171,16 +171,16 @@ export function renderGiftEmail(gift) {
 </html>`;
 
   const textLines = [
-    "RefillMX - Certificado de regalo",
+    "Clabe402 - Certificado de regalo",
     "",
     `${gift.senderHandle} te regalo ${gift.amountLabel} en creditos de API.`,
     ...(gift.recipientHandle ? [`Destinatario: ${gift.recipientHandle}`] : []),
     ...(gift.note ? [`Nota: "${gift.note}"`] : []),
     "",
-    `Abrir RefillMX: ${gift.ctaUrl}`,
+    `Abrir Clabe402: ${gift.ctaUrl}`,
     `Folio: ${gift.giftId}`,
     "",
-    "Creditos de computo prepagados para RefillMX, no retirables en efectivo.",
+    "Creditos de computo prepagados para Clabe402, no retirables en efectivo.",
   ];
 
   return { subject, html, text: textLines.join("\n") };
