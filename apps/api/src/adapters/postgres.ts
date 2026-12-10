@@ -13,7 +13,7 @@ type AccountRow = { id: string; handle: string; balance_micros: string; low_bala
 type ChargeRow = {
   id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
   method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
-  kind: "SELF_TOPUP" | "FUND_MY_TOKENS"; supporter_name: string | null; supporter_note: string | null;
+  kind: "SELF_TOPUP" | "FUND_MY_TOKENS" | "VOUCHER_FUND"; supporter_name: string | null; supporter_note: string | null;
   qr_payload: string | null; payment_url: string | null; expires_at: string | null;
 };
 type LedgerRow = {
@@ -283,11 +283,12 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     });
   }
 
-  async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string, fund?: FundDetails) {
+  async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string, fund?: FundDetails,
+    voucherFund = false) {
     return this.db.transaction(async (tx) => {
       await lock(tx, account);
-      const kind = fund ? "FUND_MY_TOKENS" : "SELF_TOPUP";
-      const existing = fund ? undefined : (await tx.execute<ChargeRow>(sql`
+      const kind = voucherFund ? "VOUCHER_FUND" : fund ? "FUND_MY_TOKENS" : "SELF_TOPUP";
+      const existing = fund || voucherFund ? undefined : (await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE account_id = ${account} AND method = ${method}
           AND kind = 'SELF_TOPUP'
           AND amount_micros = ${amount} AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
@@ -354,6 +355,14 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       if (BigInt(charge.amount_micros) !== payment.amount) return "mismatch";
       if (payment.method === "push" && charge.concept !== payment.concept && payment.concept !== undefined) return "mismatch";
       if (charge.kind === "FUND_MY_TOKENS" && charge.status === "PAID") return "duplicate";
+      if (charge.kind === "VOUCHER_FUND") {
+        // Pays for a batch of vouchers: nothing is credited to the payer. The vouchers become redeemable
+        // because their charge is PAID. The row lock above makes a replayed webhook a no-op.
+        if (charge.status === "PAID") return "duplicate";
+        await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = ${payment.paidAt.toISOString()}::timestamptz,
+          pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
+        return "credited";
+      }
       const balance = BigInt(account.balance_micros) + payment.amount;
       const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
         (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
@@ -377,14 +386,28 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     });
   }
 
+  /** The account that owns voucher-funding charges. It never receives a balance. */
+  async voucherPayerAccount() {
+    await this.db.execute(sql`INSERT INTO accounts (id, handle) VALUES (${randomUUID()}, 'voucher-payer')
+      ON CONFLICT (handle) DO NOTHING`);
+    const { rows: [row] } = await this.db.execute<{ id: string }>(sql`SELECT id FROM accounts WHERE handle = 'voucher-payer'`);
+    if (!row) throw new Error("Voucher payer account missing");
+    return row.id;
+  }
+
   /** Stores new voucher codes (hashed). Returns how many were inserted. */
-  async createVouchers(input: { codes: string[]; campaign: string; amount: bigint; maxRedemptions: number; expiresAt: Date }) {
+  async createVouchers(input: {
+    codes: string[]; campaign: string; amount: bigint; maxRedemptions: number; expiresAt: Date;
+    /** Paid vouchers: redeemable only once this CoDi charge is PAID. Omit for free trial vouchers. */
+    chargeId?: string;
+  }) {
     let inserted = 0;
     await this.db.transaction(async (tx) => {
       for (const code of input.codes) {
         const { rowCount } = await tx.execute(sql`INSERT INTO vouchers
-          (code_hash, campaign, amount_micros, max_redemptions, expires_at)
-          VALUES (${hash(code)}, ${input.campaign}, ${input.amount}, ${input.maxRedemptions}, ${input.expiresAt.toISOString()}::timestamptz)
+          (code_hash, campaign, amount_micros, max_redemptions, expires_at, charge_id)
+          VALUES (${hash(code)}, ${input.campaign}, ${input.amount}, ${input.maxRedemptions}, ${input.expiresAt.toISOString()}::timestamptz,
+            ${input.chargeId ?? null})
           ON CONFLICT DO NOTHING`);
         inserted += rowCount ?? 0;
       }
@@ -402,10 +425,14 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return this.db.transaction(async (tx) => {
       const { rows: [voucher] } = await tx.execute<{
         campaign: string; amount_micros: string; max_redemptions: number; redemptions: number; expired: boolean;
-      }>(sql`SELECT campaign, amount_micros, max_redemptions, redemptions, expires_at <= now() AS expired
-        FROM vouchers WHERE code_hash = ${codeHash} FOR UPDATE`);
+        charge_id: string | null; charge_status: string | null;
+      }>(sql`SELECT v.campaign, v.amount_micros, v.max_redemptions, v.redemptions, v.expires_at <= now() AS expired,
+          v.charge_id, c.status AS charge_status
+        FROM vouchers v LEFT JOIN codi_charges c ON c.id = v.charge_id
+        WHERE v.code_hash = ${codeHash} FOR UPDATE OF v`);
       if (!voucher) return { ok: false, reason: "not_found" };
       if (voucher.expired) return { ok: false, reason: "expired" };
+      if (voucher.charge_id && voucher.charge_status !== "PAID") return { ok: false, reason: "pending_payment" };
       if (voucher.redemptions >= voucher.max_redemptions) return { ok: false, reason: "exhausted" };
       // Serialize redemptions from the same network so the daily cap cannot be raced.
       await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"voucher-ip:" + ipHash}))`);

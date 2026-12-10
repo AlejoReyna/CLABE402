@@ -63,7 +63,7 @@ const app = createApp({
   store, charges, chat, webhook, gifts, models, warmup: () => upstream.warmup(),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
-  terminalOrigins: settings.TERMINAL_ORIGINS, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
+  terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
 });
 app.get("/assets/*", serveStatic({ root: ui }));
 app.get("/kubo.svg", serveStatic({ root: ui }));

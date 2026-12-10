@@ -37,6 +37,10 @@ const schema = z.object({
   // Comma-separated https origins of the static voucher terminal (apps/terminal), allowed by CORS.
   TERMINAL_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(https.transform((value) => new URL(value).origin))),
+  // "1" hides the whole site behind a redeemed voucher (invite-only testing). Turn off for the public demo.
+  INVITE_REQUIRED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // Operator secret for POST /v1/admin/vouchers (paid voucher batches). Unset = those routes answer 404.
+  ADMIN_TOKEN: z.string().trim().min(32).optional(),
   VOUCHER_MAX_PER_IP_DAY: z.coerce.number().int().min(1).max(50).default(2),
   GIFT_EMAIL_LAMBDA_NAME: optionalString,
   GIFT_EMAIL_AWS_REGION: optionalString,
