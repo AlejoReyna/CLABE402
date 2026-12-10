@@ -11,6 +11,8 @@ export type Settings = {
   api_key?: string;
   /** 10-digit phone for CoDi push requests. Stays on this computer. */
   phone?: string;
+  /** The GPU's context window in tokens (vLLM --max-model-len). */
+  context_window: number;
 };
 
 export function configPath() {
@@ -29,6 +31,7 @@ export async function loadSettings(): Promise<Settings> {
     url: (process.env.CLABE402_URL ?? saved.url ?? DEFAULT_URL).replace(/\/+$/, "").replace(/\/v1$/, ""),
     api_key: process.env.CLABE402_API_KEY ?? saved.api_key,
     phone: process.env.CLABE402_PHONE ?? saved.phone,
+    context_window: Number(process.env.CLABE402_CONTEXT ?? saved.context_window ?? 16_384),
   };
 }
 
