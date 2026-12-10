@@ -77,7 +77,9 @@ app.get("/install.sh", serveStatic({
   path: ui + "install.sh",
   onFound: (_path, c) => { c.header("Content-Type", "text/plain; charset=utf-8"); },
 }));
-app.get("/", indexPage);
+// Public landing (hero in dots: eagle, Arco, ajolote, Sor Juana). The old web panel moves to /demo, behind the voucher.
+app.get("/", serveStatic({ path: ui + "home.html" }));
+app.get("/demo", indexPage);
 // Web chat (apps/chat built with CHAT_BASE=/chat/). Same origin as /v1, so it needs no CORS entry.
 const chatDist = fileURLToPath(new URL("../../chat/dist/", import.meta.url));
 const chatPage = serveStatic({ path: chatDist + "index.html" });
