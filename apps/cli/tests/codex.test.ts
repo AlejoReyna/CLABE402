@@ -7,7 +7,7 @@ import { fitsWindow, handoffPrompt, lastSession, parseRollout, profileToml, writ
 
 const line = (type: string, payload: unknown) => JSON.stringify({ timestamp: "2026-12-10T04:29:39.718Z", type, payload });
 const rollout = (cwd: string, extra: string[] = []) => [
-  line("session_meta", { id: "01a25e36-cded-7e20-9736-ccb59baa16fa", cwd }),
+  line("session_meta", { id: "01a25e36-cded-7e20-9736-ccb59baa16fa", cwd, model_provider: "openai" }),
   line("response_item", { type: "message", role: "developer", content: [{ type: "input_text", text: "<permissions>no</permissions>" }] }),
   line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "<environment_context>x</environment_context>" }] }),
   line("response_item", { type: "message", role: "user", content: [{ type: "input_text", text: "Agrega tests a utils.ts" }] }),
@@ -21,6 +21,7 @@ const rollout = (cwd: string, extra: string[] = []) => [
 test("parseRollout keeps the asks, the tool steps and answers, not Codex's injected context", () => {
   const parsed = parseRollout(rollout("/repo"));
   assert.equal(parsed.cwd, "/repo");
+  assert.equal(parsed.provider, "openai"); // seguir forks (not resumes) sessions from another provider
   assert.deepEqual(parsed.items.map((item) => item.kind), ["user", "tool", "output", "assistant"]);
   assert.equal(parsed.items[0]!.text, "Agrega tests a utils.ts");
 });
