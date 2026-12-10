@@ -9,6 +9,7 @@ import { configPath, loadSettings, saveSettings, type Settings } from "./config.
 import {
   DEFAULT_MODEL, PROFILE, fitsWindow, handoffPrompt, lastSession, launchCodex, writeProfile,
 } from "./codex.js";
+import { claudeEnv, claudeFits, lastClaudeSession, launchClaude } from "./claude.js";
 
 const tty = Boolean(process.stdout.isTTY);
 const paint = (code: string) => (text: string) => tty && !process.env.NO_COLOR ? `\x1b[${code}m${text}\x1b[0m` : text;
@@ -44,6 +45,7 @@ function parseArgs(argv: string[]) {
   return { flags, positional };
 }
 const valueFlags = new Set(["url", "voucher", "phone", "push", "modelo", "model", "ventana", "mensaje"]);
+const defaultPrompt = "Se acabó la cuota del modelo anterior y ya cambiaste a Clabe402. Sigue con la tarea donde te quedaste.";
 
 const mmss = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
@@ -170,8 +172,10 @@ async function cmdLogin(flags: Map<string, string | true>) {
   const account = await new Gateway({ url, api_key: key }).balance().catch(explain);
   const phone = typeof flags.get("phone") === "string" ? String(flags.get("phone")).replace(/\D/g, "").slice(-10) : undefined;
   if (phone !== undefined && phone.length !== 10) fail("El teléfono debe tener 10 dígitos.");
-  const path = await saveSettings({ url, api_key: key, ...(phone ? { phone } : {}) });
-  const profile = await writeProfile(url);
+  const window = typeof flags.get("ventana") === "string" ? Number(flags.get("ventana")) : undefined;
+  if (window !== undefined && !(window >= 4096)) fail("La ventana debe ser un número de tokens, por ejemplo 32768.");
+  const path = await saveSettings({ url, api_key: key, ...(phone ? { phone } : {}), ...(window ? { context_window: window } : {}) });
+  const profile = await writeProfile(url, undefined, window ?? settings.context_window);
   say(green("✓ ") + `Sesión de @${account.handle}${note} · saldo ${money(account.balance_mxn)}`);
   say(dim(`  Llave guardada en ${path} (permisos 600).`));
   say(dim(`  Perfil de Codex: ${profile.path}${profile.backup ? ` (respaldo en ${profile.backup})` : ""}`));
@@ -232,7 +236,7 @@ async function cmdTopup(positional: string[], flags: Map<string, string | true>)
   }
   if (flags.has("seguir")) return cmdContinue(flags);
   say();
-  say(bold("Siguiente: ") + `sal de Codex (Ctrl+C) y corre ${gold("clabe402 seguir")}` + dim(" para retomar la tarea con Clabe402."));
+  say(bold("Siguiente: ") + `sal (Ctrl+C) y corre ${gold("clabe402 seguir")}` + dim(" (Codex)") + ` o ${gold("clabe402 seguir --claude")}` + dim(" (Claude Code) para retomar la tarea con Clabe402."));
 }
 
 async function cmdGpu() {
@@ -244,7 +248,7 @@ async function cmdGpu() {
 async function cmdSetup(flags: Map<string, string | true>) {
   const settings = await loadSettings();
   const model = typeof flags.get("modelo") === "string" ? String(flags.get("modelo")) : DEFAULT_MODEL;
-  const window = typeof flags.get("ventana") === "string" ? Number(flags.get("ventana")) : undefined;
+  const window = typeof flags.get("ventana") === "string" ? Number(flags.get("ventana")) : settings.context_window;
   const profile = await writeProfile(settings.url, model, window);
   say(green("✓ ") + `Perfil de Codex escrito en ${profile.path}`);
   if (profile.backup) say(dim(`  El anterior quedó en ${profile.backup}`));
@@ -255,18 +259,18 @@ async function cmdContinue(flags: Map<string, string | true>) {
   const settings = await loadSettings();
   const key = requireKey(settings);
   const gateway = new Gateway(settings);
-  await writeProfile(settings.url);
   if (!flags.has("sin-esperar")) {
     if (!await waitForGpu(gateway)) process.exit(3);
   }
-  const prompt = typeof flags.get("mensaje") === "string" ? String(flags.get("mensaje"))
-    : "Se acabó la cuota del modelo anterior y ya cambiaste a Clabe402. Sigue con la tarea donde te quedaste.";
+  if (flags.has("claude")) return continueClaude(settings, key, flags);
+  await writeProfile(settings.url, undefined, settings.context_window);
+  const prompt = typeof flags.get("mensaje") === "string" ? String(flags.get("mensaje")) : defaultPrompt;
   const session = await lastSession();
   if (!session || flags.has("nuevo")) {
     say(gold("● ") + "Abriendo Codex con el perfil clabe402.");
     process.exit(await launchCodex(["-p", PROFILE], key));
   }
-  const { estimated, fits } = fitsWindow(session);
+  const { estimated, fits } = fitsWindow(session, settings.context_window);
   if ((fits && !flags.has("resumen")) || flags.has("resume")) {
     say(gold("● ") + `Retomando tu sesión de Codex ${dim(session.id.slice(0, 8))} con Clabe402 ${dim(`(~${estimated} tokens de historial)`)}`);
     process.exit(await launchCodex(["resume", session.id, "-p", PROFILE, prompt], key));
@@ -277,6 +281,25 @@ async function cmdContinue(flags: Map<string, string | true>) {
   process.exit(await launchCodex(["-p", PROFILE, handoffPrompt(session)], key));
 }
 
+async function continueClaude(settings: Settings, key: string, flags: Map<string, string | true>) {
+  const env = claudeEnv(settings.url, key, settings.context_window);
+  const prompt = typeof flags.get("mensaje") === "string" ? String(flags.get("mensaje")) : defaultPrompt;
+  const session = flags.has("nuevo") ? null : await lastClaudeSession();
+  if (!session) {
+    say(gold("● ") + "Abriendo Claude Code con Clabe402.");
+    process.exit(await launchClaude([], env));
+  }
+  const { estimated, fits } = claudeFits(session, settings.context_window);
+  if ((fits && !flags.has("resumen")) || flags.has("resume")) {
+    say(gold("● ") + `Retomando tu conversación de Claude Code ${dim(session.id.slice(0, 8))} con Clabe402 ${dim(`(~${estimated} tokens de historial)`)}`);
+    process.exit(await launchClaude(["--resume", session.id, prompt], env));
+  }
+  say(gold("● ") + (flags.has("resumen") ? `Conversación ${dim(session.id.slice(0, 8))}: la paso como resumen, como pediste.`
+    : `Tu conversación ${dim(session.id.slice(0, 8))} tiene ~${estimated} tokens y no cabe en la ventana de la GPU (${settings.context_window}).`));
+  say(dim("  Abro Claude Code nuevo con un resumen de la tarea (pedidos, últimos pasos y tu último mensaje)."));
+  process.exit(await launchClaude([handoffPrompt(session)], env));
+}
+
 async function cmdModels() {
   const settings = await loadSettings();
   const list = await new Gateway(settings).models().catch(explain);
@@ -285,16 +308,16 @@ async function cmdModels() {
 
 const help = `${bold("clabe402")} · recarga con CoDi y sigue programando con modelos abiertos
 
-  clabe402 login [--voucher CODIGO | --demo] [--phone 55XXXXXXXX] [--url URL]
+  clabe402 login [--voucher CODIGO | --demo] [--phone 55XXXXXXXX] [--url URL] [--ventana TOKENS]
   clabe402 saldo
   clabe402 recargar [10|20|50] [--push [TEL] | --qr] [--centavo] [--esperar-gpu] [--seguir]
   clabe402 gpu                    espera a que la GPU esté lista
-  clabe402 seguir [--resumen | --resume | --nuevo] [--mensaje TEXTO] [--sin-esperar]
+  clabe402 seguir [--claude] [--resumen | --resume | --nuevo] [--mensaje TEXTO] [--sin-esperar]
   clabe402 codex-setup [--modelo ID] [--ventana TOKENS]
   clabe402 modelos
 
-Dentro de Codex, cuando se te acabe el uso:  ${gold("!clabe402 recargar")}
-Al confirmarse el pago la GPU se prende sola. Sal de Codex y corre ${gold("clabe402 seguir")}.
+Dentro de Codex o Claude Code, cuando se te acabe el uso:  ${gold("!clabe402 recargar")}
+Al confirmarse el pago la GPU se prende sola. Sal y corre ${gold("clabe402 seguir")} (Codex) o ${gold("clabe402 seguir --claude")}.
 Config: ${configPath()}`;
 
 async function main() {

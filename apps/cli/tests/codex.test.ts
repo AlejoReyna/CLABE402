@@ -54,3 +54,25 @@ test("lastSession picks the newest rollout of this folder, like codex resume --l
   assert.equal(await readFile(written.path, "utf8"), profileToml("https://gw.example"));
   assert.match(profileToml("https://gw.example"), /base_url = "https:\/\/gw\.example\/v1"\nenv_key = "CLABE402_API_KEY"\nwire_api = "responses"/);
 });
+
+test("Claude Code: transcript parsing, project folder and the env that points it at the gateway", async () => {
+  const { parseClaudeTranscript, projectDir, claudeEnv } = await import("../src/claude.js");
+  const raw = [
+    { type: "user", sessionId: "s1", cwd: "/repo", message: { role: "user", content: "arregla el test" } },
+    { type: "user", sessionId: "s1", cwd: "/repo", isMeta: true, message: { role: "user", content: "<command-name>/x</command-name>" } },
+    { type: "assistant", sessionId: "s1", message: { content: [{ type: "text", text: "Voy." }, { type: "tool_use", name: "Bash", input: { command: "pnpm test" } }] } },
+    { type: "user", sessionId: "s1", message: { content: [{ type: "tool_result", tool_use_id: "t", content: "1 failing" }] } },
+    { type: "assistant", sessionId: "s1", isSidechain: true, message: { content: [{ type: "text", text: "subagente" }] } },
+  ].map((line) => JSON.stringify(line)).join("\n");
+  const parsed = parseClaudeTranscript(raw);
+  assert.equal(parsed.id, "s1");
+  assert.deepEqual(parsed.items.map((item) => item.kind), ["user", "assistant", "tool", "output"]);
+  assert.match(projectDir("/Users/a/my.repo"), /projects[/\\]-Users-a-my-repo$/);
+  process.env.ANTHROPIC_API_KEY = "sk-ant-should-not-leak";
+  const env = claudeEnv("https://gw.example", "sk-refill-x", 16384);
+  assert.equal(env.ANTHROPIC_BASE_URL, "https://gw.example");
+  assert.equal(env.ANTHROPIC_AUTH_TOKEN, "sk-refill-x");
+  assert.equal(env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "qwen3.6-35b-a3b");
+  assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "16384");
+  assert.equal(env.ANTHROPIC_API_KEY, undefined);
+});

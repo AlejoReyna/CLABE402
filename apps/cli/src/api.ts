@@ -27,7 +27,7 @@ export class ApiError extends Error {
 }
 
 export class Gateway {
-  constructor(private readonly settings: Settings) {}
+  constructor(private readonly settings: Pick<Settings, "url" | "api_key">) {}
 
   get url() {
     return this.settings.url;

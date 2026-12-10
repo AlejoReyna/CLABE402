@@ -18,6 +18,7 @@ import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { createResponsesInput, toChatRequest } from "../domain/responses.js";
+import { createMessagesInput, messagesToChat, toAnthropicError } from "../domain/messages.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
 import { newVoucherCode, redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
@@ -65,6 +66,7 @@ export function createApp({
   const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);
   const responsesInput = createResponsesInput(maxCompletionTokens);
+  const messagesInput = createMessagesInput(maxCompletionTokens ?? defaultMaxCompletionTokens);
   const WARMUP_DEBOUNCE_MS = 30_000;
   let lastWarmupAt = 0;
   let warmupStatus: "warming" | "ready" = "warming";
@@ -347,6 +349,41 @@ export function createApp({
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
     });
+  });
+  // Anthropic Messages for Claude Code (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN). Claude Code also sends
+  // background requests for Claude model ids (Haiku) unless ANTHROPIC_DEFAULT_HAIKU_MODEL is set; those, and any
+  // id outside the catalog, run on the primary open model so a missing setting does not break the session.
+  authenticated.post("/messages", async (c) => {
+    const account = c.get("account");
+    if (!await checkChatRateLimit(c, account)) return toAnthropicError(limit());
+    const input = messagesInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) {
+      return toAnthropicError(apiError(400, "invalid_request", "Revisa el formato de model, messages y max_tokens.", {
+        fields: input.error.issues.slice(0, 10).map((issue) => issue.path.join(".")),
+      }));
+    }
+    const chatRequest = messagesToChat(input.data);
+    if (!models.some((m) => m.public.id === chatRequest.model)) chatRequest.model = models[0]!.public.id;
+    const resolved = await prepareInference(c, account, chatRequest);
+    if ("error" in resolved) return toAnthropicError(resolved.error!);
+    const response = await chat.runMessages(account, resolved.model, chatRequest, {
+      sessionId: resolved.sessionId,
+      fallbackModel: resolved.fallbackModel,
+      signal: c.req.raw.signal,
+      maxCompletionTokens,
+      suggestCharge: publicOrigin ? async (targetAccount: string) => {
+        if (!await store.rate("automatic:" + targetAccount, 6) || !await store.rate("automatic:global", 60)) {
+          return null;
+        }
+        return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
+      } : undefined,
+    });
+    return response.ok ? response : toAnthropicError(response);
+  });
+  // Optional for Claude Code (it falls back to its own estimate); a rough count is enough for /context.
+  authenticated.post("/messages/count_tokens", async (c) => {
+    const raw = await c.req.text();
+    return c.json({ input_tokens: Math.ceil(raw.length / 3.5) });
   });
   authenticated.post("/charges/codi", async (c) => {
     const input = chargeInput.safeParse(await c.req.json().catch(() => null));
