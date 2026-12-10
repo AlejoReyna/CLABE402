@@ -300,7 +300,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         charge: toCharge(existing), concept: existing.concept, reference: existing.reference, created: false,
       };
       const id = randomUUID();
-      const concept = "RefillMX " + id.replaceAll("-", "").slice(0, 24);
+      const concept = "Clabe402 " + id.replaceAll("-", "").slice(0, 24);
       const reference = String(randomInt(1, 10_000_000));
       const expires = new Date(Date.now() + 360_000);
       const { rows: [row] } = await tx.execute<ChargeRow>(sql`

@@ -1,4 +1,4 @@
-# RefillMX · GPU propia en AWS (EC2 + vLLM)
+# Clabe402 · GPU propia en AWS (EC2 + vLLM)
 
 Sirve el mismo modelo que `infra/modal/` (Qwen3.6-35B-A3B FP8, Apache 2.0), con un cambio: el parser de herramientas es `qwen3_coder` (con `hermes`, Qwen3.6 devuelve las llamadas a herramientas como texto `<tool_call>` en `content`) en una instancia **EC2 g6e.xlarge** (1× NVIDIA L40S de 48 GB, 4 vCPU, 32 GB RAM) en `us-east-2`. Es infraestructura nuestra: la GPU, el disco con los pesos y la llave viven en nuestra cuenta de AWS. Modal queda como respaldo.
 

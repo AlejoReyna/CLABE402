@@ -142,7 +142,7 @@ export class ChatGateway {
     return this.execute(account, model, input, options, {
       suggestCharge: options.suggestCharge,
       format402: (balance, required, charge) => {
-        const summary = `Saldo insuficiente en RefillMX (disponible: $${money(balance)} MXN, requerido: $${money(required)} MXN).`;
+        const summary = `Saldo insuficiente en Clabe402 (disponible: $${money(balance)} MXN, requerido: $${money(required)} MXN).`;
         return charge?.payment_url
           ? `${summary} Recarga con CoDi en: ${charge.payment_url}`
           : `${summary} Recarga saldo en MXN vía CoDi y vuelve a enviar la solicitud.`;
