@@ -1,4 +1,4 @@
-# RefillMX · Servidor de inferencia vLLM en Modal
+# Clabe402 · Servidor de inferencia vLLM en Modal
 
 Despliega un servidor OpenAI-compatible (`/v1/chat/completions`, `/v1/models`, `/health`) sobre infraestructura propia en [Modal](https://modal.com) ejecutando **vLLM** con un modelo de pesos abiertos bajo licencia **Apache 2.0** (`Qwen/Qwen3.6-35B-A3B-FP8` por defecto).
 
@@ -69,7 +69,7 @@ curl -fsS "$MODAL_URL/v1/chat/completions" \
   }'
 ```
 
-### 5. Conectar con RefillMX API
+### 5. Conectar con Clabe402 API
 
 Configura las siguientes variables en el entorno del gateway (`apps/api` o despliegue en Lightsail):
 

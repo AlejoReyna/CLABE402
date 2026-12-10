@@ -1,4 +1,4 @@
-# Conectar apps de código a RefillMX
+# Conectar apps de código a Clabe402
 
 Kubo tiene una pestaña **Conectar**: eliges tu app y Kubo copia la configuración lista (URL del gateway + tu llave)
 o, en el companion de escritorio, la escribe por ti con dos clics. También hay un instalador de una línea:

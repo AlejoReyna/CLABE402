@@ -497,7 +497,7 @@ mod macos {
 
     pub fn prevent_app_nap() {
         // Keep background SSE listener alive while the panel window is hidden.
-        let reason = NSString::from_str("Mantener escucha SSE de RefillMX en segundo plano");
+        let reason = NSString::from_str("Mantener escucha SSE de Clabe402 en segundo plano");
         let activity = NSProcessInfo::processInfo().beginActivityWithOptions_reason(
             NSActivityOptions::UserInitiatedAllowingIdleSystemSleep,
             &reason,

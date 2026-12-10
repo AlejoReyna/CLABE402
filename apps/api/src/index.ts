@@ -85,7 +85,7 @@ app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (pat
 app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
 app.get("/pay/:id", indexPage);
 
-const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("RefillMX · puerto", port));
+const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("Clabe402 · puerto", port));
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     server.close(() => void store.pool.end());
