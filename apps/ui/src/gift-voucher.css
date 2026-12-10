@@ -1,0 +1,94 @@
+/* Voucher de regalo con código · la tarjeta negra del diseño de referencia.
+   Archivo propio para no chocar con style.css ni con el boleto dorado. Solo presentación. */
+
+.gift-voucher {
+  display: flex; flex-direction: column; gap: .5rem;
+  padding: .7rem; border-radius: .9rem; background: #1a1a1a; color: #f3f1e9;
+}
+.gift-voucher[hidden] { display: none; }
+.gift-voucher .visually-hidden {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+.gift-voucher :focus-visible { outline: 2px solid #ffdc78; outline-offset: 2px; }
+
+.gift-voucher-status { margin: 0; font-size: .86rem; font-weight: 650; color: #f3f1e9; }
+
+/* ---------- Tarjeta (480 px de diseño → unidades del contenedor) ---------- */
+.voucher-card {
+  container-type: inline-size;
+  width: 100%; max-width: 30rem; margin: 0 auto; box-sizing: border-box;
+}
+.voucher-card > * { --u: calc(100cqi / 480); }
+.voucher-card {
+  aspect-ratio: 1; padding: 7%;
+  display: flex; flex-direction: column; justify-content: space-between;
+  background: #000; color: #fff;
+  font-family: "Geist", "Avenir Next", "Helvetica Neue", system-ui, sans-serif;
+}
+.voucher-top {
+  display: flex; justify-content: space-between; gap: .5rem;
+  font-size: max(9px, calc(13 * var(--u))); letter-spacing: .14em; text-transform: uppercase; color: #8a8a8a;
+}
+.voucher-brand { display: flex; align-items: center; gap: calc(10 * var(--u)); color: #fff; }
+.voucher-brand img { width: auto; height: calc(26 * var(--u)); min-height: 16px; }
+.voucher-amount {
+  margin: 0; font-size: calc(150 * var(--u)); font-weight: 700; line-height: 1; letter-spacing: -.04em;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.voucher-amount small {
+  margin-left: .6em; font-size: .16em; font-weight: 500; letter-spacing: .1em; color: #8a8a8a;
+}
+.voucher-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: calc(18 * var(--u)); align-items: end;
+  padding-top: calc(18 * var(--u)); border-top: 1px solid #333;
+}
+.voucher-from {
+  margin: 0; min-width: 0; font-size: max(10.5px, calc(14 * var(--u))); line-height: 1.5; color: #bdbdbd;
+  overflow-wrap: anywhere;
+}
+.voucher-from b { color: #fff; font-weight: 500; }
+.voucher-note { display: block; }
+.voucher-note:empty { display: none; }
+.voucher-code { text-align: right; }
+.voucher-code span {
+  display: block; margin-bottom: calc(6 * var(--u));
+  font-size: max(8.5px, calc(10 * var(--u))); letter-spacing: .14em; text-transform: uppercase; color: #8a8a8a;
+}
+.voucher-code b {
+  display: inline-block; padding: calc(8 * var(--u)) calc(10 * var(--u)); border: 1px dashed #555;
+  font: 500 max(11px, calc(16 * var(--u))) ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: .08em; white-space: nowrap; color: #fff;
+  user-select: all; -webkit-user-select: all;
+}
+
+/* ---------- Aviso, acciones y estado ---------- */
+.gift-voucher-warning {
+  margin: 0; padding: .45rem .6rem; border-radius: .55rem; border: 1px solid #a68235; background: #3b3320;
+  color: #ffe9a8; font-size: .78rem; line-height: 1.35;
+}
+.gift-voucher-warning strong { color: #ffdc78; }
+.gift-voucher-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .4rem; }
+.gift-voucher-actions button, .gift-voucher-again { justify-content: center; white-space: nowrap; }
+.gift-voucher-feedback { margin: 0; min-height: 1.1em; font-size: .78rem; color: #a9d9a4; }
+.gift-voucher-feedback[data-tone="error"] { color: #ffb4a8; }
+.gift-voucher-feedback:empty { min-height: 0; }
+.gift-voucher-line { margin: 0; font-size: .78rem; line-height: 1.35; overflow-wrap: anywhere; }
+.gift-voucher-line[data-tone="warn"] { color: #ffdc78; }
+.gift-voucher-line:empty { display: none; }
+
+/* Panel nativo de Kubo: más compacto. */
+.native .gift-voucher { padding: .5rem; gap: .4rem; }
+.native .gift-voucher-actions button, .native .gift-voucher-again { padding: .34rem .5rem; font-size: .78rem; }
+.native .gift-voucher-warning { font-size: .72rem; padding: .36rem .5rem; }
+.native .gift-voucher-line, .native .gift-voucher-feedback { font-size: .72rem; }
+
+/* Formulario: pistas del modo voucher (dentro del boleto dorado). */
+.gift-checkout .gift-ticket #gift-voucher-hint { margin: 0; color: var(--ticket-ink-soft); font-size: .66rem; font-weight: 700; }
+.gift-checkout .gift-ticket #gift-voucher-hint[data-tone="warn"] { color: var(--ticket-note); }
+.gift-checkout .gift-ticket .gift-payment { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gift-checkout .gift-ticket .gift-payment .mode-switch-btn { white-space: normal; text-align: center; line-height: 1.1; }
+
+/* En el panel nativo el contenido se encoge para caber; con la tarjeta emitida, mejor desplazarse. */
+.native .panel-view:has(.gift-voucher:not([hidden])),
+.native .panel-view:has(.gift-voucher:not([hidden])) > .card,
+.native .checkout:has(.gift-voucher:not([hidden])) .gift-checkout { flex-shrink: 0; min-height: auto; }

@@ -1,15 +1,18 @@
 import QRCode from "qrcode";
 import {
-  chargeSchema, fundHandle, fundInput, giftCertificateInput, giftCertificateResponseSchema, moneySchema,
+  chargeSchema, fundHandle, fundInput, giftCertificateInput, giftCertificateResponseSchema, giftVoucherInput,
+  giftVoucherResponseSchema, moneySchema,
 } from "@refillmx/shared";
 import type { Charge } from "@refillmx/shared";
 import { playTone } from "./audio";
 import { icon } from "./icons";
 import { renderIssuedStub, renderTicketStub, ticketIcon } from "./gift-ticket";
+import { downloadVoucher, fillVoucher, handleLabel, renderVoucherStage, shortDate } from "./gift-voucher";
+import type { VoucherCard } from "./gift-voucher";
 
 export type CheckoutMode = "self" | "gift";
 export type GiftAmount = 10 | 20 | 50;
-type GiftPayment = "balance" | "qr";
+type GiftPayment = "balance" | "qr" | "voucher";
 
 export interface GiftCheckoutDeps {
   native: boolean;
@@ -65,12 +68,16 @@ export function renderGiftCheckout(native: boolean): string {
           <div class="mode-switch gift-payment" role="group" aria-label="Fuente de pago del regalo">
             <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Con mi saldo</button>
             <button id="gift-pay-qr" type="button" class="mode-switch-btn" aria-pressed="true">Con CoDi QR</button>
+            <button id="gift-pay-voucher" type="button" class="mode-switch-btn" aria-pressed="false">Voucher con código</button>
           </div>
           <div class="gift-inputs">
             <label id="gift-email-field" class="gift-field gift-field-email" for="gift-email" hidden>Correo del destinatario
               <input id="gift-email" name="recipient_email" type="email" maxlength="254" autocomplete="off" required disabled>
             </label>
-            <label class="gift-field gift-field-recipient" for="gift-recipient">Para (@handle)<span id="gift-handle-optional" hidden> · opcional</span>
+            <label id="gift-sender-field" class="gift-field gift-field-sender" for="gift-sender-name" hidden>Tu nombre (opcional)
+              <input id="gift-sender-name" name="sender_name" type="text" maxlength="60" autocomplete="name" disabled>
+            </label>
+            <label id="gift-recipient-field" class="gift-field gift-field-recipient" for="gift-recipient">Para (@handle)<span id="gift-handle-optional" hidden> · opcional</span>
               <input id="gift-recipient" name="recipient" type="text" maxlength="65" autocomplete="off" spellcheck="false"
                 placeholder="@dev-abc123" required>
             </label>
@@ -80,7 +87,8 @@ export function renderGiftCheckout(native: boolean): string {
             </label>
           </div>
           <p id="gift-certificate-note" class="subtle" hidden>Sin @handle, solo se emite el certificado.</p>
-          <button id="create-gift" class="primary" type="submit">${ticketIcon}<span id="gift-action">Generar QR de regalo · $20</span></button>
+          <p id="gift-voucher-hint" hidden></p>
+          <button id="create-gift" class="primary" type="submit" aria-describedby="gift-voucher-hint">${ticketIcon}<span id="gift-action">Generar QR de regalo · $20</span></button>
         </div>
       </div>
       <p class="subtle payment-note gift-legal">${icon.lock} Créditos de API prepagados no retirables en efectivo.</p>
@@ -114,6 +122,7 @@ export function renderGiftCheckout(native: boolean): string {
       </div>
       </div>
     </div>
+    ${renderVoucherStage()}
   </div>`;
 }
 
@@ -145,29 +154,163 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
   };
 
   const focusRecipient = () => {
-    if (!el("gift-compose")?.hidden) el(payment() === "balance" ? "gift-email" : "gift-recipient")?.focus();
+    if (!el("gift-compose")?.hidden) el(payment() === "qr" ? "gift-recipient" : "gift-email")?.focus();
   };
 
   const renderCompose = () => {
-    const fromBalance = payment() === "balance";
+    const mode = payment();
+    const fromBalance = mode === "balance";
+    const voucher = mode === "voucher";
     for (const button of document.querySelectorAll<HTMLButtonElement>("[data-gift-amount]")) {
       button.setAttribute("aria-pressed", String(Number(button.dataset.giftAmount) === giftAmount));
       button.disabled = submitting;
     }
     const balanceButton = el<HTMLButtonElement>("gift-pay-balance")!;
     const qrButton = el<HTMLButtonElement>("gift-pay-qr")!;
+    const voucherButton = el<HTMLButtonElement>("gift-pay-voucher")!;
     balanceButton.setAttribute("aria-pressed", String(fromBalance));
     balanceButton.disabled = submitting || (!fromBalance && !balanceAvailable());
-    qrButton.setAttribute("aria-pressed", String(!fromBalance));
+    qrButton.setAttribute("aria-pressed", String(mode === "qr"));
     qrButton.disabled = submitting;
-    el("gift-email-field")!.hidden = !fromBalance;
-    el<HTMLInputElement>("gift-email")!.disabled = !fromBalance;
+    voucherButton.setAttribute("aria-pressed", String(voucher));
+    voucherButton.disabled = submitting;
+    el("gift-email-field")!.hidden = mode === "qr";
+    el<HTMLInputElement>("gift-email")!.disabled = mode === "qr";
     el("gift-handle-optional")!.hidden = !fromBalance;
     el("gift-certificate-note")!.hidden = !fromBalance;
-    el<HTMLInputElement>("gift-recipient")!.required = !fromBalance;
-    el<HTMLButtonElement>("create-gift")!.disabled = submitting;
+    el("gift-recipient-field")!.hidden = voucher;
+    const recipientInput = el<HTMLInputElement>("gift-recipient")!;
+    recipientInput.required = mode === "qr";
+    recipientInput.disabled = voucher;
+    el("gift-sender-field")!.hidden = !voucher;
+    const senderInput = el<HTMLInputElement>("gift-sender-name")!;
+    senderInput.disabled = !voucher;
+    const handle = deps.senderHandle();
+    senderInput.placeholder = handle ? handleLabel(handle) : "Tu nombre";
+    el<HTMLInputElement>("gift-note-input")!.maxLength = voucher ? 140 : 100;
+    const hint = el("gift-voucher-hint")!;
+    const short = voucher && !balanceAvailable();
+    hint.hidden = !voucher;
+    hint.dataset.tone = short ? "warn" : "";
+    hint.textContent = !voucher ? "" : short
+      ? "Necesitas $" + giftAmount + " de saldo. Recarga y vuelve."
+      : "Sale de tu saldo. El código se muestra una sola vez.";
+    el<HTMLButtonElement>("create-gift")!.disabled = submitting || short;
     say("gift-ticket-value", "$" + giftAmount);
-    say("gift-action", (fromBalance ? "Enviar regalo · $" : "Generar QR de regalo · $") + giftAmount);
+    say("gift-action", (voucher ? "Emitir voucher · $" : fromBalance ? "Enviar regalo · $" : "Generar QR de regalo · $") + giftAmount);
+  };
+
+  /* ---------- Voucher con código ---------- */
+  let voucherCard: VoucherCard | null = null;
+  let voucherSaved = false;
+  let leaveArmed = false;
+  let copiedTimer: number | undefined;
+
+  const voucherFeedback = (text: string, tone: "ok" | "error" = "ok") => {
+    const target = el("gift-voucher-feedback");
+    if (!target) return;
+    target.dataset.tone = tone;
+    target.textContent = text;
+  };
+
+  const disarmLeave = () => {
+    leaveArmed = false;
+    say("voucher-again", "Regalar otro");
+  };
+
+  const hideVoucher = () => {
+    voucherCard = null;
+    voucherSaved = false;
+    disarmLeave();
+    voucherFeedback("");
+    if (copiedTimer !== undefined) window.clearTimeout(copiedTimer);
+    say("voucher-copy", "Copiar código");
+    say("voucher-code", "");
+    const stage = el("gift-voucher");
+    if (stage) stage.hidden = true;
+  };
+
+  const showVoucher = (result: ReturnType<typeof giftVoucherResponseSchema.parse>) => {
+    voucherCard = {
+      code: result.code,
+      amount: result.amount_mxn,
+      senderName: result.sender_name,
+      senderHandle: result.sender_handle,
+      note: result.note,
+      issuedAt: result.issued_at,
+    };
+    voucherSaved = false;
+    disarmLeave();
+    fillVoucher(voucherCard);
+    el("gift-compose")!.hidden = true;
+    el("gift-stage")!.hidden = true;
+    el("gift-voucher")!.hidden = false;
+    voucherFeedback("");
+    say("gift-voucher-status", "Voucher de " + deps.peso(result.amount_mxn) + " MXN emitido para " + result.recipient_email
+      + ". Se descontó de tu saldo.");
+    const email = el("gift-voucher-email")!;
+    email.dataset.tone = result.email_dispatched ? "" : "warn";
+    email.textContent = result.email_dispatched
+      ? "También enviamos la tarjeta a " + result.recipient_email + "."
+      : "No pudimos enviar el correo; comparte el código tú.";
+    say("gift-voucher-expiry", "Vence el " + shortDate(result.expires_at) + ". Si nadie lo canjea, el monto regresa a tu saldo.");
+    // La tarjeta completa a la vista; el foco queda listo en «Copiar código».
+    el("gift-voucher")!.scrollIntoView({ block: "start" });
+    el("voucher-copy")?.focus({ preventScroll: true });
+  };
+
+  const copyVoucher = async () => {
+    if (!voucherCard) return;
+    disarmLeave();
+    try {
+      await navigator.clipboard.writeText(voucherCard.code);
+      voucherSaved = true;
+      voucherFeedback("Código copiado: " + voucherCard.code + ".");
+      say("voucher-copy", "Copiado");
+      if (copiedTimer !== undefined) window.clearTimeout(copiedTimer);
+      copiedTimer = window.setTimeout(() => say("voucher-copy", "Copiar código"), 2000);
+    } catch {
+      const code = el("voucher-code");
+      const selection = window.getSelection();
+      if (code && selection) {
+        const range = document.createRange();
+        range.selectNodeContents(code);
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      voucherFeedback("No se pudo copiar. El código quedó seleccionado: cópialo con Cmd+C o Ctrl+C, o anótalo.", "error");
+    }
+  };
+
+  const saveVoucher = async () => {
+    if (!voucherCard) return;
+    disarmLeave();
+    const button = el<HTMLButtonElement>("voucher-download")!;
+    button.disabled = true;
+    try {
+      await downloadVoucher(voucherCard);
+      voucherSaved = true;
+      voucherFeedback("Tarjeta descargada como imagen PNG.");
+    } catch (error) {
+      voucherFeedback(deps.humanError(error) + " Copia el código mientras tanto.", "error");
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  const leaveVoucher = () => {
+    if (!voucherSaved && !leaveArmed) {
+      leaveArmed = true;
+      say("voucher-again", "Salir sin guardar");
+      voucherFeedback("Aún no copias ni descargas el código. Si sales, no podrás verlo otra vez.", "error");
+      return;
+    }
+    hideVoucher();
+    for (const id of ["gift-email", "gift-sender-name", "gift-note-input"]) el<HTMLInputElement>(id)!.value = "";
+    el("gift-compose")!.hidden = false;
+    clearError();
+    renderCompose();
+    focusRecipient();
   };
 
   const renderSent = (recipient: string, amount: string, detail: string, note: string, emailStatus = "") => {
@@ -203,6 +346,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     if (!compose || !stage) return;
 
     if (!next) {
+      if (el("gift-voucher")?.hidden === false) return;
       compose.hidden = false;
       stage.hidden = true;
       clearError();
@@ -351,6 +495,63 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     const rawNote = (noteInput?.value ?? "").trim();
     const revision = sessionRevision;
 
+    if (payment() === "voucher") {
+      const email = el<HTMLInputElement>("gift-email")!;
+      const senderInput = el<HTMLInputElement>("gift-sender-name")!;
+      if (!balanceAvailable()) {
+        renderCompose();
+        return;
+      }
+      const parsed = giftVoucherInput.safeParse({
+        recipient_email: email.value,
+        amount_mxn: giftAmount,
+        note: rawNote || undefined,
+        sender_name: senderInput.value.trim() || undefined,
+      });
+      if (!parsed.success) {
+        const field = parsed.error.issues[0]?.path[0];
+        say("gift-error", field === "recipient_email" ? "Escribe un correo válido."
+          : field === "sender_name" ? "Tu nombre admite hasta 60 caracteres."
+          : "La dedicatoria admite hasta 140 caracteres.");
+        (field === "recipient_email" ? email : field === "sender_name" ? senderInput : noteInput)?.focus();
+        return;
+      }
+
+      submitting = true;
+      clearError();
+      renderCompose();
+      try {
+        const response = await fetch(deps.endpoint("/v1/gifts/vouchers"), {
+          method: "POST",
+          headers: deps.authenticatedHeaders(),
+          body: JSON.stringify(parsed.data),
+        });
+        if (response.status === 402) {
+          const data = await response.json().catch(() => null);
+          if (revision !== sessionRevision) return;
+          const balance = moneySchema.safeParse(data?.error?.balance_mxn);
+          if (balance.success) deps.onBalanceChange(balance.data);
+          say("gift-error", data?.error?.message ?? "Saldo disponible insuficiente para emitir este voucher.");
+          return;
+        }
+        if (response.status === 429) throw new Error("Llegaste al límite de vouchers por hora. Intenta más tarde.");
+        const result = giftVoucherResponseSchema.parse(await deps.reply(response));
+        if (revision !== sessionRevision) return;
+        deps.onBalanceChange(result.balance_mxn);
+        deps.addActivity("Voucher emitido para " + result.recipient_email, deps.peso(result.amount_mxn));
+        playTone("ping");
+        showVoucher(result);
+      } catch (error) {
+        if (revision === sessionRevision) say("gift-error", deps.humanError(error));
+      } finally {
+        if (revision === sessionRevision) {
+          submitting = false;
+          renderCompose();
+        }
+      }
+      return;
+    }
+
     if (payment() === "balance") {
       const email = el<HTMLInputElement>("gift-email")!;
       const parsed = giftCertificateInput.safeParse({
@@ -479,6 +680,10 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
   };
   el("gift-pay-balance")?.addEventListener("click", () => choosePayment("balance"));
   el("gift-pay-qr")?.addEventListener("click", () => choosePayment("qr"));
+  el("gift-pay-voucher")?.addEventListener("click", () => choosePayment("voucher"));
+  el("voucher-copy")?.addEventListener("click", () => void copyVoucher());
+  el("voucher-download")?.addEventListener("click", () => void saveVoucher());
+  el("voucher-again")?.addEventListener("click", leaveVoucher);
   el("gift-use-qr")?.addEventListener("click", () => {
     choosePayment("qr");
     focusRecipient();
@@ -514,6 +719,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
       submitting = false;
       preference = undefined;
       stopTimers();
+      hideVoucher();
       void renderStage(null);
       el<HTMLFormElement>("gift-compose")?.reset();
       renderCompose();
