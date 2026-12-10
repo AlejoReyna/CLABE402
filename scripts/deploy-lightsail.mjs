@@ -7,10 +7,12 @@ const serviceName = "refillmx";
 const defaultModelId = "Qwen/Qwen3.6-35B-A3B-FP8";
 const [region, image] = process.argv.slice(2);
 const secretNames = ["PEY_API_KEY", "PEY_WEBHOOK_SECRET", "DATABASE_URL", "UPSTREAM_LLM_API_KEY"];
+// Optional secrets are passed through when set, and kept out of the aws CLI environment like the required ones.
+const optionalSecretNames = ["ADMIN_TOKEN"];
 
 function aws(args) {
   const env = { ...process.env, AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off" };
-  for (const name of secretNames) delete env[name];
+  for (const name of [...secretNames, ...optionalSecretNames]) delete env[name];
   const result = spawnSync("aws", args, { encoding: "utf8", env, timeout: 60_000 });
   if (result.status !== 0) {
     const code = result.stderr?.match(/An error occurred \(([A-Za-z0-9_]+)\)/)?.[1];
@@ -50,7 +52,12 @@ async function deploy() {
   if (!service || !["READY", "RUNNING"].includes(service.state)) {
     throw new Error("El servicio refillmx todavía no admite un despliegue.");
   }
-  const publicOrigin = new URL(service.url).origin;
+  // PUBLIC_ORIGIN (a GitHub variable) is the custom domain once one is attached; otherwise the Lightsail URL.
+  const customOrigin = process.env.PUBLIC_ORIGIN?.trim();
+  if (customOrigin && !customOrigin.startsWith("https://")) throw new Error("PUBLIC_ORIGIN debe ser una URL HTTPS.");
+  const publicOrigin = customOrigin ? new URL(customOrigin).origin : new URL(service.url).origin;
+  const inviteRequired = process.env.INVITE_REQUIRED?.trim() || "0";
+  if (!["0", "1"].includes(inviteRequired)) throw new Error("INVITE_REQUIRED debe ser 0 o 1.");
 
   try {
     const response = await fetch(upstreamUrl + "/models", {
@@ -79,6 +86,7 @@ async function deploy() {
     UPSTREAM_MODEL_ID: upstreamModelId,
     UPSTREAM_TIMEOUT_MS: String(timeoutMs),
     MAX_COMPLETION_TOKENS: String(maxTokens),
+    INVITE_REQUIRED: inviteRequired,
     ...(bankAccountId ? { PEY_BANK_ACCOUNT_ID: bankAccountId } : {}),
   });
   for (const name of [
@@ -87,6 +95,7 @@ async function deploy() {
     "UPSTREAM_SECONDARY_MODEL_ID", "UPSTREAM_SECONDARY_PUBLIC_ID",
     "UPSTREAM_SECONDARY_INPUT_USD", "UPSTREAM_SECONDARY_OUTPUT_USD",
     "GPU_INSTANCE_ID", "GPU_AWS_REGION", "GPU_AWS_ACCESS_KEY_ID", "GPU_AWS_SECRET_ACCESS_KEY",
+    ...optionalSecretNames,
   ]) {
     if (process.env[name]) environment[name] = process.env[name];
   }

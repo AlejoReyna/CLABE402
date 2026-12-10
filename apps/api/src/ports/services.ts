@@ -25,7 +25,7 @@ export interface UsageLedger {
 
 export interface ChargeStore {
   prepare(account: string, amount: bigint, method: Charge["method"],
-    phoneDigest?: string, fund?: FundDetails): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
+    phoneDigest?: string, fund?: FundDetails, voucherFund?: boolean): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
   getCharge(id: string): Promise<Charge | null>;
   completeCharge(charge: Charge, provider: Awaited<ReturnType<PaymentProvider["create"]>>): Promise<Charge>;
   markChargeFailed(id: string): Promise<void>;
@@ -78,4 +78,4 @@ export interface GiftLedger {
 
 export type VoucherRedeemResult =
   | { ok: true; api_key: string; handle: string; balance: bigint }
-  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" };
+  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" };

@@ -1,0 +1,96 @@
+import type { MiddlewareHandler } from "hono";
+import { getCookie } from "hono/cookie";
+import { apiError } from "../application/chat.js";
+
+export const gateCookie = "c402";
+const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt"]);
+const CACHE_MS = 30_000;
+
+/**
+ * Hides the whole site behind a redeemed voucher. A request passes with a valid API key, sent either as the
+ * HttpOnly cookie that voucher redemption sets (pages and the web UI) or as a Bearer header on /v1/* (CLI).
+ * Keys are checked against the database, so revoking a key closes access. Payment webhooks, the health check
+ * and the redeem route stay open: Pey and Lightsail need them, and redeeming is how a guest gets in.
+ */
+export function inviteGate(authenticate: (key: string) => Promise<string | undefined>): MiddlewareHandler {
+  const valid = new Map<string, number>();
+  async function check(key: string | undefined) {
+    if (!key || !/^sk-refill-[\w-]{43}$/.test(key)) return false;
+    const until = valid.get(key);
+    if (until && until > Date.now()) return true;
+    if (!await authenticate(key)) { valid.delete(key); return false; }
+    if (valid.size > 1000) valid.clear();
+    valid.set(key, Date.now() + CACHE_MS);
+    return true;
+  }
+  return async (c, next) => {
+    c.header("X-Robots-Tag", "noindex, nofollow");
+    const path = c.req.path;
+    if (openPaths.has(path) || path.startsWith("/v1/admin/") || c.req.method === "OPTIONS") return next();
+    if (path.startsWith("/v1/")) {
+      const bearer = /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+      if (await check(bearer) || await check(getCookie(c, gateCookie))) return next();
+      return apiError(401, "invite_required", "Necesitas un voucher de invitado para entrar.");
+    }
+    if (await check(getCookie(c, gateCookie))) return next();
+    if (c.req.method !== "GET") return apiError(401, "invite_required", "Necesitas un voucher de invitado para entrar.");
+    c.header("Cache-Control", "no-store");
+    return c.html(gatePage, 401);
+  };
+}
+
+export const robotsTxt = "User-agent: *\nDisallow: /\n";
+
+// The web UI (apps/ui/src/main.ts) and the chat (apps/chat/src/api.ts) keep their API key in localStorage under
+// these names, so a redeemed voucher becomes the account both open with.
+const gatePage = `<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Clabe402</title>
+<style>
+  :root{color-scheme:dark}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b0d10;color:#e8ebef;font:16px/1.5 system-ui,sans-serif}
+  main{width:min(92vw,380px)}
+  h1{font-size:1.6rem;margin:0 0 .25rem}
+  p{color:#9aa4b2;margin:.25rem 0 1.25rem}
+  input,button{width:100%;box-sizing:border-box;padding:.8rem 1rem;border-radius:10px;font:inherit}
+  input{background:#14181d;border:1px solid #2a313a;color:inherit;letter-spacing:.06em;text-transform:uppercase}
+  button{margin-top:.75rem;border:0;background:#e8b84a;color:#17120a;font-weight:600;cursor:pointer}
+  button:disabled{opacity:.6;cursor:wait}
+  #msg{min-height:1.4em;margin-top:.75rem;color:#ff8f8f;font-size:.9rem}
+</style></head>
+<body><main>
+  <h1>Clabe402</h1>
+  <p>Acceso solo con voucher de invitado.</p>
+  <form id="f" autocomplete="off">
+    <input id="code" placeholder="RFL-XXXX-XXXX-XXXX" maxlength="40" spellcheck="false" autofocus required>
+    <button id="go">Entrar</button>
+    <div id="msg" role="alert"></div>
+  </form>
+</main>
+<script>
+  const code = document.getElementById("code"), msg = document.getElementById("msg"), go = document.getElementById("go");
+  const hash = decodeURIComponent(location.hash.slice(1));
+  if (/^[A-Za-z0-9-]{8,40}$/.test(hash)) code.value = hash;
+  document.getElementById("f").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    go.disabled = true; msg.textContent = "";
+    try {
+      const response = await fetch("/v1/vouchers/redeem", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code.value }),
+      });
+      const body = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(body.error?.message ?? "No se pudo canjear el código.");
+      try {
+        localStorage.setItem("refillmx-key", body.api_key);
+        localStorage.setItem("rfl.k", body.api_key);
+        localStorage.setItem("rfl.voucher", body.api_key.slice(-12));
+      } catch {}
+      location.replace("/");
+    } catch (error) {
+      msg.textContent = error.message;
+      go.disabled = false;
+    }
+  });
+</script></body></html>`;
