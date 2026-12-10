@@ -49,6 +49,27 @@ export const giftCertificateResponseSchema = z.object({
   email_dispatched: z.boolean(),
 });
 export type GiftCertificateResponse = z.infer<typeof giftCertificateResponseSchema>;
+export const giftVoucherInput = z.object({
+  recipient_email: z.string().trim().email().max(254),
+  amount_mxn: fundAmount,
+  note: supporterText,
+  sender_name: z.string().trim().max(60).optional(),
+}).strict();
+export type GiftVoucherInput = z.infer<typeof giftVoucherInput>;
+export const giftVoucherResponseSchema = z.object({
+  gift_id: z.string().uuid(),
+  code: z.string().regex(/^CLBE-[0-9A-Z]{4}-[0-9A-Z]{4}$/),
+  amount_mxn: moneySchema,
+  balance_mxn: moneySchema,
+  recipient_email: z.string().email(),
+  sender_handle: z.string(),
+  sender_name: z.string().optional(),
+  note: z.string().optional(),
+  issued_at: z.string(),
+  expires_at: z.string(),
+  email_dispatched: z.boolean(),
+});
+export type GiftVoucherResponse = z.infer<typeof giftVoucherResponseSchema>;
 export const routingModeSchema = z.enum(["manual", "auto_saver"]);
 export const routingInput = z.object({ routing_mode: routingModeSchema }).strict();
 export type RoutingMode = z.infer<typeof routingModeSchema>;

@@ -1,5 +1,5 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
-import { renderGiftEmail, validateEvent } from "./template.mjs";
+import { renderEmailByTemplate, validateEvent } from "./template.mjs";
 
 const REGION = process.env.AWS_REGION || "us-east-2";
 const FROM_EMAIL = process.env.SES_FROM_EMAIL || "";
@@ -13,7 +13,7 @@ export async function handler(event) {
   }
 
   const gift = validateEvent(event, DEFAULT_APP_URL);
-  const email = renderGiftEmail(gift);
+  const email = renderEmailByTemplate(gift);
 
   const response = await ses.send(
     new SendEmailCommand({
