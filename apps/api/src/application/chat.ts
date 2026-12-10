@@ -7,6 +7,7 @@ import {
   buildResponseObject, newResponseId,
   type ResponseFunctionCallItem, type ResponseMessageItem, type ResponseOutputItem,
 } from "../domain/responses.js";
+import { newMessageId, stopReason, toolInput } from "../domain/messages.js";
 import type { catalog } from "../domain/catalog.js";
 import type { ChatRequest, LlmProvider, UsageLedger } from "../ports/services.js";
 
@@ -528,6 +529,168 @@ export class ChatGateway {
                 error: { code, message: "No se pudo completar la respuesta." },
               }),
             });
+          }
+        } finally {
+          if (!disconnected) {
+            try {
+              controller.close();
+            } catch {
+              disconnect();
+            }
+          }
+        }
+      },
+      cancel: disconnect,
+    });
+    return new Response(stream, { headers: sseHeaders });
+  }
+
+  /** Anthropic Messages (Claude Code). Same reservation and billing as /responses; see domain/messages.ts. */
+  async runMessages(account: string, model: Model, input: ChatRequest, options: ResponsesOptions = {}) {
+    return this.execute(account, model, input, options, {
+      suggestCharge: options.suggestCharge,
+      format402: (balance, required, charge) => {
+        const summary = `Saldo insuficiente en Clabe402 (disponible: $${money(balance)} MXN, requerido: $${money(required)} MXN).`;
+        return `${summary} Recarga con: !clabe402 recargar` + (charge?.payment_url ? ` (o en ${charge.payment_url})` : "");
+      },
+    }, async ({ response, model: resolved, promptBudget, upstreamAbort, settle, release }) => {
+      if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+        return this.streamMessages(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release);
+      }
+      if (input.stream) {
+        upstreamAbort.abort();
+        throw new Error("Expected an upstream stream");
+      }
+      const body = providerReply.parse(await response.json());
+      await settle(body.usage);
+      const raw = body.choices[0] as { finish_reason?: string } | undefined;
+      const parsed = providerChoice.safeParse(raw);
+      const message = parsed.success ? parsed.data.message : undefined;
+      const calls = message?.tool_calls ?? [];
+      const content = [
+        ...(message?.content || calls.length === 0 ? [{ type: "text", text: message?.content ?? "" }] : []),
+        ...calls.map((call) => ({ type: "tool_use", id: call.id, name: call.function.name, input: toolInput(call.function.arguments) })),
+      ];
+      return Response.json({
+        id: newMessageId(), type: "message", role: "assistant", model: resolved.public.id, content,
+        stop_reason: stopReason(raw?.finish_reason, calls.length > 0), stop_sequence: null,
+        usage: { input_tokens: body.usage.prompt_tokens, output_tokens: body.usage.completion_tokens },
+      });
+    });
+  }
+
+  private streamMessages(body: ReadableStream<Uint8Array>, model: string, promptBudget: number,
+    upstreamAbort: AbortController, settle: (usage: Usage) => Promise<void>, release: () => Promise<void>) {
+    const encoder = new TextEncoder();
+    let disconnected = false;
+    const disconnect = () => {
+      disconnected = true;
+      upstreamAbort.abort();
+    };
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const emit = (type: string, payload: Record<string, unknown>) => {
+          if (disconnected) return false;
+          try {
+            controller.enqueue(encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ type, ...payload })}\n\n`));
+            return true;
+          } catch {
+            disconnect();
+            return false;
+          }
+        };
+        let nextIndex = 0;
+        let textIndex: number | undefined;
+        // Tool arguments are buffered and sent whole at the end: a model can emit invalid JSON, and Claude Code
+        // rejects a tool_use whose input does not parse.
+        const tools = new Map<number, { index: number; id: string; name: string; arguments: string }>();
+        const closeText = () => {
+          if (textIndex === undefined) return true;
+          const index = textIndex;
+          textIndex = undefined;
+          return emit("content_block_stop", { index });
+        };
+        let usage: Usage | undefined;
+        let finish: string | undefined;
+        let streamedChars = 0;
+        let deliveredOutput = false;
+        let done = false;
+        let interruption: unknown;
+
+        if (emit("message_start", { message: {
+          id: newMessageId(), type: "message", role: "assistant", model, content: [],
+          stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 },
+        } })) {
+          try {
+            for await (const frame of readSse(body)) {
+              if (disconnected) break;
+              if (frame.data === "[DONE]") {
+                done = true;
+                break;
+              }
+              const chunk = streamChunk.parse(JSON.parse(frame.data));
+              if (chunk.usage) usage = chunk.usage;
+              for (const choice of chunk.choices) {
+                const reason = (choice as { finish_reason?: string | null }).finish_reason;
+                if (reason) finish = reason;
+                const parsed = streamChoice.safeParse(choice);
+                if (!parsed.success) continue;
+                const { delta } = parsed.data;
+                streamedChars += countDeltaChars(delta);
+                if (streamedChars > 0 || delta.tool_calls?.length) deliveredOutput = true;
+                const text = delta.content || delta.refusal;
+                if (text) {
+                  if (textIndex === undefined) {
+                    textIndex = nextIndex++;
+                    if (!emit("content_block_start", { index: textIndex, content_block: { type: "text", text: "" } })) break;
+                  }
+                  if (!emit("content_block_delta", { index: textIndex, delta: { type: "text_delta", text } })) break;
+                }
+                for (const call of delta.tool_calls ?? []) {
+                  if (!closeText()) break;
+                  const key = call.index ?? 0;
+                  let state = tools.get(key);
+                  if (!state) {
+                    state = { index: nextIndex++, id: call.id || "toolu_" + randomUUID().replaceAll("-", ""), name: "", arguments: "" };
+                    tools.set(key, state);
+                  }
+                  if (call.function?.name) state.name += call.function.name;
+                  if (call.function?.arguments) state.arguments += call.function.arguments;
+                }
+              }
+            }
+            if (done && !disconnected) {
+              if (textIndex === undefined && tools.size === 0) {
+                textIndex = nextIndex++;
+                emit("content_block_start", { index: textIndex, content_block: { type: "text", text: "" } });
+              }
+              closeText();
+              for (const state of [...tools.values()].sort((a, b) => a.index - b.index)) {
+                if (!emit("content_block_start", { index: state.index,
+                  content_block: { type: "tool_use", id: state.id, name: state.name, input: {} } })) break;
+                if (!emit("content_block_delta", { index: state.index,
+                  delta: { type: "input_json_delta", partial_json: JSON.stringify(toolInput(state.arguments)) } })) break;
+                if (!emit("content_block_stop", { index: state.index })) break;
+              }
+            }
+          } catch (error) {
+            interruption = error;
+          }
+        }
+
+        const settlement = await settleStreamUsage({
+          usage, deliveredOutput, done, promptBudget, streamedChars, settle, release,
+        });
+        try {
+          if (done && settlement.settled) {
+            emit("message_delta", {
+              delta: { stop_reason: stopReason(finish, tools.size > 0), stop_sequence: null },
+              usage: { input_tokens: settlement.usage?.prompt_tokens ?? 0, output_tokens: settlement.usage?.completion_tokens ?? 0 },
+            });
+            emit("message_stop", {});
+          } else {
+            emit("error", { error: { type: timeout(interruption) ? "overloaded_error" : "api_error",
+              message: "No se pudo completar la respuesta." } });
           }
         } finally {
           if (!disconnected) {

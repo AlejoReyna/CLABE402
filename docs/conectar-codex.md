@@ -27,16 +27,21 @@ wire_api = "responses"
 
 ### Opción B: perfil dedicado (sin cambiar tu proveedor principal)
 
-```toml
-[profiles.refillmx]
-model = "qwen3.6-35b-a3b"
-model_provider = "refillmx"
+Desde Codex 0.134 un perfil es un archivo propio, `~/.codex/<nombre>.config.toml`, que se pone encima de `config.toml` al correr `codex -p <nombre>`. Las tablas `[profiles.<nombre>]` dentro de `config.toml` ya no se leen. `clabe402 login` escribe este archivo por ti (`~/.codex/clabe402.config.toml`):
 
-[model_providers.refillmx]
+```toml
+model = "qwen3.6-35b-a3b"
+model_provider = "clabe402"
+model_context_window = 16384
+model_auto_compact_token_limit = 12288
+
+[model_providers.clabe402]
 name = "Clabe402"
 base_url = "https://refillmx.app/v1"
-env_key = "REFILLMX_API_KEY"
+env_key = "CLABE402_API_KEY"
 wire_api = "responses"
+stream_idle_timeout_ms = 600000
+request_max_retries = 2
 ```
 
 Puedes consultar los modelos disponibles del catálogo en `GET https://refillmx.app/v1/models` (por defecto `qwen3.6-35b-a3b`).
@@ -64,7 +69,7 @@ codex exec "Explica este repositorio"
 Con la **Opción B** (perfil dedicado):
 
 ```sh
-codex -p refillmx
+CLABE402_API_KEY=sk-refill-… codex -p clabe402
 ```
 
 Para validar tu configuración de forma estricta puedes pasar `--strict-config`.
@@ -72,3 +77,13 @@ Para validar tu configuración de forma estricta puedes pasar `--strict-config`.
 ## Qué ocurre si te quedas sin saldo (HTTP 402)
 
 Si tu cuenta no cubre la reserva mínima de la solicitud, el gateway responde `402 Payment Required` en formato de error de OpenAI incluyendo el enlace de pago CoDi en el mensaje (por ejemplo `https://refillmx.app/pay/<id>`). Abre el enlace o autoriza el cobro en Kubo y vuelve a enviar tu mensaje con la misma `REFILLMX_API_KEY`.
+
+## Cuando se te acaba el uso de ChatGPT: recarga desde Codex y sigue
+
+La CLI `clabe402` (`apps/cli`) une las piezas sin salir de la terminal:
+
+1. Dentro de Codex escribe `!clabe402 recargar` (el `!` corre un comando local). Se crea el cobro CoDi: push a tu banco si guardaste tu teléfono (`clabe402 login --phone 55XXXXXXXX`), o QR. Dentro de Codex el QR se abre como imagen porque Codex solo muestra las últimas líneas de un `!`.
+2. Pagas. El webhook de Pey acredita el saldo y el gateway prende la GPU en ese momento (arranque de ~2.5 min).
+3. Sal de Codex y corre `clabe402 seguir`: espera a que la GPU esté lista y abre `codex resume <sesión> -p clabe402` con tu llave, pidiéndole que siga con la tarea. Codex no cambia de proveedor a media sesión, por eso se reabre.
+
+Si la sesión no cabe en la ventana de la GPU (16k tokens; Codex manda ~8k de instrucciones propias en cada pedido), `seguir` abre una sesión nueva con un resumen de la tarea sacado del historial local de Codex (`~/.codex/sessions`): pedidos, últimos comandos y último mensaje. El razonamiento interno del modelo anterior no se pasa porque viene cifrado.
