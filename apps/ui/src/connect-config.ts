@@ -1,5 +1,5 @@
 /**
- * Ready-to-use RefillMX settings for coding apps that speak OpenAI Chat Completions.
+ * Ready-to-use Clabe402 settings for coding apps that speak OpenAI Chat Completions.
  *
  * Pure functions only (no DOM, no Tauri) so they can be unit-tested and reused by the
  * Conectar tab. Every field name here was checked against each client's current docs;
@@ -84,7 +84,7 @@ export function kimiBlock(ctx: ConnectContext): string {
 function opencodeProvider(ctx: ConnectContext, apiKey: string) {
   return {
     npm: "@ai-sdk/openai-compatible",
-    name: "RefillMX",
+    name: "Clabe402",
     options: { baseURL: ctx.baseUrl, apiKey },
     models: {
       [ctx.model]: { name: ctx.modelLabel, limit: { context: ctx.context, output: ctx.maxOutput } },
@@ -94,7 +94,7 @@ function opencodeProvider(ctx: ConnectContext, apiKey: string) {
 
 export function continueModelYaml(ctx: ConnectContext, apiKey: string, indent = ""): string {
   return [
-    `- name: ${yamlString(ctx.modelLabel + " · RefillMX")}`,
+    `- name: ${yamlString(ctx.modelLabel + " · Clabe402")}`,
     `  provider: openai`,
     `  model: ${yamlString(ctx.model)}`,
     `  apiBase: ${yamlString(ctx.baseUrl)}`,
@@ -130,7 +130,7 @@ export function copyText(id: ClientId, ctx: ConnectContext): string {
               api_url: ctx.baseUrl,
               available_models: [{
                 name: ctx.model,
-                display_name: ctx.modelLabel + " · RefillMX",
+                display_name: ctx.modelLabel + " · Clabe402",
                 max_tokens: ctx.context,
                 max_output_tokens: ctx.maxOutput,
                 capabilities: {
@@ -252,7 +252,7 @@ export function mergeOpencode(existing: string | null, ctx: ConnectContext): str
 export function mergeContinue(existing: string | null, ctx: ConnectContext): string {
   const body = [
     MARK_START,
-    "name: RefillMX",
+    "name: Clabe402",
     "version: 0.0.1",
     "schema: v1",
     "models:",

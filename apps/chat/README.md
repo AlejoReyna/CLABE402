@@ -1,4 +1,4 @@
-# Chat web (RefillMX)
+# Chat web (Clabe402)
 
 Chat para gente no técnica y devs, en celular y escritorio. Página estática: solo habla con el gateway.
 
