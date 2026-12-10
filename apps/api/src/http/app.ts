@@ -177,6 +177,18 @@ export function createApp({
     return c.json({ api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance) }, 201);
   });
 
+  // Sign in with an existing account key (e.g. a test account made in /admin/): the gate already checked the
+  // Bearer key against the database, so this only turns it into the same HttpOnly cookie a voucher gives.
+  app.post("/v1/gate/session", async (c) => {
+    if (!await store.rate("gate-key:ip:" + clientIp(c), 20, 3600)) return limit();
+    const key = /^Bearer (sk-refill-[\w-]{43})$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+    if (!key || !await store.authenticate(key)) return apiError(401, "invalid_api_key", "Esa clave no es válida.");
+    if (inviteRequired) {
+      setCookie(c, gateCookie, key, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400 });
+    }
+    return c.body(null, 204);
+  });
+
   // Admin Console API (/v1/admin/*): timing-safe ADMIN_API_KEY, 404 when unconfigured.
   // Includes the legacy paid-voucher mint (POST /vouchers with method) and charge lookup.
   app.route("/v1/admin", createAdminRouter({
