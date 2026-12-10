@@ -18,6 +18,6 @@ clabe402 seguir --claude                  # lo mismo con Claude Code (claude --r
 | `login` | `GET /v1/account/balance` (valida la llave), `POST /v1/vouchers/redeem` con `--voucher`; escribe `~/.config/clabe402/config.json` (600) y `~/.codex/clabe402.config.toml` |
 | `recargar` | `POST /v1/charges/codi` (qr o push) y espera `CHARGE_PAID` en `GET /v1/events`. El webhook de Pey prende la GPU |
 | `gpu` | `POST /v1/warmup` cada 7 s hasta `status: ready` con `checked_at` posterior al inicio |
-| `seguir` | `gpu`, luego `codex resume <id> -p clabe402 "sigue…"` o una sesión nueva con resumen si el historial no cabe en 16k tokens. Con `--claude` hace lo mismo con Claude Code; ver docs/plan-claude-code.md |
+| `seguir` | `gpu`, luego `codex fork <id> -p clabe402 "sigue…"` (sesión de ChatGPT; `resume` si ya era de clabe402) o una sesión nueva con resumen si el historial no cabe en 16k tokens. Con `--claude` hace lo mismo con Claude Code; ver docs/plan-claude-code.md |
 
 Variables: `CLABE402_URL`, `CLABE402_API_KEY`, `CLABE402_PHONE`, `CLABE402_CODEX_BIN`, `CLABE402_NO_OPEN`, `CODEX_HOME`.

@@ -272,8 +272,12 @@ async function cmdContinue(flags: Map<string, string | true>) {
   }
   const { estimated, fits } = fitsWindow(session, settings.context_window);
   if ((fits && !flags.has("resumen")) || flags.has("resume")) {
-    say(gold("● ") + `Retomando tu sesión de Codex ${dim(session.id.slice(0, 8))} con Clabe402 ${dim(`(~${estimated} tokens de historial)`)}`);
-    process.exit(await launchCodex(["resume", session.id, "-p", PROFILE, prompt], key));
+    // Codex refuses to resume a thread under another provider ("Cannot change this thread's model provider"),
+    // so a ChatGPT session is forked: same history, new thread on clabe402.
+    const sameProvider = !session.provider || session.provider === PROFILE;
+    say(gold("● ") + `${sameProvider ? "Retomando" : "Continuando"} tu sesión de Codex ${dim(session.id.slice(0, 8))} con Clabe402 ${dim(`(~${estimated} tokens de historial)`)}`);
+    if (!sameProvider) say(dim(`  Era de ${session.provider}; Codex no deja cambiarla de proveedor, así que la copio (codex fork) con todo su historial.`));
+    process.exit(await launchCodex([sameProvider ? "resume" : "fork", session.id, "-p", PROFILE, prompt], key));
   }
   say(gold("● ") + (flags.has("resumen") ? `Sesión ${dim(session.id.slice(0, 8))}: la paso como resumen, como pediste.`
     : `Tu sesión ${dim(session.id.slice(0, 8))} tiene ~${estimated} tokens y no cabe en la ventana de la GPU.`));

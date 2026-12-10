@@ -84,6 +84,6 @@ La CLI `clabe402` (`apps/cli`) une las piezas sin salir de la terminal:
 
 1. Dentro de Codex escribe `!clabe402 recargar` (el `!` corre un comando local). Se crea el cobro CoDi: push a tu banco si guardaste tu teléfono (`clabe402 login --phone 55XXXXXXXX`), o QR. Dentro de Codex el QR se abre como imagen porque Codex solo muestra las últimas líneas de un `!`.
 2. Pagas. El webhook de Pey acredita el saldo y el gateway prende la GPU en ese momento (arranque de ~2.5 min).
-3. Sal de Codex y corre `clabe402 seguir`: espera a que la GPU esté lista y abre `codex resume <sesión> -p clabe402` con tu llave, pidiéndole que siga con la tarea. Codex no cambia de proveedor a media sesión, por eso se reabre.
+3. Sal de Codex y corre `clabe402 seguir`: espera a que la GPU esté lista y abre tu última sesión con el perfil clabe402, pidiéndole que siga con la tarea. Codex no deja cambiar de proveedor a media sesión (`/model` sólo cambia de modelo dentro del mismo proveedor) ni al retomar ("Cannot change this thread's model provider"), así que si la sesión era de ChatGPT corre `codex fork <sesión> -p clabe402`: una copia con todo el historial. Si ya era de clabe402, `codex resume`.
 
 Si la sesión no cabe en la ventana de la GPU (16k tokens; Codex manda ~8k de instrucciones propias en cada pedido), `seguir` abre una sesión nueva con un resumen de la tarea sacado del historial local de Codex (`~/.codex/sessions`): pedidos, últimos comandos y último mensaje. El razonamiento interno del modelo anterior no se pasa porque viene cifrado.
