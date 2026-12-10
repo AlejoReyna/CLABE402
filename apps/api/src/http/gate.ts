@@ -5,6 +5,7 @@ import { apiError } from "../application/chat.js";
 export const gateCookie = "c402";
 const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt"]);
 const CACHE_MS = 30_000;
+const publicPages = /^\/(?:$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$)/;
 
 /**
  * Hides the whole site behind a redeemed voucher. A request passes with a valid API key, sent either as the
@@ -29,6 +30,9 @@ export function inviteGate(authenticate: (key: string) => Promise<string | undef
     // The Admin Console (/admin/ pages and /v1/admin/*) skips the voucher gate: its API checks ADMIN_API_KEY itself.
     if (openPaths.has(path) || path.startsWith("/v1/admin/") || path === "/admin" || path.startsWith("/admin/")
       || c.req.method === "OPTIONS") return next();
+    // The home page and its static files are public so anyone can see the hero. Everything under /v1/ (warmup,
+    // models, demo sessions, chat, charges) stays behind the voucher, so a visitor without one spends nothing.
+    if ((c.req.method === "GET" || c.req.method === "HEAD") && publicPages.test(path)) return next();
     if (path.startsWith("/v1/")) {
       const bearer = /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
       if (await check(bearer) || await check(getCookie(c, gateCookie))) return next();
