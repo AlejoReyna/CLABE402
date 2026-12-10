@@ -92,3 +92,13 @@
 .native .panel-view:has(.gift-voucher:not([hidden])),
 .native .panel-view:has(.gift-voucher:not([hidden])) > .card,
 .native .checkout:has(.gift-voucher:not([hidden])) .gift-checkout { flex-shrink: 0; min-height: auto; }
+
+/* Panel nativo (396×560, sin scroll): con tres formas de pago el boleto se compacta para seguir cabiendo. */
+.native .gift-checkout .gift-ticket-stub { padding: .38rem .9rem .2rem; }
+.native .gift-checkout .gift-ticket-cta { margin-top: .12rem; }
+.native .gift-checkout .gift-ticket-body { gap: .26rem; padding: .36rem .8rem .5rem; }
+.native .gift-checkout .gift-ticket .gift-amounts button { padding: .14rem .15rem; }
+.native .gift-checkout .gift-ticket .gift-payment { padding: .12rem; }
+.native .gift-checkout .gift-ticket .gift-payment .mode-switch-btn { padding: .14rem .3rem; font-size: .72rem; line-height: 1.05; }
+.native .gift-checkout .gift-ticket .gift-field input { margin-top: .1rem; padding: .26rem .5rem; }
+.native .gift-checkout .gift-ticket #create-gift.primary { padding: .4rem .65rem; }
