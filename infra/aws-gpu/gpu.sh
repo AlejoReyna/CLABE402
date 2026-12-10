@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# RefillMX · GPU propia en AWS (EC2 g6e.xlarge, NVIDIA L40S 48 GB) sirviendo vLLM.
+# Clabe402 · GPU propia en AWS (EC2 g6e.xlarge, NVIDIA L40S 48 GB) sirviendo vLLM.
 #
 #   ./infra/aws-gpu/gpu.sh crear              # una sola vez: rol, firewall, IP fija, instancia
 #   ./infra/aws-gpu/gpu.sh prender            # enciende y espera a que el modelo responda
@@ -111,7 +111,7 @@ cmd_crear() {
   vpc=$(aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text)
   sg=$(aws ec2 describe-security-groups --filters "Name=group-name,Values=$NAME" "Name=vpc-id,Values=$vpc" --query 'SecurityGroups[0].GroupId' --output text)
   if [ "$sg" = "None" ]; then
-    sg=$(aws ec2 create-security-group --group-name "$NAME" --description "RefillMX vLLM HTTPS" --vpc-id "$vpc" --query GroupId --output text)
+    sg=$(aws ec2 create-security-group --group-name "$NAME" --description "Clabe402 vLLM HTTPS" --vpc-id "$vpc" --query GroupId --output text)
     for port in 80 443; do
       aws ec2 authorize-security-group-ingress --group-id "$sg" --protocol tcp --port "$port" --cidr 0.0.0.0/0 >/dev/null
     done

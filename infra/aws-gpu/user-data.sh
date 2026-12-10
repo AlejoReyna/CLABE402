@@ -1,5 +1,5 @@
 #!/bin/bash
-# RefillMX · arranque de la instancia GPU (EC2 g6e + AMI Deep Learning Base de AWS).
+# Clabe402 · arranque de la instancia GPU (EC2 g6e + AMI Deep Learning Base de AWS).
 # Cloud-init lo ejecuta una sola vez, al crear la instancia. Deja instalados:
 #   - refillmx-vllm.service : vLLM en Docker, lee su configuración de SSM en cada arranque
 #   - refillmx-caddy.service: HTTPS automático (Let's Encrypt) en https://<ip-con-guiones>.sslip.io
@@ -96,7 +96,7 @@ chmod 700 /opt/refillmx/start-vllm.sh
 
 cat > /etc/systemd/system/refillmx-vllm.service <<'UNIT'
 [Unit]
-Description=RefillMX vLLM (OpenAI-compatible)
+Description=Clabe402 vLLM (OpenAI-compatible)
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
@@ -150,7 +150,7 @@ chmod 700 /opt/refillmx/start-caddy.sh
 
 cat > /etc/systemd/system/refillmx-caddy.service <<'UNIT'
 [Unit]
-Description=RefillMX Caddy (HTTPS sslip.io)
+Description=Clabe402 Caddy (HTTPS sslip.io)
 After=docker.service network-online.target
 Requires=docker.service
 Wants=network-online.target
@@ -194,7 +194,7 @@ chmod 700 /opt/refillmx/idle-check.sh
 
 cat > /etc/systemd/system/refillmx-idle.service <<'UNIT'
 [Unit]
-Description=RefillMX auto-apagado por inactividad
+Description=Clabe402 auto-apagado por inactividad
 [Service]
 Type=oneshot
 ExecStart=/opt/refillmx/idle-check.sh
@@ -211,4 +211,4 @@ UNIT
 
 systemctl daemon-reload
 systemctl enable --now refillmx-caddy.service refillmx-vllm.service refillmx-idle.timer
-echo "RefillMX bootstrap listo"
+echo "Clabe402 bootstrap listo"

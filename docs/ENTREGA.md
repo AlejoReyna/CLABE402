@@ -1,12 +1,12 @@
-# RefillMX · Material de entrega
+# Clabe402 · Material de entrega
 
 ## Descripción para el portal
 
 En México, usar modelos de IA desde un editor de código suele exigir tarjeta internacional, cargos en dólares y comisiones que vuelven inviables los micropagos de $10 a $50 MXN. Cuando el saldo se agota a mitad de una tarea, el desarrollador abandona su editor para recargar.
 
-RefillMX es un servicio de créditos de cómputo en pesos mexicanos que opera su propia inferencia sobre un modelo de pesos abiertos con licencia Apache 2.0 (`Qwen3.6-35B-A3B` servido con vLLM en Modal), expuesto mediante una API compatible con OpenAI. El desarrollador configura la URL base y su clave una sola vez y consulta las tarifas exactas en MXN. Kubo, su companion multiplataforma de escritorio y web, avisa en tiempo real cuando falta saldo y despliega una recarga CoDi integrada a través del API de pey (QR, notificación push o enlace, con 0% de comisión). Al llegar el webhook firmado, el saldo de cómputo se acredita en segundos y permite continuar con la misma clave; en la demo web, la solicitud en pausa se reenvía automáticamente.
+Clabe402 es un servicio de créditos de cómputo en pesos mexicanos que opera su propia inferencia sobre un modelo de pesos abiertos con licencia Apache 2.0 (`Qwen3.6-35B-A3B` servido con vLLM en Modal), expuesto mediante una API compatible con OpenAI. El desarrollador configura la URL base y su clave una sola vez y consulta las tarifas exactas en MXN. Kubo, su companion multiplataforma de escritorio y web, avisa en tiempo real cuando falta saldo y despliega una recarga CoDi integrada a través del API de pey (QR, notificación push o enlace, con 0% de comisión). Al llegar el webhook firmado, el saldo de cómputo se acredita en segundos y permite continuar con la misma clave; en la demo web, la solicitud en pausa se reenvía automáticamente.
 
-Cada cobro corresponde a créditos de cómputo prepagados y consumibles únicamente dentro del gateway de RefillMX, no convertibles a efectivo. El pago entra directo a la cuenta de cobro del comercio y el consumo se descuenta en un ledger inmutable al recibir el conteo exacto de tokens.
+Cada cobro corresponde a créditos de cómputo prepagados y consumibles únicamente dentro del gateway de Clabe402, no convertibles a efectivo. El pago entra directo a la cuenta de cobro del comercio y el consumo se descuenta en un ledger inmutable al recibir el conteo exacto de tokens.
 
 ## Instrucciones para el jurado
 

@@ -1,4 +1,4 @@
-# RefillMX Gift Email Lambda (`refillmx-send-gift-email`)
+# Clabe402 Gift Email Lambda (`refillmx-send-gift-email`)
 
 AWS Lambda Event Function (On-Demand, `nodejs22.x`, `arm64`, `256 MB`, timeout `10 s`) que envia el correo de certificado de regalo de creditos de API usando **Amazon SES v2** (`@aws-sdk/client-sesv2`, incluido en el runtime de Lambda).
 
@@ -7,7 +7,7 @@ AWS Lambda Event Function (On-Demand, `nodejs22.x`, `arm64`, `256 MB`, timeout `
 | Variable | Requerida | Descripcion |
 |---|---|---|
 | `SES_FROM_EMAIL` | Si | Correo o identidad verificada en Amazon SES (`us-east-2`). |
-| `APP_PUBLIC_URL` | No | URL publica de RefillMX para el boton del correo (default `https://refillmx.app`). |
+| `APP_PUBLIC_URL` | No | URL publica de Clabe402 para el boton del correo (default `https://refillmx.app`). |
 
 ## Payload de invocacion
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-RefillMX · Arranque en frío de la GPU (EC2 g6e.xlarge + vLLM + Qwen3.6-35B-A3B-FP8)
+Clabe402 · Arranque en frío de la GPU (EC2 g6e.xlarge + vLLM + Qwen3.6-35B-A3B-FP8)
 como programa lineal entero mixto (MILP). Mismo estilo que lp_modelos_gpu.py.
 
     pip install numpy scipy        # usa scipy.optimize.milp (HiGHS)

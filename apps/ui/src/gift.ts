@@ -293,7 +293,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     const summary = "Regalo enviado a @" + recipient;
     deps.addActivity(note ? summary + " «" + note + "»" : summary, deps.peso(paidCharge.amount_mxn));
     void deps.notify(
-      "RefillMX · Regalo enviado",
+      "Clabe402 · Regalo enviado",
       "@" + recipient + " recibió " + deps.peso(paidCharge.amount_mxn) + " MXN en créditos de API.",
     ).catch(() => undefined);
     void renderStage({ ...active, charge: paidCharge });
@@ -443,7 +443,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
         body: JSON.stringify(parsed.data),
       });
       if (response.status === 404) {
-        throw new Error("No se encontró @" + parsedHandle.data + ". Pídele su @handle de RefillMX.");
+        throw new Error("No se encontró @" + parsedHandle.data + ". Pídele su @handle de Clabe402.");
       }
       const created = chargeSchema.parse(await deps.reply(response));
       if (revision !== sessionRevision) return;

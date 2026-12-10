@@ -1,6 +1,6 @@
-<p align="center"><img src="docs/marca/logo.png" width="112" alt="Logo de RefillMX: águila con serpiente"></p>
+<p align="center"><img src="docs/marca/logo.png" width="112" alt="Logo de Clabe402: águila con serpiente"></p>
 
-# RefillMX
+# Clabe402
 
 Servicio de créditos de cómputo en pesos mexicanos (MXN) sobre inferencia propia de un modelo de pesos abiertos con licencia **Apache 2.0** (`Qwen/Qwen3.6-35B-A3B-FP8` servido con **vLLM** en **Modal**), expuesto mediante una API compatible con OpenAI para editores y agentes. Cuando falta saldo, Kubo muestra una recarga CoDi (integrada a través del API de pey), recibe la confirmación firmada y permite continuar con la misma clave.
 
@@ -27,7 +27,7 @@ Abre `http://127.0.0.1:5173`. Ejecuta `pnpm --filter desktop tauri dev` para el 
 
 En GitHub, ejecuta **Actions → Release desktop → Run workflow** en la rama que quieres probar. Descarga el artefacto del job `windows-latest` y abre el instalador `.msi` o `-setup.exe`. El workflow compila el cliente de escritorio sin credenciales de pey, Modal ni PostgreSQL.
 
-En la app instalada, abre Kubo desde la bandeja de Windows y abre **Configuración**. Usa la URL pública HTTPS de RefillMX y una clave de sesión de la demo. Para compilar directamente en la PC, instala los [requisitos de Tauri para Windows](https://v2.tauri.app/start/prerequisites/#windows) y ejecuta `pnpm install --frozen-lockfile` seguido de `pnpm --filter desktop tauri build --bundles nsis`.
+En la app instalada, abre Kubo desde la bandeja de Windows y abre **Configuración**. Usa la URL pública HTTPS de Clabe402 y una clave de sesión de la demo. Para compilar directamente en la PC, instala los [requisitos de Tauri para Windows](https://v2.tauri.app/start/prerequisites/#windows) y ejecuta `pnpm install --frozen-lockfile` seguido de `pnpm --filter desktop tauri build --bundles nsis`.
 
 ## Despliegue en Lightsail
 
@@ -48,13 +48,13 @@ Para probar con una cuenta receptora autorizada, configura `PEY_BANK_ACCOUNT_ID`
 
 1. Verifica que el despliegue esté `ACTIVE` y que `GET /health` responda 200. Abre la demo pública y verifica que Actividad establezca el flujo SSE y reciba su heartbeat a través del endpoint de Lightsail.
 2. En Desarrollador de pey, actualiza el webhook de la clave de **este proyecto** a `<origen de Lightsail>/webhooks/pey`. Verifica los pagos de QR y notificación push en los registros de pey.
-3. Desde un navegador sin sesión, ejecuta una solicitud hasta ver el 402. Autoriza una recarga propia en la app bancaria. Comprueba que el pago aparece una vez en Actividad y que el navegador reintenta con su misma clave. Prueba también Push con el teléfono del titular y un cliente OpenAI real usando una clave de RefillMX.
+3. Desde un navegador sin sesión, ejecuta una solicitud hasta ver el 402. Autoriza una recarga propia en la app bancaria. Comprueba que el pago aparece una vez en Actividad y que el navegador reintenta con su misma clave. Prueba también Push con el teléfono del titular y un cliente OpenAI real usando una clave de Clabe402.
 
-Los enlaces compartidos de pago muestran un QR CoDi de RefillMX y vencen en seis minutos. El gateway reserva crédito con un bloqueo por cuenta y liquida el consumo confirmado en micropesos. Los eventos se guardan con la transacción que los origina y se reanudan por cursor. La API admite Chat Completions de texto y herramientas y expone su catálogo en `GET /v1/models`.
+Los enlaces compartidos de pago muestran un QR CoDi de Clabe402 y vencen en seis minutos. El gateway reserva crédito con un bloqueo por cuenta y liquida el consumo confirmado en micropesos. Los eventos se guardan con la transacción que los origina y se reanudan por cursor. La API admite Chat Completions de texto y herramientas y expone su catálogo en `GET /v1/models`.
 
 ## Hilo terminado con costo exacto
 
-Exporta `REFILLMX_ORIGIN` con el origen de RefillMX (sin `/v1`) y `REFILLMX_API_KEY` con tu clave privada. Antes de iniciar la tarea o el editor, exporta `REFILLMX_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`. El hook suma en micropesos los cargos confirmados de esa cuenta desde el inicio. Usa la cuenta para una sola sesión de trabajo en ese intervalo.
+Exporta `REFILLMX_ORIGIN` con el origen de Clabe402 (sin `/v1`) y `REFILLMX_API_KEY` con tu clave privada. Antes de iniciar la tarea o el editor, exporta `REFILLMX_STARTED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)`. El hook suma en micropesos los cargos confirmados de esa cuenta desde el inicio. Usa la cuenta para una sola sesión de trabajo en ese intervalo.
 
 Para sesiones simultáneas en una cuenta, genera un UUID por sesión, envíalo como `X-RefillMX-Session` en las llamadas de Chat Completions y pasa ese UUID como `session_id` al notificar. El JSON de respuesta y el evento `THREAD_DONE` incluyen `cost_mxn` con seis decimales. Sin fecha ni UUID se muestra el último consumo confirmado de los últimos 30 minutos, o cero si no hubo ninguno.
 
@@ -64,7 +64,7 @@ Para sesiones simultáneas en una cuenta, genera un UUID por sesión, envíalo c
 curl -fsS --max-time 5 "${REFILLMX_ORIGIN%/}/v1/threads/notify" -H "Authorization: Bearer $REFILLMX_API_KEY" -H 'Content-Type: application/json' --data "$(jq -nc --arg id "${REFILLMX_SESSION_ID:-}" --arg start "${REFILLMX_STARTED_AT:-}" '{title:"Hilo terminado"} + (if $id != "" then {session_id:$id} elif $start != "" then {started_at:$start} else {} end)')"
 ```
 
-**Claude Code y Codex CLI.** Agrega este hook `Stop` a `.claude/settings.json` o `.codex/hooks.json`, respectivamente. Requiere `curl`, `jq` y una integración que ya envíe el consumo a RefillMX por Chat Completions. El hook puede usarse con el proveedor habitual del editor para avisar a Kubo, pero solo reporta consumo registrado en RefillMX.
+**Claude Code y Codex CLI.** Agrega este hook `Stop` a `.claude/settings.json` o `.codex/hooks.json`, respectivamente. Requiere `curl`, `jq` y una integración que ya envíe el consumo a Clabe402 por Chat Completions. El hook puede usarse con el proveedor habitual del editor para avisar a Kubo, pero solo reporta consumo registrado en Clabe402.
 
 ```json
 {"hooks":{"Stop":[{"hooks":[{"type":"command","command":"curl -fsS --max-time 5 \"${REFILLMX_ORIGIN%/}/v1/threads/notify\" -H \"Authorization: Bearer $REFILLMX_API_KEY\" -H 'Content-Type: application/json' --data \"$(jq -nc --arg id \"${REFILLMX_SESSION_ID:-}\" --arg start \"${REFILLMX_STARTED_AT:-}\" '{title:\"Hilo terminado\"} + (if $id != \"\" then {session_id:$id} elif $start != \"\" then {started_at:$start} else {} end)')\" > /dev/null"}]}]}}

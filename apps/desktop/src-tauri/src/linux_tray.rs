@@ -39,7 +39,7 @@ impl Tray for RefillTray {
     }
 
     fn title(&self) -> String {
-        "RefillMX".into()
+        "Clabe402".into()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
@@ -114,7 +114,7 @@ pub fn spawn_linux_tray(app: &AppHandle) -> Option<LinuxTrayHandle> {
     match tray.assume_sni_available(true).spawn() {
         Ok(handle) => Some(LinuxTrayHandle { handle }),
         Err(error) => {
-            eprintln!("RefillMX: could not register Linux SNI tray icon: {error}");
+            eprintln!("Clabe402: could not register Linux SNI tray icon: {error}");
             None
         }
     }
