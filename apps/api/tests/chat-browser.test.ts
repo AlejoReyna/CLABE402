@@ -95,10 +95,17 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       assert.match(await page.inputValue("#input"), /^Explícame/);
       await page.fill("#input", "Explícame de forma sencilla, con un ejemplo, qué es la fotosíntesis");
       await page.click("#send");
+      if (width < 600) {
+        // On a phone you can't scan your own screen: the card opens on "A mi celular" (CoDi push), QR one tap away.
+        await page.waitForSelector(".msg.pay [data-method=push][aria-selected=true]");
+        assert.ok(await page.isVisible(".msg.pay input[type=tel]"));
+        await page.click(".msg.pay [data-method=qr]");
+      }
       await page.waitForSelector(".msg.pay .qr[data-ready=true] img");
       const payText = await page.textContent(".msg.pay");
       assert.match(payText!, /Se te acabó el saldo/);
-      assert.match(payText!, /Esperando tu pago de \$20\.00/);
+      assert.match(payText!, /Recarga de \$20\.00 MXN con CoDi/);
+      assert.match(payText!, /Esperando tu pago… \d:\d\d/);
       assert.doesNotMatch(payText!, /402|token|llave|URL/i);
       assert.deepEqual(await page.locator(".msg.pay .amounts:not(.amounts-more) button").allTextContents(), ["$20", "$50", "Otro"]);
       await page.locator(".msg.pay").scrollIntoViewIfNeeded();
@@ -110,7 +117,7 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
 
       // Switching to $50 creates a new CoDi charge in place.
       await page.click(".msg.pay [data-amount='50']");
-      await page.waitForFunction(() => /\$50\.00/.test(document.querySelector(".msg.pay .pay-status")?.textContent ?? ""));
+      await page.waitForFunction(() => /\$50\.00/.test(document.querySelector(".msg.pay .steps")?.textContent ?? ""));
       const headers = { Authorization: "Bearer " + key };
       const pending = chargeSchema.parse((await (await fetch(f.url + "/v1/account/balance", { headers })).json()).pending_charge);
       assert.equal(pending.amount_mxn, "50.000000");
@@ -119,6 +126,9 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       const body = JSON.stringify(await f.makeCharge(pending));
       assert.equal((await f.postWebhook(body)).status, 200);
       await page.waitForSelector(".pay-card[data-state=paid]", { timeout: 10_000 });
+      // Same lines as `clabe402 recargar` in the terminal: paid, GPU ready, and the thread goes on.
+      await page.waitForSelector(".msg.pay .steps li[data-key=go]", { timeout: 15_000 });
+      assert.match(await page.textContent(".msg.pay .steps") ?? "", /Pago recibido.*GPU lista.*Sigo con tu mensaje/s);
       await page.waitForSelector(".msg.assistant .bubble:not(.typing)", { timeout: 10_000 });
       assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Listo desde el gateway/);
       assert.match(await page.textContent("#balance-pill") ?? "", /^\$(49\.\d\d|50\.00)$/);
