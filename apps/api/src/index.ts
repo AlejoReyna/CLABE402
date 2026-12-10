@@ -11,6 +11,7 @@ import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
 import { ChatGateway } from "./application/chat.js";
 import { GiftCertificates } from "./application/gifts.js";
+import { GiftVouchers } from "./application/gift-vouchers.js";
 import { PaymentWebhook } from "./application/webhook.js";
 import { createApp } from "./http/app.js";
 
@@ -57,10 +58,11 @@ const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   )
   : undefined;
 const gifts = new GiftCertificates(store, giftEmail, settings.PUBLIC_ORIGIN);
+const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
-  store, charges, chat, webhook, gifts, models, warmup: () => upstream.warmup(),
+  store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => upstream.warmup(),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
@@ -86,6 +88,15 @@ app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
 app.get("/pay/:id", indexPage);
 
 const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("Clabe402 · puerto", port));
+
+// Expired gift vouchers nobody redeemed go back to their sender. Idempotent, so a restart or a second
+// instance cannot refund twice.
+const refundGifts = () => store.refundExpiredGiftVouchers()
+  .then((count) => { if (count) console.log("Vouchers de regalo reembolsados:", count); })
+  .catch(() => console.error("No se pudieron reembolsar vouchers de regalo vencidos"));
+void refundGifts();
+const refundTimer = setInterval(refundGifts, 3_600_000);
+refundTimer.unref();
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     server.close(() => void store.pool.end());

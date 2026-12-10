@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage, UsageStats } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
-import type { ChargeStore, GiftIssueResult, VoucherRedeemResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+import type { ChargeStore, GiftIssueResult, GiftVoucherIssueResult, GiftVoucherLedger, VoucherRedeemResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -81,7 +81,7 @@ async function outstanding(tx: Tx, account: string) {
   return BigInt(row?.reserved ?? 0);
 }
 
-export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, GiftLedger {
+export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, GiftLedger, GiftVoucherLedger {
   readonly db: Db;
   readonly pool: Pool;
 
@@ -458,6 +458,75 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         VALUES (${codeHash}, ${id}, ${ipHash})`);
       return { ok: true, api_key: key, handle, balance: amount };
     });
+  }
+
+  /**
+   * Turns balance into a gift voucher. The amount leaves the sender's balance now; the voucher row stores
+   * only the code's hash. Reports a collision so the caller can draw a new code.
+   */
+  async issueGiftVoucher(account: string, input: {
+    giftId: string; code: string; amount: bigint; recipientEmail: string;
+    note?: string; senderName?: string; expiresAt: Date;
+  }): Promise<GiftVoucherIssueResult> {
+    return this.db.transaction(async (tx) => {
+      const sender = await lock(tx, account);
+      await tx.execute(sql`DELETE FROM reservations WHERE account_id = ${account} AND expires_at <= now()`);
+      const balance = BigInt(sender.balance_micros);
+      if (balance - await outstanding(tx, account) < input.amount) {
+        return { ok: false, reason: "insufficient_balance", balance };
+      }
+      const { rowCount } = await tx.execute(sql`INSERT INTO vouchers
+        (code_hash, campaign, amount_micros, max_redemptions, expires_at, gift_id, sender_account_id, sender_name,
+          note, recipient_email)
+        VALUES (${hash(input.code)}, 'gift', ${input.amount}, 1, ${input.expiresAt.toISOString()}::timestamptz,
+          ${input.giftId}, ${account}, ${input.senderName || null}, ${input.note || null}, ${input.recipientEmail})
+        ON CONFLICT DO NOTHING`);
+      if (!rowCount) return { ok: false, reason: "code_collision" };
+      const after = balance - input.amount;
+      await tx.execute(sql`INSERT INTO ledger_entries
+        (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+        VALUES (${account}, 'ADJUSTMENT', ${-input.amount}, 'ADJUSTMENTS', ${after}, ${"giftv:out:" + input.giftId},
+          ${JSON.stringify({ kind: "GIFT_VOUCHER_SENT", gift_id: input.giftId, note: input.note || null })}::jsonb)`);
+      await tx.execute(sql`UPDATE accounts SET balance_micros = ${after} WHERE id = ${account}`);
+      if (after < BigInt(sender.low_balance_micros)) {
+        await event(tx, account, { type: "BALANCE_LOW", balance_mxn: money(after) });
+      }
+      return { ok: true, senderHandle: sender.handle, balance: after };
+    });
+  }
+
+  /**
+   * Gives the money of expired, never-redeemed gift vouchers back to their senders. Safe to run often and
+   * from several processes: each voucher is refunded once (row lock + the ledger idempotency key).
+   */
+  async refundExpiredGiftVouchers(limit = 100) {
+    const { rows } = await this.db.execute<{ code_hash: string }>(sql`
+      SELECT code_hash FROM vouchers
+      WHERE gift_id IS NOT NULL AND refunded_at IS NULL AND redemptions = 0 AND expires_at <= now()
+      ORDER BY expires_at LIMIT ${limit}`);
+    let refunded = 0;
+    for (const { code_hash: codeHash } of rows) {
+      refunded += await this.db.transaction(async (tx) => {
+        const { rows: [voucher] } = await tx.execute<{
+          gift_id: string; sender_account_id: string; amount_micros: string; redemptions: number;
+          refunded_at: string | null; expired: boolean;
+        }>(sql`SELECT gift_id, sender_account_id, amount_micros, redemptions, refunded_at, expires_at <= now() AS expired
+          FROM vouchers WHERE code_hash = ${codeHash} FOR UPDATE`);
+        if (!voucher || voucher.refunded_at || voucher.redemptions > 0 || !voucher.expired) return 0;
+        const sender = await lock(tx, voucher.sender_account_id);
+        const amount = BigInt(voucher.amount_micros);
+        const after = BigInt(sender.balance_micros) + amount;
+        const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
+          (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+          VALUES (${sender.id}, 'ADJUSTMENT', ${amount}, 'ADJUSTMENTS', ${after}, ${"giftv:refund:" + voucher.gift_id},
+            ${JSON.stringify({ kind: "GIFT_VOUCHER_REFUNDED", gift_id: voucher.gift_id })}::jsonb)
+          ON CONFLICT (idempotency_key) DO NOTHING`);
+        if (rowCount) await tx.execute(sql`UPDATE accounts SET balance_micros = ${after} WHERE id = ${sender.id}`);
+        await tx.execute(sql`UPDATE vouchers SET refunded_at = now() WHERE code_hash = ${codeHash}`);
+        return rowCount ? 1 : 0;
+      });
+    }
+    return refunded;
   }
 
   async issueGiftFromBalance(account: string, input: {
