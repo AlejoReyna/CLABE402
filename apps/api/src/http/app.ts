@@ -8,11 +8,12 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
-  createChargeInput, fundHandle, fundInput, giftCertificateInput, routingInput, threadInput, threadSessionId,
+  createChargeInput, fundHandle, fundInput, giftCertificateInput, giftVoucherInput, routingInput, threadInput, threadSessionId,
 } from "@refillmx/shared";
 import type { PostgresStore } from "../adapters/postgres.js";
 import type { Charges } from "../application/charges.js";
 import { GiftCertificates } from "../application/gifts.js";
+import { GiftVouchers } from "../application/gift-vouchers.js";
 import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
@@ -31,6 +32,7 @@ type Deps = {
   chat: ChatGateway;
   webhook: PaymentWebhook;
   gifts?: GiftCertificates;
+  giftVouchers?: GiftVouchers;
   models: ReturnType<typeof catalog>;
   warmup?: () => Promise<boolean>;
   maxCompletionTokens?: number;
@@ -57,11 +59,12 @@ function clientIp(c: Context) {
 }
 
 export function createApp({
-  store, charges, chat, webhook, gifts, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
+  store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
+  const giftVoucherService = giftVouchers ?? new GiftVouchers(store, undefined, publicOrigin);
   const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);
   const responsesInput = createResponsesInput(maxCompletionTokens);
@@ -359,6 +362,20 @@ export function createApp({
       }
       if (outcome.reason === "handle_not_found") return unknownHandle();
       return apiError(400, "self_gift", "No puedes regalarte tu propio saldo.");
+    }
+    return c.json(outcome.value, 201);
+  });
+  // Turns balance into a gift voucher (code CLBE-XXXX-XXXX). The code is in this response only.
+  authenticated.post("/gifts/vouchers", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("giftv:" + account, 12)) return limit();
+    const input = giftVoucherInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_gift", "Revisa el correo, el monto, tu nombre y la nota.");
+    const outcome = await giftVoucherService.issue(account, input.data);
+    if (!outcome.ok) {
+      return apiError(402, "insufficient_balance", "Saldo disponible insuficiente para emitir este voucher.", {
+        balance_mxn: outcome.balance_mxn,
+      });
     }
     return c.json(outcome.value, 201);
   });

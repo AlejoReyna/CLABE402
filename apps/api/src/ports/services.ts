@@ -46,6 +46,8 @@ export interface PaymentLedger {
 }
 
 export interface GiftEmailPayload {
+  /** Email template in the Lambda; omitted = the balance-transfer gift certificate. */
+  template?: "gift_voucher";
   gift_id: string;
   sender_handle: string;
   recipient_email: string;
@@ -54,6 +56,10 @@ export interface GiftEmailPayload {
   note?: string;
   redeem_url?: string;
   issued_at: string;
+  /** gift_voucher only. */
+  code?: string;
+  sender_name?: string;
+  expires_at?: string;
 }
 
 export interface GiftEmailNotifier {
@@ -65,6 +71,18 @@ export type GiftIssueResult =
   | { ok: false; reason: "insufficient_balance"; balance: bigint }
   | { ok: false; reason: "handle_not_found" }
   | { ok: false; reason: "self_gift" };
+
+export type GiftVoucherIssueResult =
+  | { ok: true; senderHandle: string; balance: bigint }
+  | { ok: false; reason: "insufficient_balance"; balance: bigint }
+  | { ok: false; reason: "code_collision" };
+
+export interface GiftVoucherLedger {
+  issueGiftVoucher(account: string, input: {
+    giftId: string; code: string; amount: bigint; recipientEmail: string;
+    note?: string; senderName?: string; expiresAt: Date;
+  }): Promise<GiftVoucherIssueResult>;
+}
 
 export interface GiftLedger {
   issueGiftFromBalance(account: string, input: {

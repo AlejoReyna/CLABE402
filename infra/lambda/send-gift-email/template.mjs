@@ -46,6 +46,15 @@ function formatIssuedDate(iso) {
   }).format(new Date(parsed));
 }
 
+function formatIssuedDay(iso) {
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return "";
+  return new Intl.DateTimeFormat("es-MX", { dateStyle: "medium", timeZone: "America/Mexico_City" })
+    .format(new Date(parsed)).replace(/\./g, "");
+}
+
+const GIFT_CODE_RE = /^[A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8}){1,3}$/;
+
 function parsePositiveAmount(raw, fieldName = "amount_mxn") {
   const numericAmount = Number(raw);
   if (!Number.isFinite(numericAmount) || numericAmount <= 0 || numericAmount > 100000) {
@@ -84,6 +93,11 @@ export function validateEvent(event, defaultAppUrl = "https://refillmx.app") {
     recipientHandle: normalizeHandle(event.recipient_handle, ""),
     senderHandle: normalizeHandle(event.sender_handle, "Un desarrollador"),
     amountLabel: mxnFormat.format(numericAmount) + " MXN",
+    amountValue: numericAmount,
+    code: typeof event.code === "string" && GIFT_CODE_RE.test(event.code.trim().toUpperCase())
+      ? event.code.trim().toUpperCase() : "",
+    senderName: typeof event.sender_name === "string" ? event.sender_name.trim().slice(0, 60) : "",
+    expiresAt: typeof event.expires_at === "string" ? event.expires_at : "",
     balanceLabel: parseOptionalAmount(event.balance_mxn),
     note,
     failureReason: typeof event.failure_reason === "string" ? event.failure_reason.trim().slice(0, 180) : "",
@@ -447,8 +461,83 @@ export function renderPaymentFailedEmail(payment) {
 }
 
 /** Dispatches to the requested email template ("gift", "payment_credited", or "payment_failed"). */
+/** Gift voucher: a black card with the amount, who sent it, and the code to redeem. */
+export function renderGiftVoucherEmail(gift) {
+  if (!gift.code) throw new Error("Invalid code.");
+  const whole = Number.isInteger(gift.amountValue) ? String(gift.amountValue) : gift.amountValue.toFixed(2);
+  const sender = gift.senderName || gift.senderHandle;
+  const subject = `${sender} te regaló $${whole} MXN en Clabe402`;
+  const day = formatIssuedDay(gift.issuedAt);
+  const expiry = formatIssuedDay(gift.expiresAt);
+  const handleLine = [gift.senderName ? gift.senderHandle : "", day].filter(Boolean).join(" · ");
+  const sans = "'Helvetica Neue',Helvetica,Arial,sans-serif";
+  const mono = "'SFMono-Regular',Menlo,Consolas,'Courier New',monospace";
+
+  const noteHtml = gift.note
+    ? `<div style="margin-top:4px;color:#b3b3b3;font-size:15px;line-height:1.45;">&laquo;${escapeHtml(gift.note)}&raquo;</div>`
+    : "";
+  const html = `<!doctype html>
+<html lang="es-MX"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark"><title>${escapeHtml(subject)}</title></head>
+<body style="margin:0;padding:0;background-color:#1a1a1a;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#1a1a1a;">
+<tr><td align="center" style="padding:28px 12px;">
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background-color:#000000;border-radius:4px;">
+    <tr><td style="padding:36px 36px 0 36px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td style="font-family:${sans};font-size:15px;letter-spacing:0.18em;color:#ffffff;">CLABE402</td>
+        <td align="right" style="font-family:${sans};font-size:12px;letter-spacing:0.2em;color:#8a8a8a;">VOUCHER DE REGALO</td>
+      </tr></table>
+    </td></tr>
+    <tr><td style="padding:44px 36px 36px 36px;font-family:${sans};">
+      <span style="font-size:92px;line-height:1;font-weight:700;letter-spacing:-0.03em;color:#ffffff;">$${escapeHtml(whole)}</span>
+      <span style="font-size:22px;letter-spacing:0.12em;color:#8a8a8a;padding-left:10px;">MXN</span>
+    </td></tr>
+    <tr><td style="padding:0 36px;"><div style="border-top:1px solid #2e2e2e;font-size:0;line-height:0;">&nbsp;</div></td></tr>
+    <tr><td style="padding:24px 36px 36px 36px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
+        <td valign="bottom" style="font-family:${sans};color:#ffffff;font-size:15px;line-height:1.5;">
+          <span style="color:#b3b3b3;">De</span> <strong>${escapeHtml(sender)}</strong><br>
+          <span style="color:#8a8a8a;">${escapeHtml(handleLine)}</span>
+          ${noteHtml}
+        </td>
+        <td valign="bottom" align="right" style="font-family:${sans};">
+          <div style="font-size:11px;letter-spacing:0.2em;color:#8a8a8a;padding-bottom:8px;">CÓDIGO</div>
+          <div style="display:inline-block;border:1px dashed #6b6b6b;padding:12px 18px;font-family:${mono};font-size:20px;letter-spacing:0.08em;color:#ffffff;">${escapeHtml(gift.code)}</div>
+        </td>
+      </tr></table>
+    </td></tr>
+  </table>
+  <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;">
+    <tr><td align="center" style="padding:22px 0 6px 0;">
+      <a href="${escapeHtml(gift.ctaUrl)}" style="display:inline-block;background-color:#ffffff;color:#000000;text-decoration:none;font-family:${sans};font-weight:700;font-size:15px;padding:13px 28px;border-radius:6px;">Canjear mi voucher</a>
+    </td></tr>
+    <tr><td align="center" style="padding:10px 12px 0 12px;font-family:${sans};font-size:12px;line-height:1.5;color:#8a8a8a;">
+      Créditos de cómputo prepagados para Clabe402, no retirables en efectivo.${expiry ? ` Canjéalo antes del ${escapeHtml(expiry)}.` : ""}
+    </td></tr>
+  </table>
+</td></tr></table></body></html>`;
+
+  const text = [
+    "Clabe402 - Voucher de regalo",
+    "",
+    `$${whole} MXN`,
+    `De: ${sender}${handleLine ? ` (${handleLine})` : ""}`,
+    gift.note ? `Nota: «${gift.note}»` : "",
+    "",
+    `Código: ${gift.code}`,
+    `Canjear: ${gift.ctaUrl}`,
+    expiry ? `Canjéalo antes del ${expiry}.` : "",
+    "Créditos de cómputo prepagados para Clabe402, no retirables en efectivo.",
+  ].filter((line, i, all) => line !== "" || all[i - 1] !== "").join("\n");
+
+  return { subject, html, text };
+}
+
 export function renderEmailByTemplate(payload) {
   switch (payload.template) {
+    case "gift_voucher":
+      return renderGiftVoucherEmail(payload);
     case "payment_credited":
       return renderPaymentCreditedEmail(payload);
     case "payment_failed":
