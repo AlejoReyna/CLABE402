@@ -8,12 +8,15 @@ const models = [
   { id: "qwen3.8-27b", object: "model", created: 0, owned_by: "refillmx", label: "Qwen 3.8", max_output_tokens: 2048,
     pricing_mxn_per_million: { input: "28.470000", output: "85.410000" } },
 ];
-type Charge = { id: string; method: "qr"; amount_mxn: string; status: "PENDING" | "PAID"; qr_payload: string; payment_url: null; expires_at: string };
+type Charge = { id: string; method: "qr" | "push"; amount_mxn: string; status: "PENDING" | "PAID"; qr_payload: string | null; payment_url: null; expires_at: string };
+/* The GPU starts cold and takes GPU_BOOT_MS after the first payment, so the demo shows "GPU arrancando… → GPU lista". */
+const GPU_BOOT_MS = 14_000;
 const state = {
   balance: 0,
   pending: null as Charge | null,
   usage: new Map<string, { requests: number; prompt: number; completion: number; cost: number }>(),
   charges: new Map<string, Charge>(),
+  gpuReadyAt: Infinity,
 };
 
 const replies: [RegExp, string][] = [
@@ -29,10 +32,10 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const error = (status: number, code: string, message: string, extra = {}) => json({ error: { message, code, type: "x", ...extra } }, status);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-function newCharge(amount: number): Charge {
-  const charge: Charge = { id: crypto.randomUUID(), method: "qr", amount_mxn: m(amount), status: "PENDING",
-    qr_payload: "DEMO-REFILLMX-CODI-" + amount + "-" + Date.now(), payment_url: null,
-    expires_at: new Date(Date.now() + 15 * 60_000).toISOString() };
+function newCharge(amount: number, push = false): Charge {
+  const charge: Charge = { id: crypto.randomUUID(), method: push ? "push" : "qr", amount_mxn: m(amount), status: "PENDING",
+    qr_payload: push ? null : "DEMO-REFILLMX-CODI-" + amount + "-" + Date.now(), payment_url: null,
+    expires_at: new Date(Date.now() + 6 * 60_000).toISOString() };
   state.charges.set(charge.id, charge);
   state.pending = charge;
   setTimeout(() => {
@@ -40,6 +43,7 @@ function newCharge(amount: number): Charge {
     charge.status = "PAID";
     state.balance += amount;
     state.pending = null;
+    if (state.gpuReadyAt === Infinity) state.gpuReadyAt = Date.now() + GPU_BOOT_MS;
   }, PAY_AFTER_MS);
   return charge;
 }
@@ -90,9 +94,16 @@ export function install() {
     if (path === "/v1/vouchers/redeem") {
       if (!/^RFL-?[\w-]{4,}/i.test(String(body.code ?? ""))) return error(404, "voucher_not_found", "Ese código no existe.");
       state.balance = 50;
+      if (state.gpuReadyAt === Infinity) state.gpuReadyAt = Date.now() + GPU_BOOT_MS;
       return json({ api_key: "sk-refill-" + "v".repeat(43), handle: "anon-voucher", balance_mxn: m(50) }, 201);
     }
-    if (path === "/v1/charges/codi" || path === "/v1/charges/codi/fund") return json(newCharge(Number(body.amount_mxn ?? 20)), 201);
+    if (path === "/v1/charges/codi" || path === "/v1/charges/codi/fund") {
+      return json(newCharge(Number(body.amount_mxn ?? 20), body.method === "push"), 201);
+    }
+    if (path === "/v1/warmup") {
+      return json({ status: Date.now() >= state.gpuReadyAt ? "ready" : "warming", model: models[0]!.id,
+        checked_at: new Date().toISOString() }, 202);
+    }
     if (path.startsWith("/v1/public/charges/")) {
       const charge = state.charges.get(path.split("/").pop()!);
       return charge ? json(charge) : error(404, "not_found", "No se encontró este cobro.");
@@ -119,6 +130,6 @@ export function install() {
   };
   const badge = document.createElement("div");
   badge.className = "demo-badge";
-  badge.textContent = "Demo con datos simulados · el pago CoDi se confirma solo a los 8 s";
+  badge.textContent = "Demo con datos simulados · el pago CoDi se confirma solo a los 8 s y la GPU tarda 14 s";
   document.body.append(badge);
 }
