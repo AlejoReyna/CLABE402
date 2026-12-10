@@ -68,6 +68,7 @@ export function createApp({
   const WARMUP_DEBOUNCE_MS = 30_000;
   let lastWarmupAt = 0;
   let warmupStatus: "warming" | "ready" = "warming";
+  let warmupCheckedAt: string | null = null;
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Content-Type-Options", "nosniff");
@@ -111,19 +112,26 @@ export function createApp({
   app.get("/v1/models", (c) => c.json({
     object: "list", data: models.map((m) => ({ ...m.public, max_output_tokens: maxOutputTokens })),
   }));
+  // Probes the GPU (and starts the EC2 instance when it does not answer). Debounced: a probe at most every 30 s.
+  // checked_at tells clients how fresh `status` is, since a GPU that was ready may have shut itself down since.
+  function triggerWarmup(reason: "request" | "payment") {
+    const now = Date.now();
+    if (!warmup || (lastWarmupAt !== 0 && now - lastWarmupAt < WARMUP_DEBOUNCE_MS)) return;
+    lastWarmupAt = now;
+    if (reason === "payment") console.log("GPU: pago confirmado, se prende la GPU");
+    void warmup().then((ready) => {
+      warmupStatus = ready ? "ready" : "warming";
+    }).catch(() => {
+      warmupStatus = "warming";
+    }).finally(() => {
+      warmupCheckedAt = new Date().toISOString();
+    });
+  }
   app.post("/v1/warmup", async (c) => {
     if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();
     const primary = models[0]!;
-    const now = Date.now();
-    if (warmup && (lastWarmupAt === 0 || now - lastWarmupAt >= WARMUP_DEBOUNCE_MS)) {
-      lastWarmupAt = now;
-      void warmup().then((ready) => {
-        warmupStatus = ready ? "ready" : "warming";
-      }).catch(() => {
-        warmupStatus = "warming";
-      });
-    }
-    return c.json({ status: warmupStatus, model: primary.public.id }, 202);
+    triggerWarmup("request");
+    return c.json({ status: warmupStatus, model: primary.public.id, checked_at: warmupCheckedAt }, 202);
   });
   app.post("/v1/demo/session", async (c) => {
     if (!await store.rate("demo:ip:" + clientIp(c), 10, 60) || !await store.rate("demo:global", 80)) return limit();
@@ -403,6 +411,8 @@ export function createApp({
     if (result === "unauthorized") return c.json({ error: "signature_invalid" }, 401);
     if (result === "invalid") return c.json({ error: "invalid_event" }, 400);
     if (result === "mismatch") return c.json({ error: "charge_mismatch" }, 422);
+    // Someone just paid to use the model: start the GPU now so the ~2.5 min cold start overlaps the wait.
+    if (result === "credited") triggerWarmup("payment");
     return c.json({ ok: true });
   });
   return app;
