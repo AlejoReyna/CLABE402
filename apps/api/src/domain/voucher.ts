@@ -11,6 +11,12 @@ export const voucherCode = z.string().max(64)
 
 export const redeemInput = z.object({ code: voucherCode }).strict();
 
+/** Gift vouchers read CLBE-XXXX-XXXX: 8 random symbols (40 bits), made safe by the redeem rate limits. */
+export function newGiftVoucherCode() {
+  const body = Array.from({ length: 8 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
+  return { display: "CLBE-" + body.match(/.{4}/g)!.join("-"), normalized: "CLBE" + body };
+}
+
 /** 12 random symbols = 60 bits, shown as RFL-XXXX-XXXX-XXXX. */
 export function newVoucherCode() {
   const body = Array.from({ length: 12 }, () => ALPHABET[randomInt(ALPHABET.length)]).join("");
