@@ -26,7 +26,9 @@ export function inviteGate(authenticate: (key: string) => Promise<string | undef
   return async (c, next) => {
     c.header("X-Robots-Tag", "noindex, nofollow");
     const path = c.req.path;
-    if (openPaths.has(path) || path.startsWith("/v1/admin/") || c.req.method === "OPTIONS") return next();
+    // The Admin Console (/admin/ pages and /v1/admin/*) skips the voucher gate: its API checks ADMIN_API_KEY itself.
+    if (openPaths.has(path) || path.startsWith("/v1/admin/") || path === "/admin" || path.startsWith("/admin/")
+      || c.req.method === "OPTIONS") return next();
     if (path.startsWith("/v1/")) {
       const bearer = /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
       if (await check(bearer) || await check(getCookie(c, gateCookie))) return next();
