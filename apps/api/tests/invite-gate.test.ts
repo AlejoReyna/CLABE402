@@ -24,8 +24,8 @@ async function guest() {
   return { key: body.api_key, setCookie: response.headers.get("Set-Cookie") ?? "" };
 }
 
-test("without a voucher every page and API route shows the invite screen", async () => {
-  const page = await fetch(env.url + "/");
+test("without a voucher every other page and API route shows the invite screen", async () => {
+  const page = await fetch(env.url + "/pay/abc");
   assert.equal(page.status, 401);
   assert.match(await page.text(), /Acceso solo con voucher/);
   assert.match(page.headers.get("X-Robots-Tag") ?? "", /noindex/);
@@ -40,6 +40,18 @@ test("without a voucher every page and API route shows the invite screen", async
   }
   const robots = await fetch(env.url + "/robots.txt");
   assert.match(await robots.text(), /Disallow: \//);
+});
+
+test("the home page (hero) is public, but its API calls still need a voucher", async () => {
+  const home = await fetch(env.url + "/");
+  assert.equal(home.status, 200);
+  assert.doesNotMatch(await home.text(), /Acceso solo con voucher/);
+  assert.match(home.headers.get("X-Robots-Tag") ?? "", /noindex/);
+  assert.notEqual((await fetch(env.url + "/kubo.svg")).status, 401);
+  assert.equal((await fetch(env.url + "/", { method: "POST" })).status, 401);
+  for (const path of ["/v1/warmup", "/v1/demo/session"]) {
+    assert.equal((await fetch(env.url + path, { method: "POST" })).status, 401, path);
+  }
 });
 
 test("health, the redeem route and the Pey webhook stay open", async () => {
@@ -79,12 +91,12 @@ test("a CLI key works as a Bearer token but does not open the pages", async () =
   const headers = { Authorization: "Bearer " + key };
   assert.equal((await fetch(env.url + "/v1/account/balance", { headers })).status, 200);
   assert.equal((await fetch(env.url + "/v1/models", { headers })).status, 200);
-  assert.equal((await fetch(env.url + "/", { headers })).status, 401);
+  assert.equal((await fetch(env.url + "/pay/abc", { headers })).status, 401);
 });
 
 test("forged or revoked keys are refused", async () => {
   const fake = "sk-refill-" + "A".repeat(43);
-  assert.equal((await fetch(env.url + "/", { headers: { Cookie: "c402=" + fake } })).status, 401);
+  assert.equal((await fetch(env.url + "/pay/abc", { headers: { Cookie: "c402=" + fake } })).status, 401);
   assert.equal((await fetch(env.url + "/v1/models", { headers: { Authorization: "Bearer " + fake } })).status, 401);
   assert.equal((await fetch(env.url + "/v1/warmup", { method: "POST", headers: { Authorization: "Bearer " + fake } })).status, 401);
   const { key } = await guest();
