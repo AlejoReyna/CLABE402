@@ -34,11 +34,19 @@ const reasoningItem = z.object({
   type: z.literal("reasoning"),
 }).passthrough();
 
+// Items from other providers' histories (a ChatGPT session forked onto Clabe402 carries apply_patch as
+// custom_tool_call, local_shell_call, web_search_call, compaction…). Tool calls are mapped; the rest is dropped.
+const knownTypes = new Set(["message", "function_call", "function_call_output", "reasoning"]);
+const otherItem = z.object({
+  type: z.string().refine((value) => !knownTypes.has(value)),
+}).passthrough();
+
 const inputItem = z.union([
   functionCallItem,
   functionCallOutputItem,
   reasoningItem,
   messageItem,
+  otherItem,
 ]);
 
 const functionTool = z.object({
@@ -63,7 +71,7 @@ export function createResponsesInput(maxCompletionTokens = defaultMaxCompletionT
   const tokenLimit = z.number().int().min(1).max(Math.min(maxCompletionTokens, 4096)).nullish();
   return z.object({
     model: z.string().min(1).max(120),
-    input: z.union([z.string(), z.array(inputItem).max(1024)]).optional(),
+    input: z.union([z.string(), z.array(inputItem).max(4096)]).optional(),
     instructions: z.string().nullish(),
     tools: z.array(z.union([functionTool, unknownTool])).max(128).nullish(),
     tool_choice: toolChoice.nullish(),
@@ -120,8 +128,10 @@ export function toChatRequest(request: ResponsesRequest): ChatRequest {
   if (typeof request.input === "string") {
     messages.push({ role: "user", content: request.input });
   } else if (Array.isArray(request.input)) {
-    for (const item of request.input) {
-      if (item.type === "reasoning") continue;
+    for (const raw of request.input) {
+      const mapped = foreignItem(raw as Record<string, unknown>);
+      if (!mapped && raw.type !== undefined && raw.type !== "message" && raw.type !== "function_call" && raw.type !== "function_call_output") continue;
+      const item = (mapped ?? raw) as KnownItem;
       if (item.type === "function_call") {
         const call: ChatToolCall = {
           id: item.call_id,
@@ -149,6 +159,7 @@ export function toChatRequest(request: ResponsesRequest): ChatRequest {
         content: extractText(item.content),
       });
     }
+    pairToolCalls(messages);
   }
 
   const tools: ChatTool[] = [];
@@ -251,4 +262,55 @@ export function buildResponseObject(params: {
     output_text: outputText,
     ...(params.usage ? { usage: toResponseUsage(params.usage) } : {}),
   };
+}
+
+type KnownItem =
+  | z.infer<typeof functionCallItem>
+  | z.infer<typeof functionCallOutputItem>
+  | z.infer<typeof messageItem>;
+
+type MappedItem =
+  | { type: "function_call"; call_id: string; name: string; arguments: string }
+  | { type: "function_call_output"; call_id: string; output: string };
+
+/** Maps tool items another provider wrote (custom tools, local shell) to plain function calls. */
+function foreignItem(item: Record<string, unknown>): MappedItem | null {
+  const callId = typeof item.call_id === "string" && item.call_id ? item.call_id.slice(0, 256)
+    : typeof item.id === "string" && item.id ? item.id.slice(0, 256) : "";
+  if (!callId) return null;
+  if (item.type === "custom_tool_call") {
+    const name = String(item.name ?? "custom_tool").slice(0, 64);
+    return { type: "function_call", call_id: callId, name, arguments: JSON.stringify({ input: String(item.input ?? "") }) };
+  }
+  if (item.type === "local_shell_call") {
+    return { type: "function_call", call_id: callId, name: "shell", arguments: JSON.stringify(item.action ?? {}) };
+  }
+  if (item.type === "custom_tool_call_output" || item.type === "local_shell_call_output") {
+    const output = item.output;
+    return { type: "function_call_output", call_id: callId, output: typeof output === "string" ? output : JSON.stringify(output ?? "") };
+  }
+  return null;
+}
+
+/** Chat templates reject a tool call without its result (or the reverse): drop the unpaired halves. */
+function pairToolCalls(messages: ChatMessage[]) {
+  const called = new Set<string>();
+  const answered = new Set<string>();
+  for (const message of messages) {
+    if (message.role === "assistant") for (const call of message.tool_calls ?? []) called.add(call.id);
+    if (message.role === "tool" && message.tool_call_id) answered.add(message.tool_call_id);
+  }
+  for (let index = messages.length - 1; index >= 0; index--) {
+    const message = messages[index]!;
+    if (message.role === "tool" && !called.has(message.tool_call_id ?? "")) {
+      messages.splice(index, 1);
+    } else if (message.role === "assistant" && message.tool_calls) {
+      const kept = message.tool_calls.filter((call) => answered.has(call.id));
+      if (kept.length) message.tool_calls = kept;
+      else {
+        delete message.tool_calls;
+        if (message.content === null || message.content === "") messages.splice(index, 1);
+      }
+    }
+  }
 }
