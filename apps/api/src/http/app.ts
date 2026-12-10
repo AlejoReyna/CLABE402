@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { cors } from "hono/cors";
+import { setCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -18,8 +19,9 @@ import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { createResponsesInput, toChatRequest } from "../domain/responses.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
-import { redeemInput } from "../domain/voucher.js";
-import { money } from "../domain/money.js";
+import { newVoucherCode, redeemInput } from "../domain/voucher.js";
+import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
+import { decimal, money } from "../domain/money.js";
 import type { catalog } from "../domain/catalog.js";
 import type { ChatRequest } from "../ports/services.js";
 
@@ -38,6 +40,10 @@ type Deps = {
   /** Max voucher redemptions per network (hashed IP) in 24 h. */
   voucherPerIpDaily?: number;
   allowTestCent?: boolean;
+  /** Hide the site behind a redeemed voucher (see gate.ts). Off by default. */
+  inviteRequired?: boolean;
+  /** Secret for /v1/admin/*. Without it those routes answer 404. */
+  adminToken?: string;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
 };
 
@@ -52,7 +58,7 @@ function clientIp(c: Context) {
 
 export function createApp({
   store, charges, chat, webhook, gifts, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
-  terminalOrigins = [], voucherPerIpDaily = 2,
+  terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -74,6 +80,10 @@ export function createApp({
     allowMethods: ["GET", "POST", "OPTIONS"],
     maxAge: 600,
   }));
+  if (inviteRequired) {
+    app.use("*", inviteGate((key) => store.authenticate(key)));
+    app.get("/robots.txt", (c) => c.text(robotsTxt));
+  }
   app.use("/v1/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     await next();
@@ -127,6 +137,7 @@ export function createApp({
     exhausted: [410, "voucher_exhausted", "Ese código ya se usó por completo."],
     already_redeemed: [409, "voucher_already_redeemed", "Ya canjeaste este código desde esta red."],
     ip_limit: [429, "voucher_ip_limit", "Esta red ya canjeó suficientes códigos hoy."],
+    pending_payment: [409, "voucher_pending_payment", "Ese código aún no está activo: falta confirmar su pago."],
   } as const;
   app.post("/v1/vouchers/redeem", async (c) => {
     const ip = clientIp(c);
@@ -138,7 +149,60 @@ export function createApp({
       const [status, code, message] = voucherErrors[outcome.reason];
       return apiError(status, code, message);
     }
+    if (inviteRequired) {
+      setCookie(c, gateCookie, outcome.api_key, {
+        httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400,
+      });
+    }
     return c.json({ api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance) }, 201);
+  });
+
+  // Paid voucher batches. The batch is backed by one CoDi charge for count × amount × uses, and its codes only
+  // redeem once the signed Pey webhook marks that charge PAID. Operator-only: send ADMIN_TOKEN as Bearer.
+  const adminDigest = adminToken ? createHash("sha256").update(adminToken).digest() : undefined;
+  const isAdmin = (c: Context) => {
+    const given = /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+    return Boolean(adminDigest && given && timingSafeEqual(createHash("sha256").update(given).digest(), adminDigest));
+  };
+  const mintInput = z.object({
+    count: z.number().int().min(1).max(100),
+    amount_mxn: z.number().min(1).max(100).multipleOf(0.01),
+    uses: z.number().int().min(1).max(10).default(1),
+    days: z.number().int().min(1).max(90).default(14),
+    campaign: z.string().regex(/^[\w-]{1,40}$/).default("amigos"),
+    method: z.enum(["qr", "push"]).default("qr"),
+    phone_mx: z.string().regex(/^\d{10}$/).optional(),
+  }).strict().refine((v) => (v.method === "push") === Boolean(v.phone_mx));
+  app.post("/v1/admin/vouchers", async (c) => {
+    if (!adminDigest) return apiError(404, "not_found", "No encontrado.");
+    if (!await store.rate("admin:ip:" + clientIp(c), 20, 3600)) return limit();
+    if (!isAdmin(c)) return apiError(401, "invalid_admin_token", "Token de administración inválido.");
+    const input = mintInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_request", "Revisa count, amount_mxn, uses, days, method y phone_mx.");
+    const total = Math.round(input.data.count * input.data.amount_mxn * input.data.uses * 100) / 100;
+    if (total < 20 || total > 2000) return apiError(400, "invalid_total", "El cobro total debe estar entre $20 y $2000 MXN.");
+    const codes = Array.from({ length: input.data.count }, newVoucherCode);
+    const charge = await charges.create(await store.voucherPayerAccount(), {
+      method: input.data.method, amount_mxn: total, phone_mx: input.data.phone_mx,
+    }, undefined, true);
+    await store.createVouchers({
+      codes: codes.map((code) => code.normalized), campaign: input.data.campaign,
+      amount: decimal(String(input.data.amount_mxn)), maxRedemptions: input.data.uses,
+      expiresAt: new Date(Date.now() + input.data.days * 86_400_000), chargeId: charge.id,
+    });
+    return c.json({
+      charge, total_mxn: total.toFixed(2), vouchers: codes.length, uses: input.data.uses,
+      codes: codes.map((code) => code.display),
+    }, 201);
+  });
+  app.get("/v1/admin/vouchers/:chargeId", async (c) => {
+    if (!adminDigest) return apiError(404, "not_found", "No encontrado.");
+    if (!await store.rate("admin:ip:" + clientIp(c), 600, 3600)) return limit();
+    if (!isAdmin(c)) return apiError(401, "invalid_admin_token", "Token de administración inválido.");
+    const id = chargeId.safeParse(c.req.param("chargeId"));
+    const found = id.success ? await store.getCharge(id.data) : null;
+    if (!found) return apiError(404, "not_found", "No se encontró este cobro.");
+    return c.json({ status: found.status });
   });
   app.get("/v1/public/charges/:id", async (c) => {
     const id = chargeId.safeParse(c.req.param("id"));
