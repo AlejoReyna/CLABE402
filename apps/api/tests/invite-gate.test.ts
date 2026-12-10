@@ -94,6 +94,19 @@ test("a CLI key works as a Bearer token but does not open the pages", async () =
   assert.equal((await fetch(env.url + "/pay/abc", { headers })).status, 401);
 });
 
+test("an existing account key opens the site through /v1/gate/session", async () => {
+  const { key } = await guest();
+  const bad = await fetch(env.url + "/v1/gate/session", { method: "POST", headers: { Authorization: "Bearer sk-refill-" + "B".repeat(43) } });
+  assert.equal(bad.status, 401);
+  const ok = await fetch(env.url + "/v1/gate/session", { method: "POST", headers: { Authorization: "Bearer " + key } });
+  assert.equal(ok.status, 204);
+  const cookie = ok.headers.get("Set-Cookie") ?? "";
+  assert.match(cookie, /^c402=sk-refill-/);
+  assert.match(cookie, /HttpOnly/i);
+  const page = await fetch(env.url + "/pay/abc", { headers: { Cookie: cookie.split(";")[0]! } });
+  assert.notEqual(page.status, 401);
+});
+
 test("forged or revoked keys are refused", async () => {
   const fake = "sk-refill-" + "A".repeat(43);
   assert.equal((await fetch(env.url + "/pay/abc", { headers: { Cookie: "c402=" + fake } })).status, 401);

@@ -61,16 +61,16 @@ const gatePage = `<!doctype html>
   h1{font-size:1.6rem;margin:0 0 .25rem}
   p{color:#9aa4b2;margin:.25rem 0 1.25rem}
   input,button{width:100%;box-sizing:border-box;padding:.8rem 1rem;border-radius:10px;font:inherit}
-  input{background:#14181d;border:1px solid #2a313a;color:inherit;letter-spacing:.06em;text-transform:uppercase}
+  input{background:#14181d;border:1px solid #2a313a;color:inherit;letter-spacing:.04em}
   button{margin-top:.75rem;border:0;background:#e8b84a;color:#17120a;font-weight:600;cursor:pointer}
   button:disabled{opacity:.6;cursor:wait}
   #msg{min-height:1.4em;margin-top:.75rem;color:#ff8f8f;font-size:.9rem}
 </style></head>
 <body><main>
   <h1>Clabe402</h1>
-  <p>Acceso solo con voucher de invitado.</p>
+  <p>Acceso solo con voucher de invitado o con la clave de tu cuenta.</p>
   <form id="f" autocomplete="off">
-    <input id="code" placeholder="RFL-XXXX-XXXX-XXXX" maxlength="40" spellcheck="false" autofocus required>
+    <input id="code" type="password" placeholder="RFL-XXXX-XXXX-XXXX o sk-refill-…" maxlength="80" spellcheck="false" autocomplete="current-password" autofocus required>
     <button id="go">Entrar</button>
     <div id="msg" role="alert"></div>
   </form>
@@ -83,17 +83,28 @@ const gatePage = `<!doctype html>
     event.preventDefault();
     go.disabled = true; msg.textContent = "";
     try {
-      const response = await fetch("/v1/vouchers/redeem", {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: code.value }),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error?.message ?? "No se pudo canjear el código.");
+      const value = code.value.trim();
+      let apiKey;
+      if (/^sk-refill-/.test(value)) {
+        const response = await fetch("/v1/gate/session", { method: "POST", headers: { Authorization: "Bearer " + value } });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error?.message ?? "Esa clave no es válida.");
+        apiKey = value;
+      } else {
+        const response = await fetch("/v1/vouchers/redeem", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: value }),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error?.message ?? "No se pudo canjear el código.");
+        apiKey = body.api_key;
+      }
       try {
-        localStorage.setItem("refillmx-key", body.api_key);
-        localStorage.setItem("rfl.k", body.api_key);
-        localStorage.setItem("rfl.voucher", body.api_key.slice(-12));
+        localStorage.setItem("refillmx-key", apiKey);
+        localStorage.setItem("rfl.k", apiKey);
+        if (!/^sk-refill-/.test(value)) localStorage.setItem("rfl.voucher", apiKey.slice(-12));
+        else localStorage.removeItem("rfl.voucher");
       } catch {}
-      location.replace("/");
+      location.replace(location.pathname + location.search);
     } catch (error) {
       msg.textContent = error.message;
       go.disabled = false;
