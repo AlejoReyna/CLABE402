@@ -24,6 +24,20 @@ Tres workflows en `.github/workflows/`:
 
 El workflow nunca escribe los secretos en disco ni en los logs. El script de despliegue los pasa a Lightsail y los quita del entorno de cada llamada a `aws`.
 
+## Acceso por invitación y vouchers pagados
+
+- Variable `INVITE_REQUIRED=1` esconde todo el sitio detrás de un voucher canjeado. Sin ella (o con `0`) el sitio es público. Dejan pasar siempre `/health`, `/webhooks/pey` y `/v1/vouchers/redeem`; el CLI entra con `Authorization: Bearer <api_key>`.
+- Variable `PUBLIC_ORIGIN` (por ejemplo `https://vitalik-satoshi.getanepub.com`): el origen público. Si falta, el despliegue usa la URL de Lightsail. Define los enlaces de pago, los correos de regalo y CORS.
+- Secret `ADMIN_TOKEN` (32 caracteres o más): habilita `POST /v1/admin/vouchers`. Sin él esas rutas responden 404.
+- Para crear un lote respaldado por un pago CoDi real, que solo se activa cuando llega el webhook firmado de Pey:
+
+```sh
+ADMIN_TOKEN=… node scripts/mint-vouchers.mjs --origin https://vitalik-satoshi.getanepub.com \
+  --count 5 --amount 10 --phone 5512345678
+```
+
+El script imprime los códigos hasta que el cobro queda `PAID`. Antes de la entrega pública, pon `INVITE_REQUIRED=0` y vuelve a desplegar.
+
 ## Credenciales de AWS
 
 **Recomendado: OIDC, sin llaves de larga duración.**

@@ -15,10 +15,10 @@ export class Charges {
     return createHmac("sha256", this.hashingKey).update(phone).digest("hex");
   }
 
-  async create(account: string, input: ChargeInput, fund?: FundDetails) {
+  async create(account: string, input: Omit<ChargeInput, "amount_mxn"> & { amount_mxn: number }, fund?: FundDetails, voucherFund = false) {
     const digest = input.phone_mx ? this.recipientKey(input.phone_mx) : undefined;
     const { charge, reference, concept, created } = await this.store.prepare(
-      account, decimal(String(input.amount_mxn)), input.method, digest, fund,
+      account, decimal(String(input.amount_mxn)), input.method, digest, fund, voucherFund,
     );
     if (!created) {
       let current = charge;

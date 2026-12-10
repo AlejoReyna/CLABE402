@@ -28,7 +28,11 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export async function fixture(enableSecondary = false, bankAccountId?: string, minReservation?: bigint) {
+export type FixtureAppOptions = { inviteRequired?: boolean; adminToken?: string };
+
+export async function fixture(
+  enableSecondary = false, bankAccountId?: string, minReservation?: bigint, appOptions: FixtureAppOptions = {},
+) {
   const database = process.env.TEST_DATABASE_URL;
   if (!database) throw new Error("Set TEST_DATABASE_URL to a migrated test database");
   const store = new PostgresStore(database);
@@ -110,7 +114,7 @@ export async function fixture(enableSecondary = false, bankAccountId?: string, m
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined,
-    terminalOrigins: ["https://terminal.example"] });
+    terminalOrigins: ["https://terminal.example"], ...appOptions });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/logo.png", serveStatic({ root: ui }));
