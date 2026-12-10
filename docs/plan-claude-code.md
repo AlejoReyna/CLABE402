@@ -6,7 +6,7 @@ Meta: igual que con Codex. Se te acaba el uso de Claude, corres un comando sin s
 
 ## Flujo
 
-1. **Recargar dentro de Claude Code.** Escribes `!clabe402 recargar`. El modo `!` de Claude Code corre un comando local. Este paso ya funciona con la CLI de este PR: push CoDi o QR (se abre como imagen), espera `CHARGE_PAID` y el webhook prende la GPU.
+1. **Recargar dentro de Claude Code.** Escribes `!clabe402 recargar`. El modo `!` de Claude Code corre un comando local. Como `clabe402` es un comando de terminal, en principio corre igual que en Codex (push CoDi o QR como imagen, espera `CHARGE_PAID` y el webhook prende la GPU), pero **no se ha probado dentro de Claude Code**: falta confirmar que el `!` aguanta la espera del pago y que la imagen del QR se abre.
 2. **Retomar.** Sales de Claude Code y corres `clabe402 seguir --claude`. El comando espera a que la GPU esté lista y luego abre `claude --continue` con estas variables:
    - `ANTHROPIC_BASE_URL=<gateway>`
    - `ANTHROPIC_AUTH_TOKEN=<llave sk-refill>`
