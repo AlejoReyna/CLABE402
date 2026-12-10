@@ -80,6 +80,7 @@ Igual que la 5, pero al final `clabe402 seguir --claude`. Detalles y límites en
 | 503/529 "gpu_warming_up" mucho rato | `clabe402 gpu`; capacidad g6e en us-east-2 (ver memoria arranque-frio-gpu) |
 | Codex se queja del perfil | Codex ≥0.134 usa el archivo `~/.codex/clabe402.config.toml`, no `[profiles.x]` |
 | Claude Code "Autocompact is thrashing" | Debe tener `CLAUDE_CODE_MAX_OUTPUT_TOKENS=4096`; `seguir --claude` ya lo pone |
+| Claude Code muestra un aviso sobre llaves de Anthropic al correr `seguir --claude` y no deja seguir (visto por Alexis el 10 dic, con sesión de claude.ai iniciada) | Pendiente. Probable choque entre `ANTHROPIC_AUTH_TOKEN` (lo pone `seguir --claude`) y el login de claude.ai o una llave guardada con `/login`. Falta el texto exacto del aviso y el comando que lo destrabó para arreglarlo en `apps/cli/src/claude.ts` |
 | Cobro de $0.01 rechazado | Falta `ALLOW_TEST_CENT=1` en production y volver a desplegar |
 
 ## Reglas

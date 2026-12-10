@@ -192,16 +192,23 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     await measure("Saldo insuficiente");
 
     // Stale balance: another client spends it first, so the API answers 402 and the UI shows its message.
+    // The other spend runs while the UI's request is in flight: done before the click, the balance event
+    // could reach the page first and disable the button (the race that made this test flaky in CI).
     await page.getByRole("button", { name: "$20", exact: true }).click();
-    const other = await fetch(f.url + "/v1/gifts/vouchers", {
-      method: "POST",
-      headers: { ...sender.headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ recipient_email: "tercera@example.com", amount_mxn: 20 }),
-    });
-    assert.equal(other.status, 201);
+    let otherStatus = 0;
+    await page.route(f.url + "/v1/gifts/vouchers", async (route) => {
+      const other = await fetch(f.url + "/v1/gifts/vouchers", {
+        method: "POST",
+        headers: { ...sender.headers, "Content-Type": "application/json" },
+        body: JSON.stringify({ recipient_email: "tercera@example.com", amount_mxn: 20 }),
+      });
+      otherStatus = other.status;
+      await route.continue();
+    }, { times: 1 });
     await email.fill("cuarta@example.com");
     await page.getByRole("button", { name: "Emitir voucher · $20" }).click();
     await page.getByText("Saldo disponible insuficiente para emitir este voucher.").waitFor();
+    assert.equal(otherStatus, 201);
     await page.waitForFunction(() => document.querySelector("#balance")?.textContent?.includes("0.00"));
     assert.ok(await page.getByRole("button", { name: "Emitir voucher · $20" }).isDisabled());
     await page.getByText("Necesitas $20 de saldo. Recarga y vuelve.").waitFor();
