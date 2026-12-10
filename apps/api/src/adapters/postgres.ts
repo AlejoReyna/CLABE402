@@ -5,7 +5,13 @@ import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage, UsageStats } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
-import type { ChargeStore, GiftIssueResult, GiftVoucherIssueResult, GiftVoucherLedger, VoucherRedeemResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+import type { AdminStore, ChargeStore, GiftIssueResult, GiftVoucherIssueResult, GiftVoucherLedger, VoucherRedeemResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+import { adjustedBalance } from "../domain/admin.js";
+import type {
+  AdminAccount, AdminCharge, AdminLedgerEntry, AdminListResult, AdminVoucher, AdjustResult,
+  CreateAccountInput, UpdateAccountInput, UpdateVoucherInput,
+} from "../domain/admin.js";
+import { decimal } from "../domain/money.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -81,7 +87,38 @@ async function outstanding(tx: Tx, account: string) {
   return BigInt(row?.reserved ?? 0);
 }
 
-export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, GiftLedger, GiftVoucherLedger {
+type AdminAccountRow = {
+  id: string; handle: string; display_name: string | null; email: string | null;
+  balance_micros: string; low_balance_micros: string; routing_mode: string; status: string;
+  created_at: string; key_prefix: string | null;
+};
+type AdminVoucherRow = {
+  code_hash: string; campaign: string; amount_micros: string; max_redemptions: number;
+  redemptions: number; status: string; expires_at: string; created_at: string;
+  charge_id: string | null; gift_id: string | null;
+};
+
+function toAdminAccount(row: AdminAccountRow): AdminAccount {
+  return {
+    id: row.id, handle: row.handle, name: row.display_name, email: row.email,
+    balance_micros: row.balance_micros, balance_mxn: money(BigInt(row.balance_micros)),
+    low_balance_threshold_mxn: money(BigInt(row.low_balance_micros)),
+    routing_mode: row.routing_mode, status: row.status, key_prefix: row.key_prefix,
+    created_at: new Date(row.created_at).toISOString(),
+  };
+}
+
+function toAdminVoucher(row: AdminVoucherRow): AdminVoucher {
+  return {
+    id: row.code_hash, code_hash: row.code_hash, campaign: row.campaign,
+    amount_micros: row.amount_micros, amount_mxn: money(BigInt(row.amount_micros)),
+    max_redemptions: Number(row.max_redemptions), redemptions: Number(row.redemptions),
+    status: row.status, expires_at: new Date(row.expires_at).toISOString(),
+    created_at: new Date(row.created_at).toISOString(), charge_id: row.charge_id, gift_id: row.gift_id,
+  };
+}
+
+export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, GiftLedger, GiftVoucherLedger, AdminStore {
   readonly db: Db;
   readonly pool: Pool;
 
@@ -116,7 +153,8 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
 
   async authenticate(key: string) {
     const { rows: [row] } = await this.db.execute<{ account_id: string }>(sql`
-      SELECT account_id FROM api_keys WHERE key_hash = ${hash(key)} AND revoked_at IS NULL`);
+      SELECT account_id FROM api_keys k JOIN accounts a ON a.id = k.account_id
+      WHERE k.key_hash = ${hash(key)} AND k.revoked_at IS NULL AND a.status <> 'paused'`);
     return row?.account_id;
   }
 
@@ -425,12 +463,13 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return this.db.transaction(async (tx) => {
       const { rows: [voucher] } = await tx.execute<{
         campaign: string; amount_micros: string; max_redemptions: number; redemptions: number; expired: boolean;
-        charge_id: string | null; charge_status: string | null;
+        charge_id: string | null; charge_status: string | null; status: string;
       }>(sql`SELECT v.campaign, v.amount_micros, v.max_redemptions, v.redemptions, v.expires_at <= now() AS expired,
-          v.charge_id, c.status AS charge_status
+          v.charge_id, c.status AS charge_status, v.status
         FROM vouchers v LEFT JOIN codi_charges c ON c.id = v.charge_id
         WHERE v.code_hash = ${codeHash} FOR UPDATE OF v`);
       if (!voucher) return { ok: false, reason: "not_found" };
+      if (voucher.status === "paused") return { ok: false, reason: "paused" };
       if (voucher.expired) return { ok: false, reason: "expired" };
       if (voucher.charge_id && voucher.charge_status !== "PAID") return { ok: false, reason: "pending_payment" };
       if (voucher.redemptions >= voucher.max_redemptions) return { ok: false, reason: "exhausted" };
@@ -612,5 +651,176 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         recipientHandle: recipient?.handle,
       };
     });
+  }
+
+  // ---- Admin Console (append-only ledger: only INSERT into ledger_entries, never UPDATE/DELETE) ----
+
+  async adminListAccounts(input: { search?: string; limit: number; offset: number }): Promise<AdminListResult<AdminAccount>> {
+    const term = input.search?.trim() ? `%${input.search.trim().toLowerCase()}%` : undefined;
+    const where = term ? sql`WHERE lower(a.handle) LIKE ${term} OR lower(COALESCE(a.email,'')) LIKE ${term}
+      OR lower(COALESCE(a.display_name,'')) LIKE ${term} OR a.id::text = ${input.search!.trim()}` : sql``;
+    const { rows } = await this.db.execute<AdminAccountRow>(sql`
+      SELECT a.*, (SELECT key_prefix FROM api_keys k WHERE k.account_id = a.id AND k.revoked_at IS NULL
+        ORDER BY created_at DESC LIMIT 1) AS key_prefix
+      FROM accounts a ${where} ORDER BY a.created_at DESC LIMIT ${input.limit} OFFSET ${input.offset}`);
+    const { rows: [count] } = await this.db.execute<{ total: string }>(sql`
+      SELECT count(*) AS total FROM accounts a ${where}`);
+    return { rows: rows.map(toAdminAccount), total: Number(count?.total ?? 0) };
+  }
+
+  async adminCreateAccount(input: CreateAccountInput) {
+    const id = randomUUID();
+    const key = "sk-refill-" + randomBytes(32).toString("base64url");
+    const handle = input.handle ?? "dev-" + randomBytes(8).toString("hex");
+    const displayName = input.display_name ?? input.name ?? null;
+    const opening = input.balance_mxn ? decimal(input.balance_mxn) : 0n;
+    const account = await this.db.transaction(async (tx) => {
+      const { rows: [row] } = await tx.execute<AdminAccountRow>(sql`
+        INSERT INTO accounts (id, handle, display_name, email, routing_mode, status, balance_micros)
+        VALUES (${id}, ${handle}, ${displayName}, ${input.email ?? null},
+          ${input.routing_mode ?? "manual"}, ${input.status ?? "active"}, ${opening})
+        RETURNING *, NULL AS key_prefix`);
+      if (!row) throw new Error("Account was not created");
+      await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix)
+        VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
+      if (opening > 0n) {
+        await tx.execute(sql`INSERT INTO ledger_entries
+          (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+          VALUES (${id}, 'ADMIN_ADJUST', ${opening}, 'ADJUSTMENTS', ${opening}, ${"admin:open:" + id},
+            ${JSON.stringify({ kind: "ADMIN_OPENING_BALANCE" })}::jsonb)`);
+      }
+      return row;
+    });
+    return { account: { ...toAdminAccount(account), key_prefix: key.slice(0, 15) }, api_key: key };
+  }
+
+  async adminUpdateAccount(idOrHandle: string, patch: UpdateAccountInput): Promise<AdminAccount | null> {
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrHandle);
+    const handle = isUuid ? undefined : idOrHandle.replace(/^@/, "");
+    const displayName = patch.display_name ?? patch.name;
+    const { rows: [before] } = await this.db.execute<{ id: string }>(sql`
+      SELECT id FROM accounts WHERE ${isUuid ? sql`id = ${idOrHandle}::uuid` : sql`handle = ${handle}`}`);
+    if (!before) return null;
+    await this.db.execute(sql`
+      UPDATE accounts SET
+        display_name = COALESCE(${displayName ?? null}, display_name),
+        email = CASE WHEN ${"email" in patch} THEN ${patch.email ?? null} ELSE email END,
+        routing_mode = COALESCE(${patch.routing_mode ?? null}, routing_mode),
+        status = COALESCE(${patch.status ?? null}, status)
+      WHERE id = ${before.id}`);
+    const { rows: [row] } = await this.db.execute<AdminAccountRow>(sql`
+      SELECT a.*, (SELECT key_prefix FROM api_keys k WHERE k.account_id = a.id AND k.revoked_at IS NULL
+        ORDER BY created_at DESC LIMIT 1) AS key_prefix
+      FROM accounts a WHERE a.id = ${before.id}`);
+    return row ? toAdminAccount(row) : null;
+  }
+
+  async adminAdjust(idOrHandle: string, amountMicros: bigint, reason?: string, idempotencyKey?: string): Promise<AdjustResult> {
+    if (amountMicros === 0n) return { ok: false, reason: "invalid_amount" };
+    return this.db.transaction(async (tx) => {
+      const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrHandle);
+      const handle = isUuid ? undefined : idOrHandle.replace(/^@/, "");
+      const { rows: [row] } = await tx.execute<AccountRow>(sql`
+        SELECT * FROM accounts WHERE ${isUuid ? sql`id = ${idOrHandle}::uuid` : sql`handle = ${handle}`} FOR UPDATE`);
+      if (!row) return { ok: false, reason: "not_found" } as AdjustResult;
+      const after = adjustedBalance(BigInt(row.balance_micros), amountMicros);
+      if (after === null) {
+        return { ok: false, reason: "insufficient_balance", balance_micros: row.balance_micros } as AdjustResult;
+      }
+      const key = idempotencyKey ?? "admin:adjust:" + randomUUID();
+      const { rows: [entry] } = await tx.execute<{ id: string }>(sql`
+        INSERT INTO ledger_entries
+          (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+        VALUES (${row.id}, 'ADMIN_ADJUST', ${amountMicros}, 'ADJUSTMENTS', ${after}, ${key},
+          ${JSON.stringify({ kind: "ADMIN_ADJUST", reason: reason ?? null, source: "admin_console" })}::jsonb)
+        ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`);
+      if (!entry) {
+        const { rows: [existing] } = await tx.execute<{ balance_after_micros: string }>(sql`
+          SELECT balance_after_micros FROM ledger_entries WHERE idempotency_key = ${key}`);
+        const balance = existing ? BigInt(existing.balance_after_micros) : after;
+        return { ok: true, account_id: row.id, handle: row.handle, amount_micros: amountMicros.toString(),
+          balance_micros: balance.toString(), balance_mxn: money(balance), entry_id: "duplicate" } as AdjustResult;
+      }
+      await tx.execute(sql`UPDATE accounts SET balance_micros = ${after} WHERE id = ${row.id}`);
+      if (after < BigInt(row.low_balance_micros)) {
+        await event(tx, row.id, { type: "BALANCE_LOW", balance_mxn: money(after) });
+      }
+      return { ok: true, account_id: row.id, handle: row.handle, amount_micros: amountMicros.toString(),
+        balance_micros: after.toString(), balance_mxn: money(after), entry_id: entry.id } as AdjustResult;
+    });
+  }
+
+  async adminListVouchers(input: { search?: string; status?: string; campaign?: string; limit: number; offset: number }): Promise<AdminListResult<AdminVoucher>> {
+    const term = input.search?.trim() ? `%${input.search.trim().toLowerCase()}%` : undefined;
+    const combined = sql`WHERE (${term ? sql`lower(v.campaign) LIKE ${term} OR lower(v.code_hash) LIKE ${term}` : sql`TRUE`})
+      AND (${input.status ? sql`v.status = ${input.status}` : sql`TRUE`})
+      AND (${input.campaign ? sql`v.campaign = ${input.campaign}` : sql`TRUE`})`;
+    const { rows } = await this.db.execute<AdminVoucherRow>(sql`
+      SELECT * FROM vouchers v ${combined} ORDER BY created_at DESC LIMIT ${input.limit} OFFSET ${input.offset}`);
+    const { rows: [count] } = await this.db.execute<{ total: string }>(sql`
+      SELECT count(*) AS total FROM vouchers v ${combined}`);
+    return { rows: rows.map(toAdminVoucher), total: Number(count?.total ?? 0) };
+  }
+
+  async adminUpdateVoucher(id: string, patch: UpdateVoucherInput): Promise<AdminVoucher | null> {
+    const status = patch.status ?? (patch.paused === undefined ? undefined : patch.paused ? "paused" : "active");
+    const campaign = patch.campaign;
+    const maxRedemptions = patch.max_redemptions ?? patch.max_uses;
+    return this.db.transaction(async (tx) => {
+      const { rows: [before] } = await tx.execute<AdminVoucherRow>(sql`
+        SELECT * FROM vouchers WHERE code_hash = ${id} OR code_hash LIKE ${id.toLowerCase() + "%"} FOR UPDATE`);
+      if (!before) return null;
+      if (maxRedemptions !== undefined && maxRedemptions < before.redemptions) return toAdminVoucher(before);
+      const { rows: [row] } = await tx.execute<AdminVoucherRow>(sql`
+        UPDATE vouchers SET
+          status = COALESCE(${status ?? null}, status),
+          campaign = COALESCE(${campaign ?? null}, campaign),
+          max_redemptions = COALESCE(${maxRedemptions ?? null}, max_redemptions),
+          expires_at = COALESCE(${patch.expires_at ? new Date(patch.expires_at).toISOString() : null}::timestamptz, expires_at)
+        WHERE code_hash = ${before.code_hash} RETURNING *`);
+      return row ? toAdminVoucher(row) : null;
+    });
+  }
+
+  async adminListCharges(input: { status?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminCharge>> {
+    const { rows } = await this.db.execute<AdminCharge & { created_at: string | null }>(sql`
+      SELECT c.id, c.account_id, a.handle, c.pey_charge_id, c.method, c.kind, c.kind AS type,
+        c.amount_micros, c.status, c.supporter_name, c.supporter_note,
+        c.created_at, c.paid_at
+      FROM codi_charges c LEFT JOIN accounts a ON a.id = c.account_id
+      WHERE (${input.status ? sql`c.status = ${input.status}` : sql`TRUE`})
+        AND (${input.type ? sql`c.kind = ${input.type}` : sql`TRUE`})
+      ORDER BY c.created_at DESC LIMIT ${input.limit} OFFSET ${input.offset}`);
+    const { rows: [count] } = await this.db.execute<{ total: string }>(sql`
+      SELECT count(*) AS total FROM codi_charges c
+      WHERE (${input.status ? sql`c.status = ${input.status}` : sql`TRUE`})
+        AND (${input.type ? sql`c.kind = ${input.type}` : sql`TRUE`})`);
+    return {
+      rows: rows.map((r) => ({ ...r, amount_mxn: money(BigInt(r.amount_micros)),
+        created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
+        paid_at: r.paid_at ? new Date(r.paid_at).toISOString() : null })),
+      total: Number(count?.total ?? 0),
+    };
+  }
+
+  async adminListLedger(input: { account?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminLedgerEntry>> {
+    const isUuid = input.account ? /^[0-9a-f-]{36}$/i.test(input.account) : false;
+    const { rows } = await this.db.execute<AdminLedgerEntry>(sql`
+      SELECT l.id, l.account_id, a.handle, l.type, l.amount_micros, l.balance_after_micros,
+        l.idempotency_key, l.metadata_json AS metadata, l.created_at
+      FROM ledger_entries l LEFT JOIN accounts a ON a.id = l.account_id
+      WHERE (${input.type ? sql`l.type = ${input.type}` : sql`TRUE`})
+        AND (${input.account ? (isUuid ? sql`l.account_id = ${input.account}::uuid` : sql`a.handle = ${input.account.replace(/^@/, "")}`) : sql`TRUE`})
+      ORDER BY l.id DESC LIMIT ${input.limit} OFFSET ${input.offset}`);
+    const { rows: [count] } = await this.db.execute<{ total: string }>(sql`
+      SELECT count(*) AS total FROM ledger_entries l LEFT JOIN accounts a ON a.id = l.account_id
+      WHERE (${input.type ? sql`l.type = ${input.type}` : sql`TRUE`})
+        AND (${input.account ? (isUuid ? sql`l.account_id = ${input.account}::uuid` : sql`a.handle = ${input.account.replace(/^@/, "")}`) : sql`TRUE`})`);
+    return {
+      rows: rows.map((r) => ({ ...r, id: String(r.id),
+        amount_mxn: money(BigInt(r.amount_micros)), balance_after_mxn: money(BigInt(r.balance_after_micros)),
+        created_at: new Date(r.created_at).toISOString() })),
+      total: Number(count?.total ?? 0),
+    };
   }
 }

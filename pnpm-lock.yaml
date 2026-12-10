@@ -12,6 +12,34 @@ importers:
         specifier: ~5.9.3
         version: 5.9.3
 
+  apps/admin:
+    dependencies:
+      '@fontsource/inter':
+        specifier: ^5.2.5
+        version: 5.3.1
+      '@fontsource/jetbrains-mono':
+        specifier: ^5.2.5
+        version: 5.3.1
+      '@refillmx/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
+      lucide:
+        specifier: npm:lucide-static@^0.554.0
+        version: lucide-static@0.554.0
+    devDependencies:
+      autoprefixer:
+        specifier: ^10.4.0
+        version: 10.7.1(postcss@8.5.34)
+      postcss:
+        specifier: ^8.5.0
+        version: 8.5.34
+      tailwindcss:
+        specifier: ~3.4.19
+        version: 3.4.19(tsx@4.23.15)
+      vite:
+        specifier: ^6.4.0
+        version: 6.4.6(@types/node@22.20.7)(jiti@1.21.7)(tsx@4.23.15)
+
   apps/api:
     dependencies:
       '@aws-sdk/client-ec2':
@@ -547,6 +575,12 @@ packages:
 
   '@fontsource/cinzel@5.3.1':
     resolution: {integrity: sha512-ufbWVewK5gDCQ2PFu4JX2jQ6IQxXyyLfcLBTHew8DXnF20/sXwewVK/mE1awA4/c03zKSJk5L/YxwEwcBRXmzg==}
+
+  '@fontsource/inter@5.3.1':
+    resolution: {integrity: sha512-RaUCOltVCcHt10SO6RK5+93r+TfQkvgqZNetztdxEfEwb/+nLNGrDryDKg3giaDv5w5b9jL3WGFh4PIBUHhRHw==}
+
+  '@fontsource/jetbrains-mono@5.3.1':
+    resolution: {integrity: sha512-3OfoLKmS/+uhTMWUhJRlrzkw/1L0fFQ76nMa6KEa4XooF2vI1h8kFIf2G7LOt9GMiYnXWHBfFKwDjrpjqy/5bQ==}
 
   '@hono/node-server@1.19.19':
     resolution: {integrity: sha512-Fy9R7PACOzHU9LDpfnuzVyuVYevKQRcEG2mZhmfc+DRdmayEd3RVfa2XOt2IgGcPNgA77Yk63KBszepcMFK5Ng==}
@@ -1833,6 +1867,10 @@ snapshots:
     optional: true
 
   '@fontsource/cinzel@5.3.1': {}
+
+  '@fontsource/inter@5.3.1': {}
+
+  '@fontsource/jetbrains-mono@5.3.1': {}
 
   '@hono/node-server@1.19.19(hono@4.13.23)':
     dependencies:

@@ -96,4 +96,24 @@ export interface GiftLedger {
 
 export type VoucherRedeemResult =
   | { ok: true; api_key: string; handle: string; balance: bigint }
-  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" };
+  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" | "paused" };
+
+import type {
+  AdminAccount, AdminCharge, AdminLedgerEntry, AdminListResult, AdminVoucher, AdjustResult,
+  CreateAccountInput, UpdateAccountInput, UpdateVoucherInput,
+} from "../domain/admin.js";
+export type {
+  AdminAccount, AdminCharge, AdminLedgerEntry, AdminListResult, AdjustResult,
+} from "../domain/admin.js";
+
+/** Admin Console persistence (hexagonal port; implemented by adapters/postgres). */
+export interface AdminStore {
+  adminListAccounts(input: { search?: string; limit: number; offset: number }): Promise<AdminListResult<AdminAccount>>;
+  adminCreateAccount(input: CreateAccountInput): Promise<{ account: AdminAccount; api_key: string }>;
+  adminUpdateAccount(idOrHandle: string, patch: UpdateAccountInput): Promise<AdminAccount | null>;
+  adminAdjust(idOrHandle: string, amountMicros: bigint, reason?: string, idempotencyKey?: string): Promise<AdjustResult>;
+  adminListVouchers(input: { search?: string; status?: string; campaign?: string; limit: number; offset: number }): Promise<AdminListResult<AdminVoucher>>;
+  adminUpdateVoucher(id: string, patch: UpdateVoucherInput): Promise<AdminVoucher | null>;
+  adminListCharges(input: { status?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminCharge>>;
+  adminListLedger(input: { account?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminLedgerEntry>>;
+}

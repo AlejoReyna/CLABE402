@@ -1,0 +1,80 @@
+const GATEWAY = (import.meta.env.VITE_GATEWAY_URL as string | undefined)?.replace(/\/$/, "") ?? "";
+const KEY_STORE = "refillmx.admin_key";
+
+export const getKey = () => sessionStorage.getItem(KEY_STORE) ?? "";
+export const setKey = (value: string) => sessionStorage.setItem(KEY_STORE, value);
+export const clearKey = () => sessionStorage.removeItem(KEY_STORE);
+export const hasKey = () => getKey().length > 0;
+
+export type AdminAccount = {
+  id: string; handle: string; name: string | null; email: string | null;
+  balance_micros: string; balance_mxn: string; low_balance_threshold_mxn: string;
+  routing_mode: string; status: string; key_prefix: string | null; created_at: string;
+};
+export type AdminVoucher = {
+  id: string; code_hash: string; campaign: string; amount_micros: string; amount_mxn: string;
+  max_redemptions: number; redemptions: number; status: string; expires_at: string;
+  created_at: string; charge_id: string | null; gift_id: string | null;
+};
+export type AdminCharge = {
+  id: string; account_id: string; handle: string | null; pey_charge_id: string | null;
+  method: string; kind: string; type: string; amount_micros: string; amount_mxn: string;
+  status: string; supporter_name: string | null; supporter_note: string | null;
+  created_at: string | null; paid_at: string | null;
+};
+export type AdminLedger = {
+  id: string; account_id: string; handle: string | null; type: string;
+  amount_micros: string; amount_mxn: string; balance_after_micros: string; balance_after_mxn: string;
+  idempotency_key: string; metadata: unknown; created_at: string;
+};
+export type AdminConfig = {
+  health: string; status: string; model: string; active_model: string;
+  allow_test_cent: boolean; min_chat_reserve_mxn: string;
+  warmup_status: string; warmup_checked_at: string | null; environment: string;
+};
+export type List<T> = { data: T[]; total: number; limit: number; offset: number };
+
+export class ApiError extends Error {
+  constructor(public status: number, message: string, public body?: unknown) { super(message); }
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const res = await fetch(GATEWAY + path, {
+    ...init,
+    headers: { Authorization: "Bearer " + getKey(), "Content-Type": "application/json", ...(init.headers ?? {}) },
+  });
+  const body = await res.json().catch(() => null) as { error?: { message?: string; code?: string } } | null;
+  if (!res.ok) throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`, body);
+  return body as T;
+}
+
+const qs = (params: Record<string, string | number | undefined>) => {
+  const url = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== "") url.set(k, String(v));
+  const s = url.toString();
+  return s ? "?" + s : "";
+};
+
+export const api = {
+  accounts: (search: string, limit = 100, offset = 0) =>
+    request<List<AdminAccount>>(`/v1/admin/accounts${qs({ search, limit, offset })}`),
+  createAccount: (input: Record<string, unknown>) =>
+    request<{ account: AdminAccount; api_key: string }>("/v1/admin/accounts", { method: "POST", body: JSON.stringify(input) }),
+  updateAccount: (id: string, patch: Record<string, unknown>) =>
+    request<AdminAccount>(`/v1/admin/accounts/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  adjust: (id: string, input: Record<string, unknown>) =>
+    request<{ balance_micros: string; balance_mxn: string }>(`/v1/admin/accounts/${encodeURIComponent(id)}/adjust`, { method: "POST", body: JSON.stringify(input) }),
+  vouchers: (search: string, status?: string, limit = 100, offset = 0) =>
+    request<List<AdminVoucher>>(`/v1/admin/vouchers${qs({ search, status, limit, offset })}`),
+  createVoucher: (input: Record<string, unknown>) =>
+    request<{ codes: string[] }>("/v1/admin/vouchers", { method: "POST", body: JSON.stringify(input) }),
+  updateVoucher: (id: string, patch: Record<string, unknown>) =>
+    request<AdminVoucher>(`/v1/admin/vouchers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  charges: (status?: string, type?: string, limit = 100, offset = 0) =>
+    request<List<AdminCharge>>(`/v1/admin/charges${qs({ status, type, limit, offset })}`),
+  ledger: (type?: string, limit = 100, offset = 0) =>
+    request<List<AdminLedger>>(`/v1/admin/ledger${qs({ type, limit, offset })}`),
+  config: () => request<AdminConfig>("/v1/admin/config"),
+  warmup: () => request<{ status: string; model: string }>("/v1/admin/config/warmup", { method: "POST" }),
+  validateKey: () => request<unknown>("/v1/admin/config"),
+};

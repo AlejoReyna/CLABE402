@@ -53,6 +53,15 @@ test("health, the redeem route and the Pey webhook stay open", async () => {
   assert.equal(bad.status, 404);
 });
 
+test("the Admin Console skips the voucher gate but its API still needs the admin key", async () => {
+  // The fixture has no admin page or key: the gate must let the request through (404), not show the invite screen.
+  const page = await fetch(env.url + "/admin/");
+  assert.notEqual(page.status, 401);
+  assert.doesNotMatch(await page.text(), /Acceso solo con voucher/);
+  const api = await fetch(env.url + "/v1/admin/accounts");
+  assert.equal(((await api.json()) as { error: { code: string } }).error.code, "not_found");
+});
+
 test("redeeming a voucher sets an HttpOnly cookie that opens the site", async () => {
   const { key, setCookie } = await guest();
   assert.match(setCookie, /^c402=sk-refill-/);

@@ -28,7 +28,7 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export type FixtureAppOptions = { inviteRequired?: boolean; adminToken?: string };
+export type FixtureAppOptions = { inviteRequired?: boolean; adminToken?: string; adminApiKey?: string };
 
 export async function fixture(
   enableSecondary = false, bankAccountId?: string, minReservation?: bigint, appOptions: FixtureAppOptions = {},
@@ -113,7 +113,7 @@ export async function fixture(
   const indexPage = serveStatic({ path: ui + "index.html" });
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
-    publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined,
+    publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined, minChatReserveMxn: "0.100000",
     terminalOrigins: ["https://terminal.example"], ...appOptions });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
