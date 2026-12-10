@@ -5,12 +5,14 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY apps/api/package.json apps/api/
 COPY apps/ui/package.json apps/ui/
 COPY apps/chat/package.json apps/chat/
+COPY apps/admin/package.json apps/admin/
 COPY apps/desktop/package.json apps/desktop/
 COPY packages/shared/package.json packages/shared/
-RUN pnpm install --frozen-lockfile --filter api... --filter ui... --filter chat...
+RUN pnpm install --frozen-lockfile --filter api... --filter ui... --filter chat... --filter admin...
 COPY apps/api apps/api
 COPY apps/ui apps/ui
 COPY apps/chat apps/chat
+COPY apps/admin apps/admin
 COPY packages/shared packages/shared
 RUN pnpm -r --filter '!chat' build && CHAT_BASE=/chat/ pnpm --filter chat build && pnpm --filter api --prod deploy --legacy /runtime
 
@@ -22,6 +24,7 @@ COPY --from=build --chown=node:node /app/apps/api/db apps/api/db
 COPY --from=build --chown=node:node /app/apps/api/package.json apps/api/package.json
 COPY --from=build --chown=node:node /app/apps/ui/dist apps/ui/dist
 COPY --from=build --chown=node:node /app/apps/chat/dist apps/chat/dist
+COPY --from=build --chown=node:node /app/apps/admin/dist apps/admin/dist
 ADD https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem /app/ca/aws-rds-global.pem
 RUN chmod 0755 /app/ca && chmod 0644 /app/ca/aws-rds-global.pem
 USER node

@@ -99,7 +99,7 @@ export const accountSchema = z.object({
   balance_mxn: moneySchema,
   low_balance_threshold_mxn: moneySchema,
   recent: z.array(z.object({
-    type: z.enum(["TOPUP_CODI", "USAGE_LLM", "ADJUSTMENT"]),
+    type: z.enum(["TOPUP_CODI", "USAGE_LLM", "ADJUSTMENT", "ADMIN_ADJUST"]),
     amount_mxn: moneySchema,
     balance_after_mxn: moneySchema,
     created_at: z.string().datetime(),
