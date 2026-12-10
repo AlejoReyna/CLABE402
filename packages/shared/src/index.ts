@@ -87,7 +87,12 @@ export const accountSchema = z.object({
   event_cursor: z.string().regex(/^\d+$/),
 });
 export const sessionSchema = z.object({ api_key: z.string(), handle: z.string() });
-export const warmupSchema = z.object({ status: z.enum(["warming", "ready"]), model: z.string() });
+export const warmupSchema = z.object({
+  status: z.enum(["warming", "ready"]),
+  model: z.string(),
+  /** When the gateway last finished probing the GPU; null before the first probe. */
+  checked_at: z.string().datetime().nullable().optional(),
+});
 export type WarmupResponse = z.infer<typeof warmupSchema>;
 export const modelListSchema = z.object({
   object: z.literal("list"),
