@@ -1,0 +1,23 @@
+{
+  "name": "@refillmx/cli",
+  "private": true,
+  "type": "module",
+  "description": "clabe402: recarga con CoDi desde la terminal (o desde Codex con !clabe402) y retoma tu sesi\u00f3n de Codex con modelos abiertos.",
+  "bin": {
+    "clabe402": "dist/main.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/main.js",
+    "test": "tsx --test tests/*.test.ts"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/qrcode": "^1.5.5",
+    "tsx": "^4.20.0"
+  }
+}

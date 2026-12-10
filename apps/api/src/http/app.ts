@@ -19,6 +19,7 @@ import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { createResponsesInput, toChatRequest } from "../domain/responses.js";
+import { createMessagesInput, messagesToChat, toAnthropicError } from "../domain/messages.js";
 import { modelRoutingStrategy } from "../domain/model-routing.js";
 import { newVoucherCode, redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
@@ -68,9 +69,11 @@ export function createApp({
   const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);
   const responsesInput = createResponsesInput(maxCompletionTokens);
+  const messagesInput = createMessagesInput(maxCompletionTokens ?? defaultMaxCompletionTokens);
   const WARMUP_DEBOUNCE_MS = 30_000;
   let lastWarmupAt = 0;
   let warmupStatus: "warming" | "ready" = "warming";
+  let warmupCheckedAt: string | null = null;
   app.use("*", async (c, next) => {
     await next();
     c.header("X-Content-Type-Options", "nosniff");
@@ -114,19 +117,26 @@ export function createApp({
   app.get("/v1/models", (c) => c.json({
     object: "list", data: models.map((m) => ({ ...m.public, max_output_tokens: maxOutputTokens })),
   }));
+  // Probes the GPU (and starts the EC2 instance when it does not answer). Debounced: a probe at most every 30 s.
+  // checked_at tells clients how fresh `status` is, since a GPU that was ready may have shut itself down since.
+  function triggerWarmup(reason: "request" | "payment") {
+    const now = Date.now();
+    if (!warmup || (lastWarmupAt !== 0 && now - lastWarmupAt < WARMUP_DEBOUNCE_MS)) return;
+    lastWarmupAt = now;
+    if (reason === "payment") console.log("GPU: pago confirmado, se prende la GPU");
+    void warmup().then((ready) => {
+      warmupStatus = ready ? "ready" : "warming";
+    }).catch(() => {
+      warmupStatus = "warming";
+    }).finally(() => {
+      warmupCheckedAt = new Date().toISOString();
+    });
+  }
   app.post("/v1/warmup", async (c) => {
     if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();
     const primary = models[0]!;
-    const now = Date.now();
-    if (warmup && (lastWarmupAt === 0 || now - lastWarmupAt >= WARMUP_DEBOUNCE_MS)) {
-      lastWarmupAt = now;
-      void warmup().then((ready) => {
-        warmupStatus = ready ? "ready" : "warming";
-      }).catch(() => {
-        warmupStatus = "warming";
-      });
-    }
-    return c.json({ status: warmupStatus, model: primary.public.id }, 202);
+    triggerWarmup("request");
+    return c.json({ status: warmupStatus, model: primary.public.id, checked_at: warmupCheckedAt }, 202);
   });
   app.post("/v1/demo/session", async (c) => {
     if (!await store.rate("demo:ip:" + clientIp(c), 10, 60) || !await store.rate("demo:global", 80)) return limit();
@@ -343,6 +353,41 @@ export function createApp({
       } : undefined,
     });
   });
+  // Anthropic Messages for Claude Code (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN). Claude Code also sends
+  // background requests for Claude model ids (Haiku) unless ANTHROPIC_DEFAULT_HAIKU_MODEL is set; those, and any
+  // id outside the catalog, run on the primary open model so a missing setting does not break the session.
+  authenticated.post("/messages", async (c) => {
+    const account = c.get("account");
+    if (!await checkChatRateLimit(c, account)) return toAnthropicError(limit());
+    const input = messagesInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) {
+      return toAnthropicError(apiError(400, "invalid_request", "Revisa el formato de model, messages y max_tokens.", {
+        fields: input.error.issues.slice(0, 10).map((issue) => issue.path.join(".")),
+      }));
+    }
+    const chatRequest = messagesToChat(input.data);
+    if (!models.some((m) => m.public.id === chatRequest.model)) chatRequest.model = models[0]!.public.id;
+    const resolved = await prepareInference(c, account, chatRequest);
+    if ("error" in resolved) return toAnthropicError(resolved.error!);
+    const response = await chat.runMessages(account, resolved.model, chatRequest, {
+      sessionId: resolved.sessionId,
+      fallbackModel: resolved.fallbackModel,
+      signal: c.req.raw.signal,
+      maxCompletionTokens,
+      suggestCharge: publicOrigin ? async (targetAccount: string) => {
+        if (!await store.rate("automatic:" + targetAccount, 6) || !await store.rate("automatic:global", 60)) {
+          return null;
+        }
+        return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
+      } : undefined,
+    });
+    return response.ok ? response : toAnthropicError(response);
+  });
+  // Optional for Claude Code (it falls back to its own estimate); a rough count is enough for /context.
+  authenticated.post("/messages/count_tokens", async (c) => {
+    const raw = await c.req.text();
+    return c.json({ input_tokens: Math.ceil(raw.length / 3.5) });
+  });
   authenticated.post("/charges/codi", async (c) => {
     const input = chargeInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_charge", "Elige un método, un monto y un teléfono válido si usas Push.");
@@ -420,6 +465,8 @@ export function createApp({
     if (result === "unauthorized") return c.json({ error: "signature_invalid" }, 401);
     if (result === "invalid") return c.json({ error: "invalid_event" }, 400);
     if (result === "mismatch") return c.json({ error: "charge_mismatch" }, 422);
+    // Someone just paid to use the model: start the GPU now so the ~2.5 min cold start overlaps the wait.
+    if (result === "credited") triggerWarmup("payment");
     return c.json({ ok: true });
   });
   return app;

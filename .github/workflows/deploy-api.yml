@@ -91,6 +91,7 @@ jobs:
           MARKUP_MULTIPLIER: ${{ vars.MARKUP_MULTIPLIER }}
           PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
           INVITE_REQUIRED: ${{ vars.INVITE_REQUIRED }}
+          ALLOW_TEST_CENT: ${{ vars.ALLOW_TEST_CENT }}
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           GPU_INSTANCE_ID: ${{ vars.GPU_INSTANCE_ID }}
           GPU_AWS_REGION: ${{ vars.GPU_AWS_REGION }}

@@ -25,7 +25,7 @@ El gateway solo habla **OpenAI Chat Completions** (`/v1/chat/completions`). Cont
 | Cline | API Provider «OpenAI Compatible» en su panel | Solo documentación. Pon Max Output Tokens ≤ 2048. |
 | Cursor | «Override OpenAI Base URL» + OpenAI API Key | Solo documentación. El override es global para modelos OpenAI. |
 | Codex CLI | Solo `wire_api = "responses"` | No funciona todavía (fase 3). |
-| Claude Code | Solo `/v1/messages` (Anthropic) | No funciona todavía (fase 3). |
+| Claude Code | `/v1/messages` (Anthropic) | Funciona en local con `clabe402 seguir --claude` (6 herramientas, ventana 16k). Guía: [plan-claude-code.md](plan-claude-code.md). |
 
 Fuentes vigentes (6 dic 2026): [Kimi Code: proveedores](https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/providers-and-models.html),
 [Kimi Code: archivos](https://www.kimi.com/code/docs/en/kimi-code-cli/configuration/config-files),
