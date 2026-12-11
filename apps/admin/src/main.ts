@@ -129,8 +129,8 @@ const VIEWS: Record<Exclude<View, "config">, {
   vouchers: {
     title: "Vouchers", icon: "ticket", cta: "+ Crear voucher",
     columns: [
-      { key: "codigo", label: "Código (SHA-256)", plain: (r) => (r as AdminVoucher).code_hash,
-        render: (r) => { const v = r as AdminVoucher; return openRowBtn(`<span class="font-mono">RFL-${esc(v.code_hash.slice(0, 8).toUpperCase())}…</span>`, esc(v.campaign)); } },
+      { key: "codigo", label: "Hash SHA-256 (no redimible)", plain: (r) => (r as AdminVoucher).code_hash,
+        render: (r) => { const v = r as AdminVoucher; return openRowBtn(`<span class="font-mono">sha256:${esc(v.code_hash.slice(0, 8))}…</span>`, esc(v.campaign) + " · el código solo se ve al crear"); } },
       { key: "campana", label: "Campaña", plain: (r) => (r as AdminVoucher).campaign,
         render: (r) => `<span class="meta-chip">${esc((r as AdminVoucher).campaign)}</span>` },
       { key: "monto", label: "Monto", plain: (r) => (r as AdminVoucher).amount_mxn,
@@ -770,11 +770,11 @@ function openAccountDetail(trigger: HTMLElement, a: AdminAccount) {
 }
 function openVoucherDetail(trigger: HTMLElement, v: AdminVoucher) {
   const paused = v.status === "paused";
-  const shortCode = "RFL-" + v.code_hash.slice(0, 8).toUpperCase() + "…";
+  const shortCode = "sha256:" + v.code_hash.slice(0, 8) + "…";
   const html = popoverShell("Voucher", v.campaign,
     `<h2 class="truncate font-mono text-[15px] font-semibold text-zinc-900">${esc(shortCode)}</h2>`,
-    "Solo se guarda el SHA-256",
-    quickBtn("copy-hash", "copy", "Copiar hash"),
+    "Huella SHA-256: el código RFL-… solo se mostró al crear el voucher y no se puede recuperar",
+    "",
     detailRows("Detalles", [
       ["hash", "SHA-256", v.code_hash.slice(0, 20) + "…"],
       ["ticket", "Campaña", v.campaign],
@@ -784,12 +784,13 @@ function openVoucherDetail(trigger: HTMLElement, v: AdminVoucher) {
       ["activity", "Estado", paused ? "Pausado" : "Activo"],
     ]),
     `<span class="mr-auto">${voucherStatusBadge(v)}</span>
+     ${v.gift_id ? "" : `<button type="button" data-pop-action="reset" class="rounded-xl border border-zinc-200 px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5">${ic("check")} Resetear</button>`}
      <button type="button" data-pop-action="edit" class="rounded-xl border border-zinc-200 px-3 py-1.5 text-sm text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5">${ic("pencil")} Editar</button>
      <button type="button" data-pop-action="toggle" class="rounded-xl px-3 py-1.5 text-sm inline-flex items-center gap-1.5 ${paused ? "btn-cta" : "border border-zinc-200 text-zinc-700 hover:bg-zinc-50"}">${ic(paused ? "play" : "pause")} ${paused ? "Activar" : "Pausar"}</button>`);
   openPopover(trigger, html);
   bindPopoverActions(html, async (action) => {
-    if (action === "copy-hash") return copyText(v.code_hash, "SHA-256 copiado");
     if (action === "edit") { closePopover(false); openVoucherModal(v); return; }
+    if (action === "reset") { closePopover(false); openResetVoucherModal(v); return; }
     if (action === "toggle") {
       try {
         await api.updateVoucher(v.id, { status: paused ? "active" : "paused" });
@@ -798,6 +799,28 @@ function openVoucherDetail(trigger: HTMLElement, v: AdminVoucher) {
         await loadData();
       } catch (e) { toastError(e); }
     }
+  });
+}
+function openResetVoucherModal(v: AdminVoucher) {
+  const root = openModal(`
+    ${modalHead("Resetear voucher", "El código volverá a poder redimirse, incluso desde la misma red.")}
+    <div class="px-5 pb-5 space-y-3">
+      <p class="text-sm text-zinc-600">Esto pone los usos en <span class="font-mono font-medium text-zinc-900">0/${v.max_redemptions}</span>, borra el registro de canjes por red, activa el voucher y le da <strong>14 días</strong> más de vigencia. Las cuentas ya creadas con este código conservan su saldo.</p>
+      <p class="font-mono text-xs text-zinc-400">sha256:${esc(v.code_hash.slice(0, 16))}… · ${fmtMxn(v.amount_mxn)} · ${esc(v.campaign)}</p>
+      <div class="flex justify-end gap-2 pt-1">
+        <button type="button" data-modal-close class="rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-700 hover:bg-zinc-50">Cancelar</button>
+        <button type="button" id="reset-confirm" class="btn-cta rounded-xl px-3.5 py-2 text-sm font-medium">Resetear voucher</button>
+      </div>
+    </div>`);
+  root.querySelectorAll("[data-modal-close]").forEach((b) => b.addEventListener("click", closeModal));
+  root.querySelector("#reset-confirm")?.addEventListener("click", async () => {
+    try {
+      const res = await api.resetVoucher(v.id);
+      closeModal();
+      toast(`Voucher reseteado: ${res.cleared_redemptions} canje(s) liberado(s). Ya puede redimirse otra vez.`);
+      await loadData();
+      void loadCounts();
+    } catch (e) { toastError(e); }
   });
 }
 function openChargeDetail(trigger: HTMLElement, c: AdminCharge) {
@@ -1042,17 +1065,20 @@ function openVoucherModal(existing?: AdminVoucher) {
         const link = (code: string) => `https://www.clabe402.xyz/#${encodeURIComponent(code)}`;
         closeModal();
         openModal(`
-          ${modalHead("Voucher creado", "Copia estos códigos ahora: solo se guarda su SHA-256.")}
+          ${modalHead("Voucher creado", "Guarda estos códigos ahora (copiar o descargar): es la única vez que se muestran. En la BD solo queda su SHA-256 y la lista del admin ya no puede recuperarlos.")}
           <div class="px-5 pb-5 space-y-3">
             ${made.codes.map((code) => `<p class="rounded-xl bg-zinc-50 border border-zinc-200 px-3 py-2.5 font-mono text-sm select-all">${esc(code)}</p>
               <p class="-mt-1.5 px-1 font-mono text-[11px] text-zinc-500 break-all select-all">${esc(link(code))}</p>`).join("")}
             <div class="flex flex-wrap justify-end gap-2">
+              <button type="button" id="download-codes" class="rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5">${ic("download")} Descargar .txt</button>
               <button type="button" id="copy-codes" class="rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5">${ic("copy")} Copiar códigos</button>
               <button type="button" id="copy-links" class="rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5">${ic("copy")} Copiar enlace para LinkedIn</button>
               <button type="button" data-modal-close class="btn-cta rounded-xl px-3.5 py-2 text-sm font-medium">Listo</button>
             </div>
           </div>`);
         document.querySelector("#copy-codes")?.addEventListener("click", () => { void copyText(made.codes.join("\n"), "Códigos copiados"); });
+        document.querySelector("#download-codes")?.addEventListener("click", () =>
+          download("refillmx-vouchers.txt", made.codes.join("\n") + "\n", "text/plain"));
         document.querySelector("#copy-links")?.addEventListener("click", () => { void copyText(made.codes.map(link).join("\n"), "Enlaces copiados"); });
         document.querySelectorAll("#overlay-root [data-modal-close]").forEach((b) => b.addEventListener("click", closeModal));
       }

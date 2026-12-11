@@ -21,6 +21,10 @@ export type PaymentOptions = {
   onReady?: () => void;
   /** Last line once the GPU is ready, e.g. "Sigo con tu mensaje." */
   readyText?: string;
+  /** Amount preselected by the wallet's quick selector (one of the backend tiers: 10/20/50). */
+  initialAmount?: number;
+  /** Preview mode: no CoDi charging UI at all (amounts/methods/QR hidden); voucher redemption stays. */
+  allowCodi?: boolean;
   peso: (value: string | number) => string;
 };
 
@@ -161,7 +165,7 @@ export function gpuCard(onReady: () => void, alternative?: { name: string; use: 
 export function paymentCard(options: PaymentOptions) {
   const card = h("div", "pay-card");
   const httpHead = h("div", "pay-http font-digits");
-  const httpLabel = h("span", "pay-http-label", "HTTP 402 · PAYMENT REQUIRED");
+  const httpLabel = h("span", "pay-http-label", "HTTP 402 · SALDO INSUFICIENTE");
   const httpBalance = h("span", "pay-balance font-digits", "");
   httpHead.append(httpLabel, httpBalance);
   const title = h("p", "pay-title", options.title);
@@ -277,7 +281,7 @@ export function paymentCard(options: PaymentOptions) {
   let watchToken = 0;
   let baseline: number | undefined;
   let method: "push" | "qr" = "qr";
-  let amount = 20;
+  let amount = options.initialAmount ?? 20;
   let clock: ReturnType<typeof setInterval> | undefined;
   /** The QR charge the 402 brought, kept for when you switch to "Código QR". */
   let spare: Charge | null = options.charge?.method === "qr" ? options.charge : null;
@@ -483,17 +487,27 @@ export function paymentCard(options: PaymentOptions) {
     }
   });
 
+  // Preview: CoDi charging is switched off in the chat — the card only offers the voucher.
+  const allowCodi = options.allowCodi ?? true;
+  if (!allowCodi) {
+    for (const el of [amounts, more, methods, pushForm, qrWrap, legal]) el.hidden = true;
+    voucherForm.hidden = false;
+    voucherButton.setAttribute("aria-expanded", "true");
+  }
+
   // Push first when we know your phone (like `clabe402 recargar --push`) or when you're on the phone itself,
   // where you can't scan your own screen. Otherwise the QR, which the 402 already brings.
   const onPhone = matchMedia("(pointer: coarse)").matches;
-  if (phone.get() || onPhone) {
+  if (!allowCodi) {
+    // Voucher-only: no charge is shown or watched; redeeming the voucher finishes the card.
+  } else if (phone.get() || onPhone) {
     setMethod("push", false);
     setPressed(amount);
   } else {
     setMethod("qr", false);
     spare = null;
     if (options.charge) void showCharge(options.charge);
-    else void choose(20, true);
+    else void choose(amount, true);
   }
 
   return {

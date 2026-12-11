@@ -77,6 +77,8 @@ export const api = {
     request<{ codes: string[] }>("/v1/admin/vouchers", { method: "POST", body: JSON.stringify(input) }),
   updateVoucher: (id: string, patch: Record<string, unknown>) =>
     request<AdminVoucher>(`/v1/admin/vouchers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  resetVoucher: (id: string) =>
+    request<AdminVoucher & { cleared_redemptions: number }>(`/v1/admin/vouchers/${encodeURIComponent(id)}/reset`, { method: "POST" }),
   charges: (status?: string, type?: string, limit = 100, offset = 0) =>
     request<List<AdminCharge>>(`/v1/admin/charges${qs({ status, type, limit, offset })}`),
   ledger: (type?: string, limit = 100, offset = 0) =>

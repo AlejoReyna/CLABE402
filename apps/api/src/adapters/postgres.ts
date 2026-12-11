@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { chargeSchema } from "@refillmx/shared";
 import type { Account, Charge, DomainEvent, FundDetails, RoutingMode, ThreadInput, Usage, UsageStats } from "@refillmx/shared";
 import { estimatedCardSavings, money } from "../domain/money.js";
-import type { AdminStore, ChargeStore, GiftIssueResult, GiftVoucherIssueResult, GiftVoucherLedger, VoucherRedeemResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
+import type { AdminStore, ChargeStore, GiftIssueResult, GiftVoucherIssueResult, GiftVoucherLedger, VoucherRedeemResult, VoucherResetResult, GiftLedger, PaymentLedger, PaymentProvider, UsageLedger } from "../ports/services.js";
 import { adjustedBalance } from "../domain/admin.js";
 import type {
   AdminAccount, AdminCharge, AdminLedgerEntry, AdminListResult, AdminVoucher, AdjustResult,
@@ -990,6 +990,27 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
           expires_at = COALESCE(${patch.expires_at ? new Date(patch.expires_at).toISOString() : null}::timestamptz, expires_at)
         WHERE code_hash = ${before.code_hash} RETURNING *`);
       return row ? toAdminVoucher(row) : null;
+    });
+  }
+
+  /** Lets a burned (redeemed/exhausted/paused/expired) operator voucher redeem again, same network included. */
+  async adminResetVoucher(id: string): Promise<VoucherResetResult> {
+    return this.db.transaction(async (tx) => {
+      const { rows: [before] } = await tx.execute<AdminVoucherRow>(sql`
+        SELECT * FROM vouchers WHERE code_hash = ${id} OR code_hash LIKE ${id.toLowerCase() + "%"} FOR UPDATE`);
+      if (!before) return { ok: false, reason: "not_found" };
+      if (before.gift_id) return { ok: false, reason: "gift_voucher" };
+      // Free the early-access slots the burned redemptions took (one per method when capped),
+      // or a trial voucher would stay slot_taken even at 0 redemptions.
+      await tx.execute(sql`DELETE FROM early_access_slots WHERE account_id IN
+        (SELECT account_id FROM voucher_redemptions WHERE code_hash = ${before.code_hash})`);
+      const { rowCount } = await tx.execute(sql`
+        DELETE FROM voucher_redemptions WHERE code_hash = ${before.code_hash}`);
+      const { rows: [row] } = await tx.execute<AdminVoucherRow>(sql`
+        UPDATE vouchers SET redemptions = 0, status = 'active',
+          expires_at = now() + interval '14 days'
+        WHERE code_hash = ${before.code_hash} RETURNING *`);
+      return { ok: true, voucher: toAdminVoucher(row!), clearedRedemptions: rowCount ?? 0 };
     });
   }
 

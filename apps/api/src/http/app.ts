@@ -254,6 +254,9 @@ export function createApp({
       });
     }
     if (outcome.trial) markDevice(c, outcome.account);
+    // A credited balance enables chat right away: wake the GPU like a confirmed payment,
+    // unless this is a free trial voucher under a no-wake trial policy (it runs only on a warm GPU).
+    if (!outcome.trial || trial.wakesGpu) triggerWarmup("payment");
     return c.json({
       api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance),
       expires_at: outcome.expires_at?.toISOString() ?? null,

@@ -4,6 +4,8 @@ export type Message = {
   id: string; role: "user" | "assistant"; text: string; model?: string; at: number;
   /** Assistant only: the user prompt that produced this reply, plus real usage for the receipt / API view. */
   prompt?: string; inTokens?: number; outTokens?: number; costMxn?: number; maxTokens?: number;
+  /** Assistant only: balance right after this reply was charged (receipt line). */
+  balanceAfter?: number;
   /** User only: downscaled image data URLs attached to this message (sent as image_url parts). */
   images?: string[];
 };
@@ -27,6 +29,7 @@ export function loadThreads(): Thread[] {
       messages: t.messages.filter((m: Message) => m && typeof m.text === "string" && (m.role === "user" || m.role === "assistant"))
         .map((m: Message) => ({
           ...m, id: typeof m.id === "string" ? m.id : uid(), at: Number(m.at) || Date.now(),
+          balanceAfter: typeof m.balanceAfter === "number" && Number.isFinite(m.balanceAfter) ? m.balanceAfter : undefined,
           images: Array.isArray(m.images) ? m.images.filter((i) => typeof i === "string" && i.startsWith("data:image/")).slice(0, 4) : undefined,
         })),
     }));

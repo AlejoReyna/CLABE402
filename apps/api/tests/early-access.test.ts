@@ -93,13 +93,6 @@ test("an expired trial account gets 403 trial_expired", async () => {
   assert.equal((await blocked.json() as Err).error.code, "trial_expired");
 });
 
-test("judge vouchers and access_hours 0 never expire", async () => {
-  const judge = await (await redeem(await voucher("jurado-ea"))).json() as { expires_at: string | null };
-  assert.equal(judge.expires_at, null);
-  const forever = await (await redeem(await voucher("linkedin-ea", 0))).json() as { expires_at: string | null };
-  assert.equal(forever.expires_at, null);
-});
-
 test("with the GPU asleep a trial account does not wake it", async () => {
   const { api_key: key } = await (await redeem(await voucher())).json() as { api_key: string };
   gpu = "off";
@@ -114,6 +107,15 @@ test("with the GPU asleep a trial account does not wake it", async () => {
   } finally {
     gpu = "ready";
   }
+});
+
+// After the GPU-asleep test on purpose: a judge (non-trial) redeem wakes/probes the GPU and
+// leaves warmupStatus ready, which would hide the needs_balance signal that test asserts.
+test("judge vouchers and access_hours 0 never expire", async () => {
+  const judge = await (await redeem(await voucher("jurado-ea"))).json() as { expires_at: string | null };
+  assert.equal(judge.expires_at, null);
+  const forever = await (await redeem(await voucher("linkedin-ea", 0))).json() as { expires_at: string | null };
+  assert.equal(forever.expires_at, null);
 });
 
 test("a trial account runs one request at a time", async () => {
