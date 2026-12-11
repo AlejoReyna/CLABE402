@@ -1,9 +1,26 @@
 import { z } from "zod";
 
 const textPart = z.object({ type: z.literal("text"), text: z.string() }).strict();
+/* OpenAI-compatible image part: https URL or data URL from the web chat. The URL cap (~2.6 MB of
+ * base64) matches the chat route's body limit; whether the upstream checkpoint can see it depends
+ * on how vLLM was started (see UPSTREAM_VISION_ENABLED / --language-model-only). */
+const IMAGE_MIMES = ["png", "jpeg", "jpg", "webp", "gif"];
+export function isAllowedImageUrl(url: string): boolean {
+  if (url.startsWith("https://") && url.length <= 8_192) return true;
+  const match = /^data:image\/([a-z]+);base64,([A-Za-z0-9+/=]+)$/.exec(url);
+  return Boolean(match && IMAGE_MIMES.includes(match[1]!) && match[2]!.length % 4 === 0);
+}
+const imagePart = z.object({
+  type: z.literal("image_url"),
+  image_url: z.object({
+    url: z.string().min(1).max(2_600_000).refine(isAllowedImageUrl, "La imagen debe ser https:// o un data URL de imagen válido."),
+    detail: z.enum(["auto", "low", "high"]).optional(),
+  }).strict(),
+}).strict();
+export type ImagePart = z.infer<typeof imagePart>;
 const message = z.object({
   role: z.enum(["system", "developer", "user", "assistant", "tool"]),
-  content: z.union([z.string(), z.array(textPart), z.null()]).optional(),
+  content: z.union([z.string(), z.array(z.union([textPart, imagePart])), z.null()]).optional(),
   name: z.string().max(64).optional(),
   tool_call_id: z.string().max(256).optional(),
   tool_calls: z.array(z.object({

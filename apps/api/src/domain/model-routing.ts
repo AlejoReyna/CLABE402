@@ -23,7 +23,7 @@ export function modelRoutingStrategy(
   return {
     select({ messages }) {
       const prompts = messages.filter(({ role }) => role === "user").map(({ content }) =>
-        typeof content === "string" ? content : content?.map(({ text }) => text).join(" ") ?? "");
+        typeof content === "string" ? content : content?.map((p) => p.type === "text" ? p.text : "").join(" ") ?? "");
       const latest = prompts.at(-1) ?? "";
       const long = latest.length >= 2000 || prompts.join("\n").length >= 8000;
       return long || architecture.test(latest) ? secondaryModelId : primaryModelId;

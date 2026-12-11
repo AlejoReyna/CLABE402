@@ -290,6 +290,19 @@ ul, ol { list-style: none; }
 .composer-box:focus-within { border-color: rgba(245,197,66,0.60); }
 .composer-row { display: flex; align-items: flex-end; gap: .5rem; padding: .55rem .55rem .55rem .85rem; }
 .composer-prefix { color: var(--gold); font-weight: 700; align-self: center; padding-bottom: .1rem; }
+.composer-attach { align-self: center; flex: none; }
+.composer-attach:hover { color: var(--gold); }
+.attachments { display: flex; gap: .5rem; flex-wrap: wrap; padding: .65rem .85rem 0; }
+.attach-thumb { position: relative; width: 60px; height: 60px; border-radius: 3px; overflow: hidden; border: 1px solid var(--line-strong); flex: none; }
+.attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.attach-remove {
+  position: absolute; top: 2px; right: 2px; width: 1.35rem; height: 1.35rem; display: grid; place-items: center;
+  border-radius: 2px; background: rgba(0,0,0,0.78); color: #fff;
+}
+.attach-remove:hover { background: rgba(0,0,0,0.95); color: var(--gold); }
+.attach-remove svg { width: .8rem; height: .8rem; }
+.msg-images { display: flex; flex-wrap: wrap; gap: .45rem; margin-bottom: .55rem; }
+.msg-images img { max-width: 240px; max-height: 190px; border-radius: 3px; border: 1px solid var(--line-strong); display: block; }
 .composer textarea {
   flex: 1; min-width: 0; resize: none; border: 0; background: none; outline: none;
   padding: .45rem .2rem; font-size: 1rem; line-height: 1.45; max-height: 12.5rem; color: var(--text);

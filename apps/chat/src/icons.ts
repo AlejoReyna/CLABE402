@@ -24,6 +24,7 @@ import fileText from "lucide/icons/file-text.svg?raw";
 import webhook from "lucide/icons/webhook.svg?raw";
 import panelRight from "lucide/icons/panel-right.svg?raw";
 import scale from "lucide/icons/scale.svg?raw";
+import imagePlus from "lucide/icons/image-plus.svg?raw";
 
-export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone, zap, copy, check, fileText, webhook, panelRight, scale };
+export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone, zap, copy, check, fileText, webhook, panelRight, scale, imagePlus };
 export type IconName = keyof typeof icons;

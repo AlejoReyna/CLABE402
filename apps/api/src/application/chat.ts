@@ -205,7 +205,12 @@ export class ChatGateway {
   ) {
     const id = randomUUID();
     const maxTokens = input.max_completion_tokens ?? input.max_tokens ?? Math.min(1024, options.maxCompletionTokens ?? 1024);
-    const promptBudget = Buffer.byteLength(JSON.stringify(input)) * 2 + 512;
+    // Image data URLs are megabytes of base64 but only ~1k prompt tokens each: size the reservation
+    // on everything else and add a flat per-image allowance (settlement still bills the real usage).
+    const imageParts = input.messages.reduce((n, m) =>
+      n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === "image_url").length : 0), 0);
+    const sized = JSON.stringify(input).replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]*/g, "data:,");
+    const promptBudget = Buffer.byteLength(sized) * 2 + 512 + imageParts * 1024;
     const predicted = quote(model.price, promptBudget, maxTokens, this.exchange, this.markup).mxn;
     const required = predicted > this.minReservation ? predicted : this.minReservation;
     const balance = await this.ledger.reserve(id, account, required, model.public.id);
