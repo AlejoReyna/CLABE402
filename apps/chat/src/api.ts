@@ -127,13 +127,44 @@ export function modelName(id: string) {
   return version ? "Qwen" + version : id;
 }
 
-export type ChatMessage = { role: "system" | "user" | "assistant"; content: string };
+export type ContentPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+export type ChatMessage = { role: "system" | "user" | "assistant"; content: string | ContentPart[] };
 export type StreamResult =
   | { kind: "done"; text: string; usage?: { prompt_tokens: number; completion_tokens: number } }
   | { kind: "payment"; charge: Charge | null; balance?: string };
 
 /** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge.
  *  `maxTokens` is the composer's depth selector, capped at the model's real server-side maximum. */
+/** Tools the gateway executes server-side (web search/fetch); the model never runs them itself. */
+export const SERVER_TOOLS = [
+  {
+    type: "function",
+    function: {
+      name: "web_search",
+      description: "Busca en internet información actual o externa.",
+      parameters: {
+        type: "object",
+        properties: { query: { type: "string" }, count: { type: "number" } },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "web_fetch",
+      description: "Lee una URL pública HTTPS como texto plano.",
+      parameters: {
+        type: "object",
+        properties: { url: { type: "string" } },
+        required: ["url"],
+      },
+    },
+  },
+];
+
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
   signal: AbortSignal, maxTokens = 1024): Promise<StreamResult> {
   const response = await fetch(endpoint("/v1/chat/completions"), {
@@ -141,6 +172,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
     headers: authHeaders(true),
     body: JSON.stringify({
       model: model.id, messages, stream: true, stream_options: { include_usage: true },
+      tools: SERVER_TOOLS, tool_choice: "auto",
       max_tokens: Math.min(maxTokens, model.maxOutput),
     }),
     signal, referrerPolicy: "no-referrer", credentials: "omit",

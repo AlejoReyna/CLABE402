@@ -4,6 +4,8 @@ export type Message = {
   id: string; role: "user" | "assistant"; text: string; model?: string; at: number;
   /** Assistant only: the user prompt that produced this reply, plus real usage for the receipt / API view. */
   prompt?: string; inTokens?: number; outTokens?: number; costMxn?: number; maxTokens?: number;
+  /** User only: downscaled image data URLs attached to this message (sent as image_url parts). */
+  images?: string[];
 };
 export type Thread = { id: string; title: string; updatedAt: number; messages: Message[] };
 
@@ -23,7 +25,10 @@ export function loadThreads(): Thread[] {
       title: typeof t.title === "string" ? t.title : "Hilo nuevo",
       updatedAt: Number(t.updatedAt) || Date.now(),
       messages: t.messages.filter((m: Message) => m && typeof m.text === "string" && (m.role === "user" || m.role === "assistant"))
-        .map((m: Message) => ({ ...m, id: typeof m.id === "string" ? m.id : uid(), at: Number(m.at) || Date.now() })),
+        .map((m: Message) => ({
+          ...m, id: typeof m.id === "string" ? m.id : uid(), at: Number(m.at) || Date.now(),
+          images: Array.isArray(m.images) ? m.images.filter((i) => typeof i === "string" && i.startsWith("data:image/")).slice(0, 4) : undefined,
+        })),
     }));
   } catch {
     return [];

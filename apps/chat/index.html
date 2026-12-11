@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
+    content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Pregúntale a la IA y paga en pesos con CoDi, solo lo que usas.">
@@ -83,8 +83,11 @@
 
       <form id="composer" class="composer" autocomplete="off">
         <div class="composer-box">
+          <div id="attachments" class="attachments" hidden></div>
           <div class="composer-row">
             <span class="composer-prefix" aria-hidden="true">&gt;</span>
+            <button id="attach" class="icon-btn composer-attach" type="button" aria-label="Adjuntar imagen" title="Adjuntar imagen"><span data-icon="imagePlus"></span></button>
+            <input id="image-input" type="file" accept="image/*" multiple hidden>
             <label class="sr-only" for="input">Escribe tu mensaje</label>
             <textarea id="input" rows="1" maxlength="12000" placeholder="Pregunta lo que quieras…" enterkeyhint="send"></textarea>
             <button id="model-pro" class="model-chip" type="button" aria-pressed="false" hidden

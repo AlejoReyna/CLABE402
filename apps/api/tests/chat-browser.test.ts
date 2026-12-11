@@ -132,15 +132,26 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Listo desde el gateway/);
       assert.match(await page.textContent("#balance-pill") ?? "", /^\$(49\.\d\d|50\.00)$/);
 
+      // 3b. An attached image rides as image_url parts and shows as a thumbnail in the thread.
+      const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+      await page.setInputFiles("#image-input", { name: "foto.png", mimeType: "image/png", buffer: png });
+      await page.waitForSelector(".attach-thumb img");
+      await page.fill("#input", "¿Qué se ve en esta imagen?");
+      await page.click("#send");
+      await page.waitForFunction(() =>
+        [...document.querySelectorAll(".msg.assistant .bubble")].filter((b) => !b.classList.contains("typing") && b.textContent?.trim()).length >= 2);
+      assert.ok(await page.locator(".msg.user .msg-images img").count() >= 1);
+      assert.match(await page.textContent(".receipt") ?? "", /in \d+ · out \d+ \(\d+ tok\)/);
+
       // 4. Wallet: balance, messages left, today's spend, actions.
       if (width < 1280) await page.click("#open-wallet-panel");
       await page.waitForSelector(".telemetry-grid");
-      await page.waitForFunction(() => /Mensajes\s*1/.test(document.getElementById("wallet")?.textContent ?? ""));
+      await page.waitForFunction(() => /Mensajes\s*2/.test(document.getElementById("wallet")?.textContent ?? ""));
       const wallet = await page.textContent("#wallet");
       assert.match(wallet!, /Saldo disponible/);
       assert.match(wallet!, /Alcance estimado\s*~[\d,]+ msg/);
       assert.match(wallet!, /HOY LLEVAS/);
-      assert.match(wallet!, /Mensajes\s*1/);
+      assert.match(wallet!, /Mensajes\s*2/);
       for (const label of ["Recargar con CoDi", "Voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
       await shot(page, tag + "-4-panel-saldo");
 

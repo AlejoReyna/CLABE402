@@ -7,7 +7,7 @@ import {
   GATEWAY, account, authHeaders, balance, config, endpoint, ensureAccount, models, redeemVoucher, reply, saveWithEmail,
   streamChat, usageToday,
 } from "./api";
-import type { ChatMessage, Model } from "./api";
+import type { ChatMessage, ContentPart, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
@@ -54,6 +54,10 @@ let allowCent = false;
 let gift: GiftCheckoutController | undefined;
 let pendingPayment: { stop(): void } | undefined;
 let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
+/** Downscaled image data URLs waiting in the composer (max 4 per message). */
+let pendingImages: string[] = [];
+const MAX_IMAGES = 4;
+const IMAGE_MAX_PX = 1024;
 
 const peso = (value: string | number) => "$" + Number(value).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 /** Usage can be fractions of a cent; say so instead of showing $0.00. */
@@ -427,7 +431,18 @@ function messageNode(message: Message) {
   if (message.role === "user") {
     const bubble = document.createElement("div");
     bubble.className = "bubble";
-    bubble.textContent = message.text;
+    if (message.images?.length) {
+      const row = document.createElement("div");
+      row.className = "msg-images";
+      for (const url of message.images) {
+        const img = document.createElement("img");
+        img.src = url;
+        img.alt = "Imagen adjunta";
+        row.append(img);
+      }
+      bubble.append(row);
+    }
+    if (message.text) bubble.append(document.createTextNode(message.text));
     li.append(bubble);
     return li;
   }
@@ -512,7 +527,10 @@ function updateModelPill() {
 
 async function submit(text: string) {
   const clean = text.trim();
-  if (!clean || busy) return;
+  if ((!clean && !pendingImages.length) || busy) return;
+  const images = [...pendingImages];
+  pendingImages = [];
+  renderAttachments();
   let thread = active();
   if (!thread) {
     thread = { id: uid(), title: titleFrom(clean), updatedAt: Date.now(), messages: [] };
@@ -521,7 +539,7 @@ async function submit(text: string) {
   }
   pendingPayment?.stop();
   list.querySelectorAll(".msg.notice, .msg.pay").forEach((node) => node.remove());
-  const message: Message = { id: uid(), role: "user", text: clean, at: Date.now() };
+  const message: Message = { id: uid(), role: "user", text: clean, at: Date.now(), images: images.length ? images : undefined };
   thread.messages.push(message);
   thread.updatedAt = Date.now();
   saveThreads(threads);
@@ -563,7 +581,18 @@ async function respond() {
     const model = currentModel();
     if (!model) throw new Error("El servicio no tiene modelos disponibles ahora.");
     head.querySelector(".font-digits")!.textContent = model.id;
-    const history: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => ({ role: m.role, content: m.text }));
+    // Images ride only on the newest user turn (resending every past image would blow the body limit
+    // and the token budget); older turns keep a text placeholder.
+    const history: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
+      if (m.role === "user" && m.images?.length && m.id === [...thread.messages].reverse().find((u) => u.role === "user")?.id) {
+        const parts: ContentPart[] = [
+          ...(m.text ? [{ type: "text" as const, text: m.text }] : []),
+          ...m.images.map((url) => ({ type: "image_url" as const, image_url: { url } })),
+        ];
+        return { role: m.role, content: parts };
+      }
+      return { role: m.role, content: m.role === "user" && m.images?.length ? m.text + "\n[imagen adjunta]" : m.text };
+    });
     const result = await streamChat(model, [{ role: "system", content: SYSTEM_PROMPT }, ...history], (partial) => {
       text = partial;
       bubble.classList.remove("typing");
@@ -685,6 +714,90 @@ for (const button of document.querySelectorAll<HTMLButtonElement>("[data-task]")
   button.addEventListener("click", () => void submit(TASKS[button.dataset.task!] ?? ""));
 }
 
+/* ─── Image attachments: pick, paste or drop; downscaled to ≤1024px JPEG ──── */
+function renderAttachments() {
+  const wrap = $("attachments");
+  wrap.replaceChildren();
+  wrap.hidden = pendingImages.length === 0;
+  pendingImages.forEach((url, index) => {
+    const thumb = document.createElement("div");
+    thumb.className = "attach-thumb";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = "Imagen adjunta " + (index + 1);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "attach-remove";
+    remove.setAttribute("aria-label", "Quitar imagen " + (index + 1));
+    remove.innerHTML = icons.x;
+    remove.addEventListener("click", () => {
+      pendingImages = pendingImages.filter((_, i) => i !== index);
+      renderAttachments();
+      updateEstimate();
+    });
+    thumb.append(img, remove);
+    wrap.append(thumb);
+  });
+}
+
+/** Re-encodes through canvas: caps size (base64 inflates ~33%) and strips EXIF/location metadata. */
+async function fileToDataUrl(file: File): Promise<string> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error("No pudimos leer esa imagen. Prueba con JPG o PNG."));
+      el.src = url;
+    });
+    const scale = Math.min(1, IMAGE_MAX_PX / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("No pudimos procesar esa imagen.");
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL("image/jpeg", 0.82);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function addImageFiles(files: FileList | File[]) {
+  const incoming = [...files].filter((f) => f.type.startsWith("image/"));
+  if (!incoming.length) return;
+  if (pendingImages.length + incoming.length > MAX_IMAGES) {
+    toast("Máximo " + MAX_IMAGES + " imágenes por mensaje", "error");
+    incoming.splice(MAX_IMAGES - pendingImages.length);
+  }
+  for (const file of incoming) {
+    try {
+      pendingImages.push(await fileToDataUrl(file));
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "No pudimos leer esa imagen.", "error");
+    }
+  }
+  renderAttachments();
+  updateEstimate();
+  input.focus();
+}
+
+const fileInput = $<HTMLInputElement>("image-input");
+$("attach").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", async () => {
+  await addImageFiles(fileInput.files ?? []);
+  fileInput.value = "";
+});
+input.addEventListener("paste", (event) => {
+  const files = event.clipboardData?.files;
+  if (files?.length) void addImageFiles(files);
+});
+form.addEventListener("dragover", (event) => event.preventDefault());
+form.addEventListener("drop", (event) => {
+  event.preventDefault();
+  if (event.dataTransfer?.files.length) void addImageFiles(event.dataTransfer.files);
+});
+
 function autosize() {
   input.style.height = "auto";
   input.style.height = Math.min(input.scrollHeight, 200) + "px";
@@ -701,7 +814,7 @@ form.addEventListener("submit", (event) => {
   event.preventDefault();
   if (busy) return busy.abort();
   const text = input.value;
-  if (!text.trim()) return input.focus();
+  if (!text.trim() && !pendingImages.length) return input.focus();
   input.value = "";
   autosize();
   updateEstimate();
@@ -732,7 +845,7 @@ paintDepths();
 
 function updateEstimate() {
   const m = displayModel();
-  const estIn = input.value.trim() ? Math.max(1, Math.ceil(input.value.trim().length / 4)) : 0;
+  const estIn = (input.value.trim() ? Math.max(1, Math.ceil(input.value.trim().length / 4)) : 0) + pendingImages.length * 1024;
   const maxOut = Math.min(depth, m.maxOutput || depth);
   const estCost = (estIn * m.input + maxOut * m.output) / 1_000_000;
   $("estimate").textContent = estIn
