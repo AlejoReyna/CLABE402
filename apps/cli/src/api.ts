@@ -18,7 +18,8 @@ export type Account = {
   usage_stats?: { samples: number; avg_cost_mxn: string; last: { model: string; cost_mxn: string } | null };
 };
 
-export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null; needs_balance?: boolean };
+export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null; needs_balance?: boolean;
+  wake_limited?: boolean; alternative_model?: string };
 
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {

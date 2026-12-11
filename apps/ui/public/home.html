@@ -129,6 +129,27 @@ canvas.ring{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-
   #texto3{display:flex;flex-direction:column;gap:28px}
   #paso3 .paso,#paso3 .cierre3{opacity:1;pointer-events:auto}
 }
+/* Tokens por recarga: datos de GET /v1/public/pricing (los mismos precios con los que cobra el gateway) */
+#recarga{position:relative;z-index:2;background:#000;padding:clamp(56px,10vh,120px) max(6vw,18px);border-top:1px solid var(--line)}
+.rc-in{max-width:1080px;margin:0 auto}
+.rc-title{margin:0;font-size:clamp(24px,3vw,38px);font-weight:600;line-height:1.16;letter-spacing:-.015em}
+.rc-sub{margin:10px 0 0;max-width:640px;color:#b8ad99;font-size:clamp(14px,1.2vw,17px)}
+.rc-amounts{display:flex;gap:8px;margin:28px 0 22px;flex-wrap:wrap}
+.rc-amounts button{min-height:44px;padding:0 20px;border:1px solid var(--line);background:var(--card2);color:var(--ink);font:inherit;font-weight:600;font-variant-numeric:tabular-nums;border-radius:2px;cursor:pointer}
+.rc-amounts button[aria-pressed="true"]{background:var(--gold);color:#000;border-color:var(--gold)}
+.rc-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.rc-card{border:1px solid var(--line);background:#0b0a07;padding:22px;display:flex;flex-direction:column;gap:6px}
+.rc-model{margin:0;color:var(--mute);font-size:13px;letter-spacing:.02em}
+.rc-tokens{margin:4px 0 0;font-size:clamp(34px,4.4vw,52px);font-weight:700;line-height:1.05;letter-spacing:-.02em;color:var(--gold2);font-variant-numeric:tabular-nums}
+.rc-unit{margin:0;color:var(--ink);font-size:15px}
+.rc-alt,.rc-price{margin:0;color:#b8ad99;font-size:14px;font-variant-numeric:tabular-nums}
+.rc-cost{margin:10px 0 0;padding-top:10px;border-top:1px solid var(--line);color:var(--ink);font-size:14px;line-height:1.45}
+.rc-how{margin-top:18px;border:1px solid var(--line);background:#0b0a07}
+.rc-how summary{cursor:pointer;padding:14px 18px;font-weight:600;color:var(--gold)}
+.rc-how div{padding:0 18px 16px;color:#b8ad99;font-size:14px;line-height:1.55}
+.rc-how p{margin:0 0 8px}
+.rc-how a{color:var(--gold2)}
+.rc-how code{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace;font-size:13px;color:var(--ink)}
 </style>
 </head>
 <body>
@@ -159,6 +180,18 @@ canvas.ring{position:fixed;inset:0;width:100%;height:100%;display:block;pointer-
       <p class="s2-close s2-line" id="s2Close" data-s="0.85" data-e="0.93">Porque la IA no debería ser un lujo.</p>
       <p class="s2-src s2-line" data-s="0.88" data-e="0.96">Concanaco, vía Publimetro, dic 2026</p>
     </div>
+  </div>
+</section>
+<section id="recarga" aria-labelledby="rcTitle" hidden>
+  <div class="rc-in">
+    <h2 id="rcTitle" class="rc-title">¿Cuánto te alcanza tu recarga?</h2>
+    <p class="rc-sub">Calculado con los mismos precios con los que se cobra cada respuesta, y con lo que nos cobra AWS por producirla.</p>
+    <div class="rc-amounts" role="group" aria-label="Monto de la recarga" id="rcAmounts"></div>
+    <div class="rc-cards" id="rcCards" aria-live="polite"></div>
+    <details class="rc-how" id="rcHow">
+      <summary>Cómo lo calculamos</summary>
+      <div id="rcHowBody"></div>
+    </details>
   </div>
 </section>
 <section id="paso3" aria-label="Cómo recargar">
@@ -1283,6 +1316,63 @@ if(reduce3){
 }
 }
 }
+</script>
+<script>
+/* Tokens por recarga. Todo sale de /v1/public/pricing; si no responde, la sección no se muestra (sin cifras inventadas). */
+(() => {
+  const root = document.getElementById("recarga");
+  const amountsEl = document.getElementById("rcAmounts"), cardsEl = document.getElementById("rcCards"), howEl = document.getElementById("rcHowBody");
+  const nf = new Intl.NumberFormat("es-MX", {maximumFractionDigits: 2}), mx = new Intl.NumberFormat("es-MX", {style: "currency", currency: "MXN", maximumFractionDigits: 2});
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text !== undefined) n.textContent = text; return n; };
+  const big = (n) => {
+    if (n < 1e6) return [nf.format(Math.floor(n / 1e3)), "mil tokens"];
+    const m = Math.floor(n / 1e4) / 100;
+    return [nf.format(m), m === 1 ? "millón de tokens" : "millones de tokens"];
+  };
+  const short = (n) => n >= 1e6 ? nf.format(Math.floor(n / 1e4) / 100) + " millones" : nf.format(Math.floor(n / 1e3)) + " mil";
+  const peso = (s) => mx.format(Number(s));
+  function render(data, amount) {
+    for (const b of amountsEl.children) b.setAttribute("aria-pressed", String(Number(b.dataset.amount) === amount));
+    cardsEl.replaceChildren(...data.models.map((m) => {
+      const r = m.recharges.find((x) => x.amount_mxn === amount);
+      const card = el("article", "rc-card");
+      const [n, unit] = big(r.tokens);
+      card.append(el("p", "rc-model", m.hosting === "dedicated" ? m.label + " · GPU dedicada" : m.label + " · Amazon Bedrock"),
+        el("p", "rc-tokens", "≈ " + n), el("p", "rc-unit", unit + " en una conversación típica"),
+        el("p", "rc-alt", "o " + short(r.output_only_tokens) + " tokens si solo cuentas respuestas"),
+        el("p", "rc-price", peso(m.mxn_per_million.input) + " por millón que lee · " + peso(m.mxn_per_million.output) + " por millón que escribe"));
+      const c = m.cost;
+      if (c && c.kind === "per_token") card.append(el("p", "rc-cost", "AWS nos cobra " + peso(c.mxn_per_million.output) +
+        " por millón que escribe; tú pagas " + peso(m.mxn_per_million.output) + ". Cada token cubre su costo."));
+      if (c && c.kind === "gpu_hour") card.append(el("p", "rc-cost", "La GPU (" + c.instance + ") cuesta " + peso(c.mxn_per_hour) +
+        " la hora y se apaga sola tras " + c.idle_minutes + " minutos sin uso. Se paga sola desde " + nf.format(c.break_even_output_tokens_per_second) + " tokens por segundo."));
+      return card;
+    }));
+  }
+  function how(data) {
+    const p = (text) => el("p", "", text);
+    const code = el("p"); code.append("Los datos son públicos: ");
+    const a = el("a", "", "/v1/public/pricing"); a.href = "/v1/public/pricing"; code.append(a, ". Tu saldo en /v1/account/balance baja con la misma fórmula.");
+    const src = el("p"); src.append("Precios de AWS: ");
+    data.sources.forEach((s, i) => { const l = el("a", "", s.label); l.href = s.url; l.rel = "noopener"; l.target = "_blank"; if (i) src.append(" · "); src.append(l); });
+    howEl.replaceChildren(
+      p("Precio por millón de tokens = precio en dólares × " + nf.format(Number(data.usd_to_mxn)) + " pesos por dólar × " + nf.format(Number(data.markup)) + " de margen."),
+      p("Una conversación típica lee " + data.mix.input + " tokens por cada " + data.mix.output + " que escribe, porque cada mensaje reenvía la historia. Con ese reparto sale la cifra grande; la pequeña cuenta solo lo que escribe."),
+      p("Cada respuesta se cobra con los tokens que reporta el modelo, redondeado al millonésimo de peso. Lo que no usas se queda en tu saldo."),
+      code, src);
+  }
+  fetch("/v1/public/pricing", {headers: {Accept: "application/json"}}).then((r) => r.ok ? r.json() : Promise.reject(r.status)).then((data) => {
+    if (!data || !Array.isArray(data.models) || !data.models.length) return;
+    let amount = data.recharges_mxn.includes(20) ? 20 : data.recharges_mxn[0];
+    amountsEl.replaceChildren(...data.recharges_mxn.map((v) => {
+      const b = el("button", "", "$" + v); b.type = "button"; b.dataset.amount = String(v);
+      b.addEventListener("click", () => { amount = v; render(data, amount); });
+      return b;
+    }));
+    render(data, amount); how(data);
+    root.hidden = false;
+  }).catch(() => {});
+})();
 </script>
 </body>
 </html>

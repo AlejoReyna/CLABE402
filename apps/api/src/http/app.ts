@@ -32,6 +32,10 @@ import type { catalog } from "../domain/catalog.js";
 type Model = ReturnType<typeof catalog>[number];
 import type { ChatRequest } from "../ports/services.js";
 import type { GpuStatus } from "../domain/gpu-status.js";
+import { publicPricing } from "../domain/pricing.js";
+import type { CostBasis } from "../domain/pricing.js";
+import { wakeRequester } from "../domain/wake-guard.js";
+import type { WakeGuard } from "../domain/wake-guard.js";
 
 type Deps = {
   store: PostgresStore;
@@ -70,6 +74,13 @@ type Deps = {
   /** Requests per minute for one priority account. */
   priorityRatePerMinute?: number;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
+  /** AWS cost each price must cover, published by GET /v1/public/pricing. Defaults to DEFAULT_COST_BASIS. */
+  costBasis?: CostBasis;
+  /** FX and markup the ledger bills with, so the public price list is the same math. */
+  fx?: bigint;
+  markup?: bigint;
+  /** Caps on cold GPU starts per account and per network. Undefined = no cap. */
+  wakeGuard?: WakeGuard;
 };
 
 const chargeId = z.string().uuid();
@@ -89,7 +100,8 @@ function clientIp(c: Context) {
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOrigins = [], minChatReserveMxn,
-  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus,
+  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, costBasis,
+  fx = 19_770_000n, markup = 1_200_000n, wakeGuard,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -176,6 +188,13 @@ export function createApp({
     return c.json(await gpuStatus());
   });
   app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent }));
+  // Price list and tokens per recharge for the home page. Same catalog and quote() the ledger bills with, plus the
+  // AWS cost each price covers, so anyone can check the figures. Open (no voucher): it reads no account and spends nothing.
+  const pricingBody = publicPricing(models, fx, markup, costBasis);
+  app.get("/v1/public/pricing", (c) => {
+    c.header("Cache-Control", "public, max-age=300");
+    return c.json(pricingBody);
+  });
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
   const maxOutputTokens = Math.min(maxCompletionTokens ?? defaultMaxCompletionTokens, 4096);
   app.get("/v1/models", (c) => c.json({
@@ -308,7 +327,8 @@ export function createApp({
     const account = key ? await store.authenticate(key) : undefined;
     if (!account) return apiError(401, "invalid_api_key", "Proporciona una clave válida de Clabe402.");
     c.set("account", account);
-    await next();
+    // Who is asking, so a cold GPU start can be counted against this account and network (domain/wake-guard.ts).
+    await wakeRequester.run({ account, ip: clientIp(c), priority: () => isPriority(account) }, next);
   });
 
   // Probes the GPU and reports whether it is ready. Only an account that can pay for an answer turns it on:
@@ -323,9 +343,12 @@ export function createApp({
     const canPay = await store.spendableMicros(account) >= minSpendToWake;
     if (canPay) triggerWarmup("request");
     // needs_balance tells a waiting client (CLI `clabe402 gpu`, the chat) to stop polling: nothing will wake the GPU.
+    // wake_limited: this account used up today's cold starts (domain/wake-guard.ts); the GPU stays off for it.
+    const limited = canPay && warmupStatus !== "ready" && wakeGuard?.deniedRecently(account);
     return c.json({
       status: warmupStatus, model: primary.public.id, checked_at: warmupCheckedAt,
       ...(warmupStatus !== "ready" && !canPay ? { needs_balance: true } : {}),
+      ...(limited ? { wake_limited: true, ...(models[1] ? { alternative_model: models[1].public.id } : {}) } : {}),
     }, 202);
   });
   authenticated.get("/account/balance", async (c) => c.json(await store.snapshot(c.get("account"))));

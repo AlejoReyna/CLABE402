@@ -9,6 +9,7 @@ import { UpstreamHttp } from "./adapters/upstream.js";
 import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
 import { Ec2GpuWaker, WakingProvider } from "./adapters/gpu-waker.js";
+import { WakeGuard } from "./domain/wake-guard.js";
 import { gpuStatus } from "./domain/gpu-status.js";
 import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
@@ -35,7 +36,10 @@ const gpuWaker = settings.GPU_INSTANCE_ID
       : undefined,
   )
   : undefined;
-const gpu = gpuWaker ? new WakingProvider(vllm, gpuWaker) : vllm;
+// Caps cold GPU starts per account and network (each unused start costs ~12.5 min of g6e). Judges and payments skip it.
+const wakeGuard = new WakeGuard((scope, max, seconds) => store.rate(scope, max, seconds),
+  settings.GPU_WAKES_PER_ACCOUNT_DAY, settings.GPU_WAKES_PER_IP_DAY);
+const gpu = gpuWaker ? new WakingProvider(vllm, gpuWaker, undefined, undefined, undefined, () => wakeGuard.allow()) : vllm;
 // Estado público de la GPU: pregunta a EC2 y sondea vLLM directo (sin WakingProvider, para no prenderla).
 // Se guarda 5 s para que muchos chats abiertos hagan una sola consulta.
 let gpuStatusCache: { at: number; value: ReturnType<typeof gpuStatus> } | undefined;
@@ -124,6 +128,14 @@ const app = createApp({
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
   adminApiKey: settings.ADMIN_API_KEY, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
+  fx: settings.fx, markup: settings.markup, ...(gpuWaker ? { wakeGuard } : {}),
+  costBasis: {
+    gpu: {
+      instance: settings.GPU_INSTANCE_TYPE, region: settings.GPU_AWS_REGION ?? "us-east-2",
+      usdPerHour: settings.GPU_USD_PER_HOUR, idleMinutes: settings.GPU_IDLE_MINUTES, coldStartMinutes: 2.5,
+    },
+    managedUsdPerMillion: { input: settings.UPSTREAM_SECONDARY_COST_INPUT_USD, output: settings.UPSTREAM_SECONDARY_COST_OUTPUT_USD },
+  },
   ...(settings.PUBLIC_GPU_MAX_INFLIGHT > 0 ? {
     publicGpuInflight: { total: settings.PUBLIC_GPU_MAX_INFLIGHT, perAccount: settings.PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT },
   } : {}),

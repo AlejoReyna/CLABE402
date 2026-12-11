@@ -86,27 +86,44 @@ export class WakingProvider implements LlmProvider {
 
   constructor(
     private readonly inner: WarmableProvider,
-    private readonly waker: Pick<Ec2GpuWaker, "wake">,
+    private readonly waker: Pick<Ec2GpuWaker, "wake"> & { lastStart?: { at: Date } },
     private readonly probeTimeoutMs = 3_000,
     private readonly freshMs = 60_000,
     private readonly now = () => Date.now(),
+    /** Asked before a cold start; false leaves the GPU off (domain/wake-guard.ts). */
+    private readonly mayWake: () => Promise<boolean> = async () => true,
+    /** A start sent this recently is still under way: more requests join it and don't count as a new start. */
+    private readonly startingMs = 6 * 60_000,
   ) {}
+
+  /** Starts the GPU unless the requester is over its cap. True when a start was sent or is under way. */
+  private async wake() {
+    const started = this.waker.lastStart?.at.getTime();
+    if (started !== undefined && this.now() - started < this.startingMs) {
+      this.waker.wake();
+      return true;
+    }
+    if (!await this.mayWake()) return false;
+    this.waker.wake();
+    return true;
+  }
 
   async complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
     if (this.now() - this.lastOk > this.freshMs) {
       if (!await this.inner.warmup(this.probeTimeoutMs)) {
-        this.waker.wake();
-        return new Response(null, { status: 503 });
+        const waking = await this.wake();
+        // The header tells the chat gateway the GPU stays off (wake cap), not that it is starting.
+        return new Response(null, { status: 503, headers: waking ? {} : { "X-Gpu-Wake": "limited" } });
       }
       this.lastOk = this.now();
     }
     try {
       const response = await this.inner.complete(request, upstreamModel, maxTokens, signal);
-      if ([502, 503, 504].includes(response.status)) this.waker.wake();
+      if ([502, 503, 504].includes(response.status)) await this.wake();
       else this.lastOk = this.now();
       return response;
     } catch (error) {
-      if (!signal?.aborted) this.waker.wake();
+      if (!signal?.aborted) await this.wake();
       throw error;
     }
   }
@@ -114,7 +131,7 @@ export class WakingProvider implements LlmProvider {
   async warmup(timeoutMs?: number) {
     const ready = await this.inner.warmup(timeoutMs);
     if (ready) this.lastOk = this.now();
-    else this.waker.wake();
+    else await this.wake();
     return ready;
   }
 }
