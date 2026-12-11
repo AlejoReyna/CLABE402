@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatRequest } from "../ports/services.js";
-import { defaultMaxCompletionTokens } from "./chat.js";
+import { defaultMaxCompletionTokens, isAllowedImageUrl } from "./chat.js";
 
 /**
  * Anthropic Messages API (POST /v1/messages), the only format Claude Code speaks through ANTHROPIC_BASE_URL.
@@ -90,10 +90,14 @@ export function messagesToChat(request: MessagesRequest): ChatRequest {
       messages.push({ role: "assistant", content: text || null, ...(calls.length ? { tool_calls: calls } : {}) });
       continue;
     }
-    let pendingText: string[] = [];
+    let pending: Array<{ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } }> = [];
     const flushText = () => {
-      if (pendingText.length) messages.push({ role: "user", content: pendingText.join("\n") });
-      pendingText = [];
+      if (!pending.length) return;
+      const hasImage = pending.some((p) => p.type === "image_url");
+      messages.push(hasImage
+        ? { role: "user", content: pending }
+        : { role: "user", content: pending.map((p) => (p as { text: string }).text).join("\n") });
+      pending = [];
     };
     for (const part of entry.content) {
       if (part.type === "tool_result") {
@@ -102,9 +106,18 @@ export function messagesToChat(request: MessagesRequest): ChatRequest {
         const text = blockText(result.content);
         messages.push({ role: "tool", tool_call_id: result.tool_use_id, content: result.is_error ? "Error: " + text : text });
       } else if (part.type === "text") {
-        pendingText.push((part as { text: string }).text);
-      } else if (part.type === "image" || part.type === "document") {
-        pendingText.push(`[${part.type === "image" ? "imagen" : "documento"} omitido: el modelo no lo puede leer]`);
+        pending.push({ type: "text", text: (part as { text: string }).text });
+      } else if (part.type === "image") {
+        // Anthropic image block: base64 source or public URL. Converted to the chat image_url part
+        // the upstream vLLM sees; anything else stays as a text placeholder.
+        const source = (part as { source?: { type?: string; media_type?: string; data?: string; url?: string } }).source;
+        const url = source?.type === "base64" && source.media_type && source.data
+          ? `data:${source.media_type};base64,${source.data}`
+          : source?.type === "url" ? source.url : undefined;
+        if (url && isAllowedImageUrl(url)) pending.push({ type: "image_url", image_url: { url } });
+        else pending.push({ type: "text", text: "[imagen omitida: formato no soportado]" });
+      } else if (part.type === "document") {
+        pending.push({ type: "text", text: "[documento omitido: el modelo no lo puede leer]" });
       }
     }
     flushText();

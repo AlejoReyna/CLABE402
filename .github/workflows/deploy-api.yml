@@ -97,6 +97,11 @@ jobs:
           GPU_AWS_REGION: ${{ vars.GPU_AWS_REGION }}
           GPU_AWS_ACCESS_KEY_ID: ${{ vars.GPU_AWS_ACCESS_KEY_ID }}
           GPU_AWS_SECRET_ACCESS_KEY: ${{ secrets.GPU_AWS_SECRET_ACCESS_KEY }}
+          INFERENCE_PROVIDER: ${{ vars.INFERENCE_PROVIDER }}
+          GPU_MODEL: ${{ vars.GPU_MODEL }}
+          UPSTREAM_VISION_ENABLED: ${{ vars.UPSTREAM_VISION_ENABLED }}
+          WEB_SEARCH_ENABLED: ${{ vars.WEB_SEARCH_ENABLED }}
+          WEB_SEARCH_API_KEY: ${{ secrets.WEB_SEARCH_API_KEY }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log

@@ -27,7 +27,12 @@ APP_NAME = os.environ.get("MODAL_APP_NAME", "refillmx-vllm")
 MODEL_ID = os.environ.get("UPSTREAM_MODEL_ID", "Qwen/Qwen3.6-35B-A3B-FP8")
 SERVED_MODEL_NAME = os.environ.get("SERVED_MODEL_NAME", MODEL_ID)
 GPU_TYPE = os.environ.get("MODAL_GPU_TYPE", "L40S")
-TOOL_CALL_PARSER = os.environ.get("VLLM_TOOL_CALL_PARSER", "hermes")
+# qwen3_coder returns structured tool_calls; hermes leaks "<tool_call>" text into content on Qwen3.6.
+TOOL_CALL_PARSER = os.environ.get("VLLM_TOOL_CALL_PARSER", "qwen3_coder")
+# Vision stays on by default: --language-model-only skips the vision encoder (~80 s faster cold
+# start, but image_url parts then fail upstream). Set VLLM_VISION_ENABLED=0 for a text-only deploy.
+VISION_ENABLED = os.environ.get("VLLM_VISION_ENABLED", "1") == "1"
+MAX_IMAGES_PER_PROMPT = os.environ.get("VLLM_MAX_IMAGES_PER_PROMPT", "4")
 MAX_MODEL_LEN = os.environ.get("VLLM_MAX_MODEL_LEN", "16384")
 # Qwen3.6-35B-A3B is a hybrid (Mamba-style) model: on an L40S only ~222 Mamba
 # cache blocks fit after the weights, so vLLM's default of 256 seqs fails boot.
@@ -129,10 +134,11 @@ def serve() -> None:
         tool_parser,
         "--gpu-memory-utilization",
         "0.92",
-        # The gateway only accepts text parts: skipping the vision encoder
-        # avoids ~80 s of multimodal warmup/profiling on every cold start.
-        "--language-model-only",
     ]
+    if os.environ.get("VLLM_VISION_ENABLED", "1" if VISION_ENABLED else "0") == "1":
+        cmd += ["--limit-mm-per-prompt", '{"image": ' + os.environ.get("VLLM_MAX_IMAGES_PER_PROMPT", MAX_IMAGES_PER_PROMPT) + "}"]
+    else:
+        cmd += ["--language-model-only"]
     reasoning_parser = os.environ.get("VLLM_REASONING_PARSER", REASONING_PARSER)
     if reasoning_parser:
         cmd += ["--reasoning-parser", reasoning_parser]
