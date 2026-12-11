@@ -138,11 +138,12 @@ export function gpuCard(onReady: () => void, alternative?: { name: string; use: 
   log.line("gpu", "wait", "GPU arrancando… 0:00", "normal: ~2:30");
   if (alternative) {
     // The second model runs on a managed service that is always on, so it can answer while the GPU wakes up.
-    const button = h("button", "ghost-btn", "Responder ya con " + alternative.name);
+    const button = h("button", "ghost-btn md-ripple", "Responder ya con " + alternative.name);
     button.type = "button";
     button.addEventListener("click", () => {
       stopped = true;
       card.dataset.state = "paid";
+      card.classList.add("md-200-morph");
       alternative.use();
     });
     card.append(button);
@@ -151,6 +152,7 @@ export function gpuCard(onReady: () => void, alternative?: { name: string; use: 
     if (stopped || !card.isConnected) return;
     log.line("go", "ok", "Sigo con tu mensaje.");
     card.dataset.state = "paid";
+    card.classList.add("md-200-morph");
     onReady();
   });
   return { el: card, stop() { stopped = true; } };
@@ -171,7 +173,7 @@ export function paymentCard(options: PaymentOptions) {
   const more = h("div", "amounts amounts-more");
   more.hidden = true;
   const amountButton = (value: number, label: string, parent: HTMLElement) => {
-    const button = h("button", "", label);
+    const button = h("button", "md-ripple", label);
     button.type = "button";
     button.dataset.amount = String(value);
     button.setAttribute("aria-pressed", "false");
@@ -189,7 +191,7 @@ export function paymentCard(options: PaymentOptions) {
   methods.setAttribute("role", "tablist");
   methods.setAttribute("aria-label", "Cómo pagar");
   const methodButton = (value: "push" | "qr", label: string, icon: string) => {
-    const button = h("button");
+    const button = h("button", "md-ripple");
     button.type = "button";
     button.setAttribute("role", "tab");
     button.dataset.method = value;
@@ -215,7 +217,7 @@ export function paymentCard(options: PaymentOptions) {
   phoneInput.placeholder = "55 1234 5678";
   phoneInput.maxLength = 14;
   phoneInput.value = phone.get();
-  const pushSubmit = h("button", "primary small", "Mandar cobro");
+  const pushSubmit = h("button", "primary small md-ripple-dark", "Mandar cobro");
   pushSubmit.type = "submit";
   phoneRow.append(phoneInput, pushSubmit);
   const pushNote = h("p", "push-note", "Te llega una solicitud de cobro CoDi a la app de tu banco. Solo la autorizas.");
@@ -237,7 +239,7 @@ export function paymentCard(options: PaymentOptions) {
   const log = processLog();
 
   const actions = h("div", "pay-actions");
-  const voucherButton = h("button", "ghost-btn");
+  const voucherButton = h("button", "ghost-btn md-ripple");
   voucherButton.type = "button";
   voucherButton.innerHTML = icons.ticket;
   voucherButton.append(document.createTextNode("Voucher"));
@@ -255,7 +257,7 @@ export function paymentCard(options: PaymentOptions) {
   voucherInput.spellcheck = false;
   voucherInput.maxLength = 40;
   voucherInput.setAttribute("autocapitalize", "characters");
-  const voucherSubmit = h("button", "primary small", "Canjear");
+  const voucherSubmit = h("button", "primary small md-ripple-dark", "Canjear");
   voucherSubmit.type = "submit";
   const voucherError = h("p", "error");
   voucherError.setAttribute("role", "alert");
@@ -357,7 +359,7 @@ export function paymentCard(options: PaymentOptions) {
       await announce(charge);
     } else if (charge.payment_url && /^https:\/\//.test(charge.payment_url)) {
       qrWrap.dataset.ready = "link";
-      const link = h("a", "primary", "Pagar con CoDi");
+      const link = h("a", "primary md-ripple-dark", "Pagar con CoDi");
       link.href = charge.payment_url;
       link.target = "_blank";
       link.rel = "noopener noreferrer";
@@ -445,6 +447,7 @@ export function paymentCard(options: PaymentOptions) {
     watchToken++;
     if (clock) clearInterval(clock);
     card.dataset.state = "paid";
+    card.classList.add("md-200-morph");
     httpLabel.textContent = how === "voucher" ? "HTTP 200 · ACREDITADO" :
       "HTTP 200 · ACREDITADO (+" + options.peso(paid) + " MXN)";
     httpBalance.textContent = current?.id ? "folio " + current.id.slice(0, 8) : "saldo " + options.peso(balanceMxn) + " MXN";
