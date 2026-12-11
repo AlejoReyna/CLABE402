@@ -16,6 +16,7 @@ import { Charges } from "../src/application/charges.js";
 import { PaymentWebhook } from "../src/application/webhook.js";
 import { catalog } from "../src/domain/catalog.js";
 import { createApp } from "../src/http/app.js";
+import { defaultPromoPolicy } from "../src/domain/promo.js";
 
 export async function listen(app: { fetch: Hono["fetch"] }) {
   const server = serve({ fetch: app.fetch, hostname: "127.0.0.1", port: 0 });
@@ -31,6 +32,9 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
 export type FixtureAppOptions = {
   inviteRequired?: boolean; adminToken?: string; adminApiKey?: string;
   priorityCampaigns?: string[]; publicGpuInflight?: { total: number; perAccount: number }; priorityRatePerMinute?: number;
+  trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
+  gpuStatus?: () => Promise<import("../src/domain/gpu-status.js").GpuStatus>;
+  earlyAccessPerIpDaily?: number;
 };
 
 export async function fixture(
@@ -40,6 +44,9 @@ export async function fixture(
   if (!database) throw new Error("Set TEST_DATABASE_URL to a migrated test database");
   const store = new PostgresStore(database);
   await store.health();
+  // The test database is shared by every file: no promo budget unless a test sets one.
+  store.promo = { ...defaultPromoPolicy, budgetDayMicros: 10n ** 15n, budgetTotalMicros: 10n ** 15n, slotsPerMethod: 0, earlyAccess: {
+    ...defaultPromoPolicy.earlyAccess, daily: 1_000_000 } };
   const state = {
     calls: 0,
     modelProbes: 0,

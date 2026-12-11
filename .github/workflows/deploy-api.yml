@@ -115,11 +115,26 @@ jobs:
           UPSTREAM_SECONDARY_REGION: ${{ vars.UPSTREAM_SECONDARY_REGION }}
           UPSTREAM_SECONDARY_VISION: ${{ vars.UPSTREAM_SECONDARY_VISION }}
           UPSTREAM_SECONDARY_STREAM: ${{ vars.UPSTREAM_SECONDARY_STREAM }}
+          # Más modelos en GPUs propias de Google Cloud Run (JSON con URL y llave de cada uno): secreto.
+          UPSTREAM_EXTRA_MODELS: ${{ secrets.UPSTREAM_EXTRA_MODELS }}
           # Carril del jurado y tope para el público en la GPU.
           PRIORITY_CAMPAIGNS: ${{ vars.PRIORITY_CAMPAIGNS }}
           PRIORITY_RATE_PER_MINUTE: ${{ vars.PRIORITY_RATE_PER_MINUTE }}
           PUBLIC_GPU_MAX_INFLIGHT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT }}
           PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT }}
+          # Acceso anticipado (portada /): sin variable se usan los valores por defecto del gateway (config.ts).
+          VOUCHER_ACCESS_HOURS: ${{ vars.VOUCHER_ACCESS_HOURS }}
+          PROMO_BUDGET_MXN_DAY: ${{ vars.PROMO_BUDGET_MXN_DAY }}
+          PROMO_BUDGET_MXN_TOTAL: ${{ vars.PROMO_BUDGET_MXN_TOTAL }}
+          EARLY_ACCESS_ENABLED: ${{ vars.EARLY_ACCESS_ENABLED }}
+          EARLY_ACCESS_BONUS_MXN: ${{ vars.EARLY_ACCESS_BONUS_MXN }}
+          EARLY_ACCESS_DAILY: ${{ vars.EARLY_ACCESS_DAILY }}
+          EARLY_ACCESS_SLOTS: ${{ vars.EARLY_ACCESS_SLOTS }}
+          TRIAL_MAX_INFLIGHT: ${{ vars.TRIAL_MAX_INFLIGHT }}
+          TRIAL_RATE_PER_MINUTE: ${{ vars.TRIAL_RATE_PER_MINUTE }}
+          TRIAL_MAX_COMPLETION_TOKENS: ${{ vars.TRIAL_MAX_COMPLETION_TOKENS }}
+          TRIAL_WAKES_GPU: ${{ vars.TRIAL_WAKES_GPU }}
+          VOUCHER_MAX_PER_IP_DAY: ${{ vars.VOUCHER_MAX_PER_IP_DAY }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log

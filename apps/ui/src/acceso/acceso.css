@@ -1,0 +1,234 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Acceso anticipado (portada /). Bento oscuro + movimiento Material 3. */
+:root {
+  --bg-page: #0a0a0b;
+  --bg-card: #121214;
+  --bg-card-hover: #151517;
+  --bg-inner: #18181b;
+  --bg-inner-deep: #141416;
+  --border-card: rgba(255, 255, 255, 0.065);
+  --border-inner: rgba(255, 255, 255, 0.075);
+  --border-hover: rgba(255, 255, 255, 0.14);
+  --text-primary: #f4f4f5;
+  --text-secondary: #9a9aa2;
+  --text-muted: #6e6e77;
+  --amber-bg: rgba(201, 201, 207, 0.13);
+  --amber-text: #b4b4bc;
+  --emerald: #22c55e;
+  --md-ease-emphasized: cubic-bezier(0.2, 0.0, 0.0, 1.0);
+  --md-ease-decel: cubic-bezier(0.05, 0.7, 0.1, 1.0);
+  --md-ease-accel: cubic-bezier(0.3, 0.0, 0.8, 0.15);
+  --md-ease-spring: cubic-bezier(0.34, 1.32, 0.64, 1.0);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-digits {
+  font-family: "SF Mono", SFMono-Regular, ui-monospace, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+.font-display {
+  font-family: "Space Grotesk", "Inter", sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+[data-icon] svg { display: block; }
+
+/* Logo: miniaturas en puntos (Sor Juana, Arco, ajolote) que se alternan cada 2 s */
+.logo-dots { width: 40px; height: 32px; }
+
+/* Tarjetas */
+.grok-card {
+  position: relative;
+  background: var(--bg-card);
+  border: 1px solid var(--border-card);
+  border-radius: 20px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition:
+    border-color 220ms var(--md-ease-decel),
+    background-color 220ms var(--md-ease-decel),
+    box-shadow 220ms var(--md-ease-decel),
+    transform 320ms var(--md-ease-decel);
+}
+.grok-card:hover {
+  background: var(--bg-card-hover);
+  border-color: var(--border-hover);
+  transform: translateY(-4px);
+  box-shadow: 0 18px 40px -20px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+.grok-card:hover .arrow-nudge, button:hover > .arrow-nudge { transform: translateX(3px); }
+.arrow-nudge { display: inline-block; transition: transform 240ms var(--md-ease-decel); }
+.grok-card:focus-within:not(.is-redeemed) { border-color: rgba(201, 201, 207, 0.32); }
+
+/* Mismo espacio en las tres tarjetas: el texto ocupa la misma fila (subgrid) y la zona CoDi tiene la misma altura. */
+.grok-card-body { gap: 24px; }
+.codi-stage { height: 360px; display: flex; flex-direction: column; overflow: hidden; }
+@media (min-width: 640px) {
+  .cards-grid { grid-template-rows: auto auto; row-gap: 0; }
+  .cards-grid > .grok-card { grid-row: span 2; display: grid; grid-template-rows: subgrid; }
+  .cards-grid .grok-card-body { grid-row: span 2; display: grid; grid-template-rows: subgrid; row-gap: 24px; }
+}
+/* Zona CoDi: contenido centrado arriba y el botón siempre en el mismo lugar (abajo) en las tres tarjetas. */
+.stage-step {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  text-align: center;
+}
+.stage-main {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  animation: stepIn 360ms var(--md-ease-decel) backwards;
+}
+.stage-action { width: 100%; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+/* QR: realista pero apagado hasta que se genera el cobro; entonces se ilumina. */
+.qr-img {
+  width: 228px; height: 228px; max-width: 100%; aspect-ratio: 1; border-radius: 12px; background: #fff; padding: 8px; flex-shrink: 0;
+  transition: filter 700ms var(--md-ease-emphasized), opacity 700ms var(--md-ease-emphasized),
+    width 600ms var(--md-ease-emphasized), height 600ms var(--md-ease-emphasized);
+}
+.qr-img.qr-dim { width: 164px; height: 164px; filter: brightness(0.3) saturate(0); opacity: 0.85; }
+@keyframes stepIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* Celular: pills separadoras y una tarjeta a la vez */
+.tab-pill {
+  position: absolute;
+  top: 4px;
+  bottom: 4px;
+  left: 0;
+  border-radius: 9999px;
+  background: #1c1c1f;
+  transition: transform 360ms var(--md-ease-emphasized), width 360ms var(--md-ease-emphasized);
+}
+@media (max-width: 639px) {
+  [data-card].is-off { display: none; }
+  [data-card].tab-in { animation: tabIn 420ms var(--md-ease-decel) both; }
+}
+@keyframes tabIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Ripple Material */
+.md-ripple { position: relative; overflow: hidden; isolation: isolate; }
+.md-ripple-wave {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  transform: scale(0);
+  opacity: 0.42;
+  animation: mdRippleExpand 540ms var(--md-ease-decel) forwards;
+}
+@keyframes mdRippleExpand {
+  0% { transform: scale(0); opacity: 0.42; }
+  75% { opacity: 0.16; }
+  100% { transform: scale(2.6); opacity: 0; }
+}
+
+/* QR de vista previa */
+.qr-pulse { animation: qrPop 320ms var(--md-ease-decel); }
+@keyframes qrPop {
+  0% { transform: scale(0.94); }
+  60% { transform: scale(1.03); }
+  100% { transform: scale(1); }
+}
+
+.grok-inner { background: var(--bg-inner); border: 1px solid var(--border-inner); border-radius: 14px; }
+.grok-inner-deep { background: var(--bg-inner-deep); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 12px; }
+
+.step-check {
+  width: 18px; height: 18px; border-radius: 9999px; background: #22c55e; color: #09090b;
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}
+
+.pill-amber { background: var(--amber-bg); color: var(--amber-text); border: 1px solid rgba(180, 180, 188, 0.18); }
+.pill-emerald { background: rgba(34, 197, 94, 0.12); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.2); }
+
+@keyframes subtlePulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+.dot-pulse { animation: subtlePulse 2.2s ease-in-out infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.spin svg { animation: spin 0.9s linear infinite; }
+
+/* Entrada escalonada (desaceleración enfatizada M3) */
+@keyframes cardReveal {
+  from { opacity: 0; transform: translateY(28px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.reveal-item { animation: cardReveal 620ms var(--md-ease-decel) backwards; }
+
+/* Estado redimido (viene del backend) */
+.grok-card-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  transition:
+    opacity 360ms var(--md-ease-decel),
+    filter 360ms var(--md-ease-decel),
+    transform 360ms var(--md-ease-decel);
+}
+.grok-card.is-redeemed { cursor: default; border-color: rgba(255, 255, 255, 0.045); background: #0d0d0f; }
+.grok-card.is-redeemed:hover { transform: none; background: #0d0d0f; border-color: rgba(255, 255, 255, 0.06); box-shadow: none; }
+.grok-card.is-redeemed .grok-card-body {
+  opacity: 0.22;
+  filter: grayscale(0.85) blur(1.2px);
+  transform: scale(0.985);
+  pointer-events: none;
+  user-select: none;
+}
+.redeemed-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+  background: radial-gradient(circle at center, rgba(10, 10, 12, 0.62) 0%, rgba(8, 8, 10, 0.80) 100%);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 300ms var(--md-ease-decel);
+}
+.grok-card.is-redeemed .redeemed-overlay { opacity: 1; pointer-events: auto; }
+.redeemed-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  opacity: 0;
+  transform: translateY(10px) scale(0.92);
+  transition: opacity 280ms var(--md-ease-decel), transform 420ms var(--md-ease-spring);
+}
+.grok-card.is-redeemed .redeemed-label { opacity: 1; transform: translateY(0) scale(1); }
+
+@media (prefers-reduced-motion: reduce) {
+  .reveal-item, .stage-main, .qr-pulse, .qr-img, [data-card].tab-in { animation: none !important; }
+  .tab-pill { transition-duration: 1ms !important; }
+  .grok-card, .grok-card-body, .redeemed-label, .qr-img { transition-duration: 1ms !important; }
+}

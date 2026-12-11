@@ -12,6 +12,8 @@ import type {
   CreateAccountInput, UpdateAccountInput, UpdateVoucherInput,
 } from "../domain/admin.js";
 import { decimal } from "../domain/money.js";
+import { defaultPromoPolicy, UNLOCK_TOPUP_MICROS } from "../domain/promo.js";
+import type { PromoPolicy, SlotMethod, TrialInfo } from "../domain/promo.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -19,7 +21,7 @@ type AccountRow = { id: string; handle: string; balance_micros: string; low_bala
 type ChargeRow = {
   id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
   method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
-  kind: "SELF_TOPUP" | "FUND_MY_TOKENS" | "VOUCHER_FUND"; supporter_name: string | null; supporter_note: string | null;
+  kind: "SELF_TOPUP" | "FUND_MY_TOKENS" | "VOUCHER_FUND" | "EARLY_ACCESS"; phone_digest: string | null; supporter_name: string | null; supporter_note: string | null;
   qr_payload: string | null; payment_url: string | null; expires_at: string | null;
 };
 type LedgerRow = {
@@ -87,6 +89,35 @@ async function outstanding(tx: Tx, account: string) {
   return BigInt(row?.reserved ?? 0);
 }
 
+/** Saldo regalado en 24 h y en total. Serializa con un candado para que dos canjes no se pasen del tope a la vez. */
+async function promoRoom(tx: Tx, policy: PromoPolicy, amount: bigint) {
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('promo-budget'))`);
+  const { rows: [row] } = await tx.execute<{ day: string; total: string }>(sql`
+    SELECT COALESCE(sum(amount_micros) FILTER (WHERE created_at > now() - interval '1 day'), 0) AS day,
+      COALESCE(sum(amount_micros), 0) AS total FROM promo_credits`);
+  return BigInt(row?.day ?? 0) + amount <= policy.budgetDayMicros
+    && BigInt(row?.total ?? 0) + amount <= policy.budgetTotalMicros;
+}
+
+/** Takes one of the card's total slots (serialized with the promo lock). False when the card is already gone. */
+async function slotFree(tx: Tx, policy: PromoPolicy, method: SlotMethod) {
+  if (policy.slotsPerMethod <= 0) return true;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('promo-budget'))`);
+  const { rows: [row] } = await tx.execute<{ n: string }>(sql`
+    SELECT count(*) AS n FROM early_access_slots WHERE method = ${method}`);
+  return Number(row?.n ?? 0) < policy.slotsPerMethod;
+}
+async function recordSlot(tx: Tx, method: SlotMethod, account: string) {
+  await tx.execute(sql`INSERT INTO early_access_slots (method, account_id) VALUES (${method}, ${account})
+    ON CONFLICT (account_id) DO NOTHING`);
+}
+async function takeSlot(tx: Tx, policy: PromoPolicy, method: SlotMethod, account: string) {
+  if (!await slotFree(tx, policy, method)) return false;
+  // Recorded even without a cap, so turning EARLY_ACCESS_SLOTS on later counts who already got in.
+  await recordSlot(tx, method, account);
+  return true;
+}
+
 type AdminAccountRow = {
   id: string; handle: string; display_name: string | null; email: string | null;
   balance_micros: string; low_balance_micros: string; routing_mode: string; status: string;
@@ -121,6 +152,8 @@ function toAdminVoucher(row: AdminVoucherRow): AdminVoucher {
 export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, GiftLedger, GiftVoucherLedger, AdminStore {
   readonly db: Db;
   readonly pool: Pool;
+  /** Topes del acceso anticipado; index.ts los toma de la configuración. */
+  promo: PromoPolicy = defaultPromoPolicy;
 
   constructor(connectionString: string) {
     this.pool = new Pool({ connectionString, connectionTimeoutMillis: 5000, statement_timeout: 5000 });
@@ -143,6 +176,72 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
     });
     return { api_key: key, handle };
+  }
+
+  /** Cuenta de prueba (voucher o bono de $0.01): cómo se abrió y cuándo vence. null = cuenta normal. */
+  async trialInfo(account: string): Promise<TrialInfo | null> {
+    const { rows: [row] } = await this.db.execute<{ trial_method: TrialInfo["method"]; access_expires_at: string | null }>(sql`
+      SELECT trial_method, access_expires_at FROM accounts WHERE id = ${account}`);
+    if (!row || (!row.trial_method && !row.access_expires_at)) return null;
+    return { method: row.trial_method, expiresAt: row.access_expires_at ? new Date(row.access_expires_at) : null };
+  }
+
+  /** ¿Queda cupo para un bono más hoy? (bonos del día y tope de saldo regalado). Solo lectura. */
+  async earlyAccessOpen() {
+    const policy = this.promo;
+    if (!policy.earlyAccess.enabled) return false;
+    const { rows: [row] } = await this.db.execute<{ grants: string; day: string; total: string }>(sql`
+      SELECT (SELECT count(*) FROM early_access_grants WHERE bonus_micros > 0 AND created_at > now() - interval '1 day') AS grants,
+        COALESCE(sum(amount_micros) FILTER (WHERE created_at > now() - interval '1 day'), 0) AS day,
+        COALESCE(sum(amount_micros), 0) AS total FROM promo_credits`);
+    const bonus = policy.earlyAccess.bonusMicros;
+    return Number(row?.grants ?? 0) < policy.earlyAccess.daily
+      && BigInt(row?.day ?? 0) + bonus <= policy.budgetDayMicros && BigInt(row?.total ?? 0) + bonus <= policy.budgetTotalMicros;
+  }
+
+  /** true si ese teléfono (digest HMAC) ya ganó un bono. */
+  async earlyAccessPhoneUsed(phoneDigest: string) {
+    const { rows: [row] } = await this.db.execute<{ used: boolean }>(sql`
+      SELECT EXISTS (SELECT 1 FROM early_access_grants WHERE phone_digest = ${phoneDigest} AND bonus_micros > 0) AS used`);
+    return Boolean(row?.used);
+  }
+
+  /**
+   * Cuenta nueva para el acceso anticipado por CoDi: aún sin saldo ni vencimiento. El bono llega con el webhook
+   * del pago de $0.01 (applyPayment). ip_hash queda para el tope por red.
+   */
+  async createEarlyAccessAccount(ipHash: string) {
+    const id = randomUUID();
+    const key = "sk-refill-" + randomBytes(32).toString("base64url");
+    const handle = "early-" + randomBytes(8).toString("hex");
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`INSERT INTO accounts (id, handle, signup_ip_hash) VALUES (${id}, ${handle}, ${ipHash})`);
+      await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix)
+        VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
+    });
+    return { id, api_key: key, handle };
+  }
+
+  /** Estado del acceso anticipado de una cuenta, para la portada: método usado, vencimiento y último cobro de $0.01. */
+  async earlyAccessState(account: string) {
+    const { rows: [row] } = await this.db.execute<{
+      trial_method: TrialInfo["method"]; access_expires_at: string | null; balance_micros: string; bonus: string | null;
+    }>(sql`
+      SELECT a.trial_method, a.access_expires_at, a.balance_micros,
+        (SELECT g.bonus_micros FROM early_access_grants g WHERE g.account_id = a.id) AS bonus
+      FROM accounts a WHERE a.id = ${account}`);
+    if (!row) return null;
+    const { rows: [charge] } = await this.db.execute<ChargeRow>(sql`
+      SELECT * FROM codi_charges WHERE account_id = ${account} AND kind = 'EARLY_ACCESS'
+      ORDER BY created_at DESC LIMIT 1`);
+    return {
+      method: row.trial_method,
+      expires_at: row.access_expires_at ? new Date(row.access_expires_at).toISOString() : null,
+      expired: Boolean(row.access_expires_at && Date.parse(row.access_expires_at) <= Date.now()),
+      balance_mxn: money(BigInt(row.balance_micros)),
+      bonus_mxn: row.bonus === null ? null : money(BigInt(row.bonus)),
+      charge: charge ? toCharge(charge) : null,
+    };
   }
 
   async accountForHandle(handle: string) {
@@ -340,11 +439,11 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
   }
 
   async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string, fund?: FundDetails,
-    voucherFund = false) {
+    voucherFund = false, earlyAccess = false) {
     return this.db.transaction(async (tx) => {
       await lock(tx, account);
-      const kind = voucherFund ? "VOUCHER_FUND" : fund ? "FUND_MY_TOKENS" : "SELF_TOPUP";
-      const existing = fund || voucherFund ? undefined : (await tx.execute<ChargeRow>(sql`
+      const kind = earlyAccess ? "EARLY_ACCESS" : voucherFund ? "VOUCHER_FUND" : fund ? "FUND_MY_TOKENS" : "SELF_TOPUP";
+      const existing = fund || voucherFund || earlyAccess ? undefined : (await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE account_id = ${account} AND method = ${method}
           AND kind = 'SELF_TOPUP'
           AND amount_micros = ${amount} AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
@@ -419,6 +518,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
           pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
         return "credited";
       }
+      if (charge.kind === "EARLY_ACCESS") return this.applyEarlyAccess(tx, account, charge, payment);
       const balance = BigInt(account.balance_micros) + payment.amount;
       const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
         (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
@@ -428,6 +528,10 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         ON CONFLICT (idempotency_key) DO NOTHING`);
       if (!rowCount) return "duplicate";
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance} WHERE id = ${account.id}`);
+      // A real top-up of $10 or more turns a trial account into a normal one: it no longer expires.
+      if (charge.kind === "SELF_TOPUP" && payment.amount >= UNLOCK_TOPUP_MICROS) {
+        await tx.execute(sql`UPDATE accounts SET access_expires_at = NULL WHERE id = ${account.id}`);
+      }
       await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = COALESCE(paid_at, ${payment.paidAt.toISOString()}::timestamptz),
         pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
       const credit = {
@@ -440,6 +544,56 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         : { type: "CHARGE_PAID", ...credit });
       return "credited";
     });
+  }
+
+  /**
+   * Pago de $0.01 del acceso anticipado: acredita el centavo y, si hay cupo y ese teléfono/cuenta no ganó antes,
+   * el bono de prueba con vencimiento. Sin cupo, la persona se queda con su centavo y la portada lo dice.
+   */
+  private async applyEarlyAccess(tx: Tx, account: AccountRow, charge: ChargeRow,
+    payment: Parameters<PaymentLedger["applyPayment"]>[0]) {
+    const policy = this.promo;
+    const paid = BigInt(account.balance_micros) + payment.amount;
+    const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
+      (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+      VALUES (${account.id}, 'TOPUP_CODI', ${payment.amount}, 'CODI_CLEARING', ${paid}, ${"pey:" + payment.transactionId},
+        ${JSON.stringify({ charge_id: charge.id, delivery_id: payment.deliveryId, kind: "EARLY_ACCESS" })}::jsonb)
+      ON CONFLICT (idempotency_key) DO NOTHING`);
+    if (!rowCount) return "duplicate" as const;
+    await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = COALESCE(paid_at, ${payment.paidAt.toISOString()}::timestamptz),
+      pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
+    const bonus = policy.earlyAccess.bonusMicros;
+    const { rows: [seen] } = await tx.execute<{ taken: boolean; grants: string }>(sql`
+      SELECT EXISTS (SELECT 1 FROM early_access_grants WHERE bonus_micros > 0 AND (account_id = ${account.id}
+          OR phone_digest = ${charge.phone_digest ?? null} OR payer_digest = ${payment.payerDigest ?? null})) AS taken,
+        (SELECT count(*) FROM early_access_grants WHERE bonus_micros > 0 AND created_at > now() - interval '1 day') AS grants`);
+    const granted = policy.earlyAccess.enabled && !seen?.taken && Number(seen?.grants ?? 0) < policy.earlyAccess.daily
+      && await promoRoom(tx, policy, bonus) && await takeSlot(tx, policy, charge.method === "push" ? "push" : "qr", account.id);
+    const { rows: [ip] } = await tx.execute<{ ip_hash: string }>(sql`
+      SELECT COALESCE(signup_ip_hash, '') AS ip_hash FROM accounts WHERE id = ${account.id}`);
+    let balance = paid;
+    if (granted) {
+      balance = paid + bonus;
+      await tx.execute(sql`INSERT INTO ledger_entries
+        (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+        VALUES (${account.id}, 'ADJUSTMENT', ${bonus}, 'ADJUSTMENTS', ${balance}, ${"early-access:" + charge.id},
+          ${JSON.stringify({ kind: "EARLY_ACCESS_BONUS", charge_id: charge.id })}::jsonb)`);
+      await tx.execute(sql`INSERT INTO promo_credits (account_id, source, amount_micros) VALUES (${account.id}, 'early_access', ${bonus})`);
+      const hours = policy.earlyAccess.accessHours;
+      await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance}, trial_method = ${charge.method},
+        access_expires_at = ${hours > 0 ? sql`now() + make_interval(hours => ${hours})` : sql`NULL`} WHERE id = ${account.id}`);
+    } else {
+      await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance} WHERE id = ${account.id}`);
+    }
+    await tx.execute(sql`INSERT INTO early_access_grants (account_id, charge_id, method, phone_digest, payer_digest, ip_hash, bonus_micros)
+      VALUES (${account.id}, ${charge.id}, ${charge.method === "push" ? "push" : "qr"}, ${charge.phone_digest ?? null},
+        ${payment.payerDigest ?? null}, ${ip?.ip_hash ?? ""}, ${granted ? bonus : 0n})
+      ON CONFLICT (account_id) DO NOTHING`);
+    await event(tx, account.id, {
+      type: "CHARGE_PAID", charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(payment.amount),
+      codi: await codiTotals(tx, account.id),
+    });
+    return "credited_promo" as const;
   }
 
   /** The account that owns voucher-funding charges. It never receives a balance. */
@@ -456,14 +610,16 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     codes: string[]; campaign: string; amount: bigint; maxRedemptions: number; expiresAt: Date;
     /** Paid vouchers: redeemable only once this CoDi charge is PAID. Omit for free trial vouchers. */
     chargeId?: string;
+    /** Hours of access after redemption; undefined = VOUCHER_ACCESS_HOURS, 0 = never expires. */
+    accessHours?: number;
   }) {
     let inserted = 0;
     await this.db.transaction(async (tx) => {
       for (const code of input.codes) {
         const { rowCount } = await tx.execute(sql`INSERT INTO vouchers
-          (code_hash, campaign, amount_micros, max_redemptions, expires_at, charge_id)
+          (code_hash, campaign, amount_micros, max_redemptions, expires_at, charge_id, access_hours)
           VALUES (${hash(code)}, ${input.campaign}, ${input.amount}, ${input.maxRedemptions}, ${input.expiresAt.toISOString()}::timestamptz,
-            ${input.chargeId ?? null})
+            ${input.chargeId ?? null}, ${input.accessHours ?? null})
           ON CONFLICT DO NOTHING`);
         inserted += rowCount ?? 0;
       }
@@ -476,14 +632,33 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
    * Limits: the code's own max_redemptions, one redemption per code per network,
    * and at most perIpDaily redemptions per network in 24 h.
    */
-  async redeemVoucher(code: string, ipHash: string, perIpDaily: number): Promise<VoucherRedeemResult> {
+  /** True when this account already got a trial (voucher or $0.01 CoDi bonus); the device cookie points at it. */
+  /** Which homepage cards are already used up (all their total slots taken). */
+  async slotsTaken(): Promise<Record<SlotMethod, boolean>> {
+    const out: Record<SlotMethod, boolean> = { voucher: false, qr: false, push: false };
+    const cap = this.promo.slotsPerMethod;
+    if (cap <= 0) return out;
+    const { rows } = await this.db.execute<{ method: SlotMethod; n: string }>(sql`
+      SELECT method, count(*) AS n FROM early_access_slots GROUP BY method`);
+    for (const row of rows) out[row.method] = Number(row.n) >= cap;
+    return out;
+  }
+
+  async trialUsed(account: string) {
+    const { rows: [row] } = await this.db.execute<{ used: boolean }>(sql`
+      SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ${account} AND trial_method IS NOT NULL) AS used`);
+    return Boolean(row?.used);
+  }
+
+  async redeemVoucher(code: string, ipHash: string, perIpDaily: number, deviceAccount?: string): Promise<VoucherRedeemResult> {
     const codeHash = hash(code);
     return this.db.transaction(async (tx) => {
       const { rows: [voucher] } = await tx.execute<{
         campaign: string; amount_micros: string; max_redemptions: number; redemptions: number; expired: boolean;
-        charge_id: string | null; charge_status: string | null; status: string;
+        charge_id: string | null; charge_status: string | null; status: string; access_hours: number | null;
+        gift_id: string | null;
       }>(sql`SELECT v.campaign, v.amount_micros, v.max_redemptions, v.redemptions, v.expires_at <= now() AS expired,
-          v.charge_id, c.status AS charge_status, v.status
+          v.charge_id, c.status AS charge_status, v.status, v.access_hours, v.gift_id
         FROM vouchers v LEFT JOIN codi_charges c ON c.id = v.charge_id
         WHERE v.code_hash = ${codeHash} FOR UPDATE OF v`);
       if (!voucher) return { ok: false, reason: "not_found" };
@@ -503,7 +678,25 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       const key = "sk-refill-" + randomBytes(32).toString("base64url");
       const handle = "guest-" + randomBytes(6).toString("hex");
       const amount = BigInt(voucher.amount_micros);
-      await tx.execute(sql`INSERT INTO accounts (id, handle, balance_micros) VALUES (${id}, ${handle}, ${amount})`);
+      // Free trial voucher (not a judge's, a gift or a paid batch): counts against the promo budget and
+      // gives access for a limited time from this moment.
+      const policy = this.promo;
+      const trial = !voucher.gift_id && !voucher.charge_id && !policy.priorityCampaigns.includes(voucher.campaign);
+      if (trial && deviceAccount) {
+        const { rows: [used] } = await tx.execute<{ used: boolean }>(sql`
+          SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ${deviceAccount} AND trial_method IS NOT NULL) AS used`);
+        if (used?.used) return { ok: false, reason: "device_used" };
+      }
+      if (trial && !await slotFree(tx, policy, "voucher")) return { ok: false, reason: "slot_taken" };
+      if (trial && !await promoRoom(tx, policy, amount)) return { ok: false, reason: "budget" };
+      const hours = trial ? voucher.access_hours ?? policy.voucherAccessHours : 0;
+      const expiresAt = hours > 0 ? new Date(Date.now() + hours * 3_600_000) : null;
+      await tx.execute(sql`INSERT INTO accounts (id, handle, balance_micros, trial_method, access_expires_at)
+        VALUES (${id}, ${handle}, ${amount}, ${trial ? "voucher" : null}, ${expiresAt?.toISOString() ?? null}::timestamptz)`);
+      if (trial) {
+        await tx.execute(sql`INSERT INTO promo_credits (account_id, source, amount_micros) VALUES (${id}, 'voucher', ${amount})`);
+        await recordSlot(tx, "voucher", id);
+      }
       await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix)
         VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
       await tx.execute(sql`INSERT INTO ledger_entries
@@ -513,7 +706,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       await tx.execute(sql`UPDATE vouchers SET redemptions = redemptions + 1 WHERE code_hash = ${codeHash}`);
       await tx.execute(sql`INSERT INTO voucher_redemptions (code_hash, account_id, ip_hash)
         VALUES (${codeHash}, ${id}, ${ipHash})`);
-      return { ok: true, api_key: key, handle, balance: amount };
+      return { ok: true, api_key: key, handle, balance: amount, expires_at: expiresAt, account: id, trial };
     });
   }
 
@@ -807,6 +1000,10 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         SELECT * FROM vouchers WHERE code_hash = ${id} OR code_hash LIKE ${id.toLowerCase() + "%"} FOR UPDATE`);
       if (!before) return { ok: false, reason: "not_found" };
       if (before.gift_id) return { ok: false, reason: "gift_voucher" };
+      // Free the early-access slots the burned redemptions took (one per method when capped),
+      // or a trial voucher would stay slot_taken even at 0 redemptions.
+      await tx.execute(sql`DELETE FROM early_access_slots WHERE account_id IN
+        (SELECT account_id FROM voucher_redemptions WHERE code_hash = ${before.code_hash})`);
       const { rowCount } = await tx.execute(sql`
         DELETE FROM voucher_redemptions WHERE code_hash = ${before.code_hash}`);
       const { rows: [row] } = await tx.execute<AdminVoucherRow>(sql`
