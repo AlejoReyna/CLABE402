@@ -105,8 +105,8 @@ export interface GiftLedger {
 }
 
 export type VoucherRedeemResult =
-  | { ok: true; api_key: string; handle: string; balance: bigint; expires_at: Date | null }
-  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" | "paused" | "budget" };
+  | { ok: true; api_key: string; handle: string; balance: bigint; expires_at: Date | null; account: string; trial: boolean }
+  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" | "paused" | "budget" | "device_used" | "slot_taken" };
 
 import type {
   AdminAccount, AdminCharge, AdminLedgerEntry, AdminListResult, AdminVoucher, AdjustResult,

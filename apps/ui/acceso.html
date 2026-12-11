@@ -12,12 +12,12 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
     <title>Clabe402 — Acceso anticipado</title>
   </head>
-  <body class="selection:bg-[#f5c542]/25 selection:text-white">
+  <body class="selection:bg-[#c9c9cf]/25 selection:text-white">
     <div class="min-h-screen flex flex-col">
       <header class="w-full max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
         <a href="/" id="brand-logo" aria-label="CLABE402" class="flex items-center gap-2.5 group focus:outline-none">
           <canvas id="logo-dots" class="logo-dots shrink-0" width="80" height="64" aria-hidden="true"></canvas>
-          <span id="scramble-logo" class="font-display text-[17px] font-semibold tracking-[0.04em] text-white select-none inline-flex items-center">CLABE<span class="font-digits text-[#f5c542]">402</span></span>
+          <span id="scramble-logo" class="font-display text-[17px] font-semibold tracking-[0.04em] text-white select-none inline-flex items-center">CLABE<span class="font-digits text-[#c9c9cf]">402</span></span>
         </a>
       </header>
 
@@ -31,141 +31,67 @@
           </p>
         </div>
 
-        <section class="grid grid-cols-1 sm:grid-cols-3 gap-4 lg:gap-5 items-stretch" aria-label="Métodos de acceso anticipado">
+        <div class="sm:hidden mb-4 -mx-1 reveal-item" style="animation-delay: 120ms;">
+          <div class="relative inline-flex items-center gap-1 p-1" role="tablist" aria-label="Método de acceso">
+            <div id="tab-pill" class="tab-pill" aria-hidden="true"></div>
+            <button type="button" role="tab" data-tab="voucher" class="relative z-10 h-11 px-5 rounded-full text-[17px] font-medium text-white transition-colors">Voucher</button>
+            <button type="button" role="tab" data-tab="qr" class="relative z-10 h-11 px-5 rounded-full text-[17px] font-medium text-[#8a8a95] transition-colors">QR</button>
+            <button type="button" role="tab" data-tab="push" class="relative z-10 h-11 px-5 rounded-full text-[17px] font-medium text-[#8a8a95] transition-colors">Push</button>
+          </div>
+        </div>
+
+        <section class="cards-grid grid grid-cols-1 sm:grid-cols-3 gap-4 lg:gap-5" aria-label="Métodos de acceso anticipado">
 
           <!-- Tarjeta 1: voucher -->
-          <article data-card="voucher" class="grok-card md-ripple reveal-item min-h-[500px] lg:min-h-[540px] p-5 lg:p-6 cursor-pointer group" style="animation-delay: 160ms;">
+          <article data-card="voucher" class="grok-card reveal-item p-5 lg:p-6" style="animation-delay: 160ms;">
             <div class="grok-card-body">
-              <div>
+              <div class="card-copy">
                 <h2 class="text-[22px] font-medium tracking-[-0.02em] text-[#f4f4f5] leading-snug">Redime un voucher</h2>
                 <p class="mt-2 text-[14px] text-[#9a9aa2] leading-relaxed">¿Vienes de LinkedIn? Redime el voucher antes de que alguien más lo haga.</p>
               </div>
-              <div class="mt-7 flex-1 flex flex-col justify-center relative pb-3">
-                <form class="grok-inner p-4 sm:p-5 space-y-4" id="inline-voucher-box" autocomplete="off" novalidate>
-                  <div class="flex items-center gap-2">
-                    <span class="w-5 h-5 rounded-full bg-[#22c55e]/15 text-[#22c55e] flex items-center justify-center shrink-0" data-icon="ticket" data-size="12"></span>
-                    <label for="inline-voucher-input" class="text-[13px] font-medium text-[#e4e4e7]">Código de voucher</label>
-                  </div>
-                  <div class="space-y-2.5">
+              <form class="codi-stage grok-inner" id="inline-voucher-box" autocomplete="off" novalidate>
+                <div class="stage-step">
+                  <div class="stage-main">
+                    <label for="inline-voucher-input" class="block text-[13px] font-medium text-[#e4e4e7]">Código de voucher</label>
                     <input id="inline-voucher-input" name="code" type="text" autocomplete="off" spellcheck="false" maxlength="40"
                       placeholder="CL402-XXXX" autocapitalize="characters"
-                      class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#f5c542]/50 font-digits text-[14px] tracking-wider uppercase text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
+                      class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-wider uppercase text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
+                    <div id="inline-voucher-hint" class="text-[12px] text-[#71717a] leading-relaxed text-center" role="status" aria-live="polite">Un solo uso por código.</div>
+                  </div>
+                  <div class="stage-action">
                     <button type="submit" id="inline-voucher-submit"
-                      class="md-ripple md-ripple-dark w-full h-10 rounded-[10px] bg-[#f5c542] hover:bg-[#ffd45c] text-[13px] font-semibold text-[#0a0a0b] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 disabled:cursor-wait">
-                      <span>Canjear voucher</span><span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span>
-                    </button>
+                      class="md-ripple md-ripple-dark w-full h-11 rounded-[10px] bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[13px] font-semibold text-[#0a0a0b] transition-colors disabled:opacity-60 disabled:cursor-wait">Canjear voucher</button>
                   </div>
-                  <div id="inline-voucher-hint" class="text-[12px] text-[#71717a] leading-relaxed" role="status" aria-live="polite">
-                    Un solo uso por código · Acreditación inmediata en tu saldo.
-                  </div>
-                </form>
-              </div>
-              <div class="relative z-10 mt-4 pt-3 flex items-center justify-between">
-                <span class="hidden xl:inline text-[12px] text-[#71717a] group-hover:text-[#d4d4d8] transition-colors">Cupo limitado</span>
-                <button type="button" data-open-modal="voucher" class="md-ripple ml-auto h-8 px-3.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-[12px] font-medium text-white inline-flex items-center gap-1.5 transition-colors">
-                  <span>Canjear</span><span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span>
-                </button>
-              </div>
-              <div class="grok-bottom-fade"></div>
+                </div>
+              </form>
             </div>
             <div class="redeemed-overlay"><div class="redeemed-label"></div></div>
           </article>
 
-          <!-- Tarjeta 2: QR CoDi -->
-          <article data-card="qr" class="grok-card md-ripple reveal-item min-h-[500px] lg:min-h-[540px] p-5 lg:p-6 cursor-pointer group" style="animation-delay: 320ms;">
+          <!-- Tarjeta 2: QR CoDi (el QR se genera aquí mismo) -->
+          <article data-card="qr" class="grok-card reveal-item p-5 lg:p-6" style="animation-delay: 320ms;">
             <div class="grok-card-body">
-              <div>
+              <div class="card-copy">
                 <h2 class="text-[22px] font-medium tracking-[-0.02em] text-[#f4f4f5] leading-snug">Recarga con QR CoDi</h2>
                 <p class="mt-2 text-[14px] text-[#9a9aa2] leading-relaxed">
                   Haz un pago de <span class="font-digits text-[#f4f4f5]">$0.01 MXN</span> con CoDi para obtener un voucher de <span class="font-digits text-[#f4f4f5]" data-bonus>$20.00 MXN</span> para usar en la plataforma.
                 </p>
               </div>
-              <div class="mt-7 flex-1 flex flex-col relative pb-3">
-                <div class="grok-inner p-4 flex-1 flex flex-col">
-                  <div class="flex items-center justify-between gap-2">
-                    <span class="text-[13px] font-medium text-[#e4e4e7]">Cobro CoDi</span>
-                  </div>
-                  <p class="mt-1.5 text-[12px] text-[#9a9aa2]">Escanea el código desde cualquier banco en México.</p>
-                  <div class="mt-3.5 grok-inner-deep overflow-hidden flex-1 flex flex-col">
-                    <div class="px-3 py-2 border-b border-white/[0.06] flex items-center justify-center gap-1.5 text-[11px] text-[#8a8a95]">
-                      <span class="text-[#d4d4d8]" data-icon="qr-code" data-size="12"></span>
-                      <span class="font-digits">www.clabe402.xyz</span>
-                    </div>
-                    <div class="p-3.5 flex flex-col xl:flex-row items-center gap-3 border-b border-white/[0.06]">
-                      <div id="qr-preview-grid" class="w-16 h-16 rounded-[8px] bg-[#f4f4f5] p-1.5 shrink-0 grid grid-cols-5 grid-rows-5 gap-0.5" aria-hidden="true"></div>
-                      <div class="flex-1 min-w-0 text-center xl:text-left">
-                        <div class="text-[11px] text-[#71717a]">Monto promocional</div>
-                        <div class="mt-1 font-digits text-[20px] text-[#f4f4f5] leading-none">$0.01</div>
-                      </div>
-                    </div>
-                    <div class="divide-y divide-white/[0.05] text-[12px]">
-                      <div class="px-3.5 py-2 flex items-center justify-between gap-2">
-                        <span class="flex items-center gap-2 text-[#a1a1aa]"><span class="text-[#22c55e]" data-icon="check" data-size="12"></span><span>Riel Banxico CoDi</span></span>
-                        <span class="font-digits text-[11px] text-[#71717a]">0% fee</span>
-                      </div>
-                      <div class="px-3.5 py-2 flex items-center justify-between gap-2">
-                        <span class="flex items-center gap-2 text-[#a1a1aa]"><span class="text-[#22c55e]" data-icon="check" data-size="12"></span><span>Recibes voucher</span></span>
-                        <span class="font-digits text-[11px] text-[#4ade80]" data-bonus-plus>+$20.00 MXN</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <div class="relative z-10 mt-4 pt-3 flex items-center justify-between">
-                <span class="hidden xl:inline font-digits text-[12px] text-[#71717a] group-hover:text-[#d4d4d8] transition-colors" data-codi-foot>Desde $0.01 MXN</span>
-                <button type="button" data-open-modal="qr" class="md-ripple md-ripple-dark ml-auto h-8 px-3.5 rounded-full bg-[#f5c542] hover:bg-[#ffd45c] text-[12px] font-semibold text-[#0a0a0b] inline-flex items-center gap-1.5 transition-colors">
-                  <span>Generar QR</span><span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span>
-                </button>
-              </div>
-              <div class="grok-bottom-fade"></div>
+              <div class="codi-stage grok-inner" id="stage-qr" aria-live="polite"></div>
             </div>
             <div class="redeemed-overlay"><div class="redeemed-label"></div></div>
           </article>
 
-          <!-- Tarjeta 3: push CoDi -->
-          <article data-card="push" class="grok-card md-ripple reveal-item min-h-[500px] lg:min-h-[540px] p-5 lg:p-6 cursor-pointer group" style="animation-delay: 480ms;">
+          <!-- Tarjeta 3: push CoDi (todo pasa dentro de la tarjeta) -->
+          <article data-card="push" class="grok-card reveal-item p-5 lg:p-6" style="animation-delay: 480ms;">
             <div class="grok-card-body">
-              <div>
+              <div class="card-copy">
                 <h2 class="text-[22px] font-medium tracking-[-0.02em] text-[#f4f4f5] leading-snug">Notificación push CoDi</h2>
                 <p class="mt-2 text-[14px] text-[#9a9aa2] leading-relaxed">
                   Realiza un pago de <span class="font-digits text-[#f4f4f5]">$0.01 MXN</span> con CoDi mediante una notificación push y recibirás un voucher de <span class="font-digits text-[#f4f4f5]" data-bonus>$20.00 MXN</span> para probar en la plataforma.
                 </p>
               </div>
-              <div class="mt-7 flex-1 flex flex-col gap-3 relative pb-3">
-                <div class="grok-inner p-4">
-                  <div class="flex items-center justify-between gap-2">
-                    <div class="flex items-center gap-2">
-                      <span class="w-5 h-5 rounded-full bg-[#f5c542]/15 text-[#eab308] flex items-center justify-center" data-icon="bell-ring" data-size="12"></span>
-                      <span class="text-[13px] font-medium text-[#e4e4e7]">CoDi Push</span>
-                      <span class="font-digits text-[11px] text-[#6e6e77]">Ahora</span>
-                    </div>
-                  </div>
-                  <p class="mt-2.5 text-[12.5px] text-[#c4c4cc] leading-relaxed">
-                    Solicitud de cobro enviada a <span class="font-digits text-white" id="push-masked">••• ••• 4821</span> por <span class="font-digits text-[#eab308]">$0.01 MXN</span>. Aprueba en tu banco y recibe tu voucher de <span class="font-digits text-[#4ade80]" data-bonus>$20.00 MXN</span>.
-                  </p>
-                </div>
-                <div class="grok-inner p-4 flex-1 divide-y divide-white/[0.06]">
-                  <div class="pb-2.5 flex items-center justify-between gap-2 text-[12.5px]">
-                    <span class="flex items-center gap-2.5 text-[#d4d4d8]"><span class="step-check" data-icon="check" data-size="12" data-stroke="3"></span><span>Mensaje de cobro a tu celular</span></span>
-                    <span class="font-digits text-[11px] text-[#71717a] shrink-0 whitespace-nowrap">10 dígitos</span>
-                  </div>
-                  <div class="py-2.5 flex items-center justify-between gap-2 text-[12.5px]">
-                    <span class="flex items-center gap-2.5 text-[#d4d4d8]"><span class="step-check" data-icon="check" data-size="12" data-stroke="3"></span><span>Aprueba con Face ID o NIP</span></span>
-                    <span class="font-digits text-[11px] text-[#71717a] shrink-0 whitespace-nowrap">Tu banco</span>
-                  </div>
-                  <div class="pt-2.5 flex items-center justify-between gap-2 text-[12.5px]">
-                    <span class="flex items-center gap-2.5 text-[#d4d4d8]"><span class="step-check" data-icon="check" data-size="12" data-stroke="3"></span><span>Recibes voucher de <span data-bonus-short>$20.00</span></span></span>
-                    <span class="font-digits text-[11px] text-[#4ade80] shrink-0 whitespace-nowrap" data-bonus-plus-short>+$20 MXN</span>
-                  </div>
-                </div>
-              </div>
-              <div class="relative z-10 mt-4 pt-3 flex items-center justify-between">
-                <span class="hidden xl:inline text-[12px] text-[#71717a] group-hover:text-[#d4d4d8] transition-colors" data-codi-foot-push>Sin escanear QR</span>
-                <button type="button" data-open-modal="push" class="md-ripple ml-auto h-8 px-3.5 rounded-full bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-[12px] font-medium text-white inline-flex items-center gap-1.5 transition-colors">
-                  <span>Recibir push</span><span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span>
-                </button>
-              </div>
-              <div class="grok-bottom-fade"></div>
+              <div class="codi-stage grok-inner" id="stage-push" aria-live="polite"></div>
             </div>
             <div class="redeemed-overlay"><div class="redeemed-label"></div></div>
           </article>
@@ -176,19 +102,6 @@
           <span class="font-digits">HTTP 402 · CoDi Banxico</span>
         </div>
       </main>
-    </div>
-
-    <div id="method-modal" class="modal-wrap fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4" aria-hidden="true">
-      <div class="modal-panel w-full max-w-md bg-[#121214] border border-white/[0.09] rounded-[18px] overflow-hidden shadow-2xl" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-        <div class="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between">
-          <div class="flex items-center gap-2">
-            <span id="modal-badge" class="pill-amber rounded-full px-2.5 py-0.5 text-[11px] font-medium">Acceso anticipado</span>
-            <h3 id="modal-title" class="text-[14px] font-medium text-white">Método</h3>
-          </div>
-          <button id="close-modal-btn" type="button" aria-label="Cerrar" class="text-[#71717a] hover:text-white transition-colors" data-icon="x" data-size="16"></button>
-        </div>
-        <div id="modal-content" class="p-5"></div>
-      </div>
     </div>
 
     <script type="module" src="/src/acceso/main.ts"></script>

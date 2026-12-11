@@ -11,6 +11,8 @@ export type PromoPolicy = {
   budgetTotalMicros: bigint;
   /** Campañas de jurado: sin vencimiento y fuera del tope. */
   priorityCampaigns: readonly string[];
+  /** Canjes totales por tarjeta (voucher, QR, push); 0 = sin límite. Con 1, gana quien llegue primero. */
+  slotsPerMethod: number;
   earlyAccess: {
     enabled: boolean;
     /** Lo que paga la persona: $0.01 MXN. */
@@ -27,6 +29,7 @@ export const defaultPromoPolicy: PromoPolicy = {
   budgetDayMicros: 300_000_000n,
   budgetTotalMicros: 1_500_000_000n,
   priorityCampaigns: [],
+  slotsPerMethod: 1,
   earlyAccess: { enabled: true, priceMicros: 10_000n, bonusMicros: 20_000_000n, daily: 15, accessHours: 24 },
 };
 
@@ -34,5 +37,7 @@ export const pesosToMicros = (pesos: number) => BigInt(Math.round(pesos * 100)) 
 
 /** Una recarga real de al menos este monto convierte una cuenta de prueba en cuenta normal (sin vencimiento). */
 export const UNLOCK_TOPUP_MICROS = 10_000_000n;
+
+export type SlotMethod = "voucher" | "qr" | "push";
 
 export type TrialInfo = { method: "voucher" | "qr" | "push" | null; expiresAt: Date | null };
