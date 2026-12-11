@@ -20,6 +20,8 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
   { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 90_000 }, async (t) => {
     const f = await fixture();
     t.after(f.close);
+    // The shared test database keeps rate-limit buckets between runs; start this run with a fresh hourly budget.
+    await f.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'early:%'");
     const shots = process.env.ACCESO_SHOTS;
     if (shots) await mkdir(shots, { recursive: true });
     const browser = await chromium.launch({ executablePath: process.env.TEST_BROWSER === "chromium" ? undefined : process.env.TEST_BROWSER });
@@ -75,7 +77,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       await page.fill("#inline-voucher-input", code.display.toLowerCase());
       await page.click("#inline-voucher-submit");
       await page.locator('[data-card="voucher"].is-redeemed').waitFor();
-      await page.locator('[data-card="push"].is-redeemed').waitFor();
+      await page.locator('[data-card="push"].is-redeemed').waitFor({ state: width < 640 ? "attached" : "visible" });
       assert.match(await page.locator('[data-card="voucher"] .redeemed-label').innerText(), /Redimido[\s\S]*vence en 2[34] h/);
       await page.waitForTimeout(400);
       await shot(page, `${width}-2-voucher-redimido`);
@@ -85,6 +87,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       const qrContext = await open(width, height);
       const qrPage = await qrContext.newPage();
       await qrPage.goto(ORIGIN + "/");
+      if (width < 640) await qrPage.click('[data-tab="qr"]');
       await qrPage.click('[data-open-modal="qr"]');
       await qrPage.locator("#qr-img[src^='data:image/png']").waitFor();
       await shot(qrPage, `${width}-3-qr`);
@@ -106,6 +109,13 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       const pushContext = await open(width, height);
       const pushPage = await pushContext.newPage();
       await pushPage.goto(ORIGIN + "/");
+      if (width < 640) {
+        await pushPage.click('[data-tab="push"]');
+        await pushPage.waitForTimeout(500);
+        assert.equal(await pushPage.locator('[data-tab="push"]').getAttribute("aria-selected"), "true");
+        assert.match(await pushPage.locator('[data-tab="push"]').getAttribute("class") ?? "", /text-white/);
+        await shot(pushPage, `${width}-0-pills-push`);
+      }
       await pushPage.click('[data-open-modal="push"]');
       await pushPage.fill("#modal-phone", "55" + String(Math.floor(Math.random() * 9e7 + 1e7)));
       await pushPage.click("#modal-push-go");

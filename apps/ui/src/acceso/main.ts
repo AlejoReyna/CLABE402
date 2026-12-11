@@ -77,7 +77,7 @@ const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/\\-*$#@%&_";
 let scrambleRaf = 0;
 function runLogoScramble() {
   const el = $("#scramble-logo");
-  const final = 'CLABE<span class="font-digits text-[#f5c542]">402</span>';
+  const final = 'CLABE<span class="font-digits text-[#e6007e]">402</span>';
   if (reduceMotion) { el.innerHTML = final; return; }
   cancelAnimationFrame(scrambleRaf);
   const target = "CLABE402";
@@ -89,10 +89,10 @@ function runLogoScramble() {
     for (let i = 0; i < target.length; i++) {
       const digit = i >= 5;
       if (i < locked || progress >= 1) {
-        html += digit ? `<span class="font-digits text-[#f5c542]">${target[i]}</span>` : `<span class="text-white">${target[i]}</span>`;
+        html += digit ? `<span class="font-digits text-[#e6007e]">${target[i]}</span>` : `<span class="text-white">${target[i]}</span>`;
       } else {
         const ch = escapeHtml(GLYPHS[Math.floor(Math.random() * GLYPHS.length)]!);
-        html += `<span class="${digit ? "font-digits text-[#f5c542]/55" : "font-digits text-white/45"}">${ch}</span>`;
+        html += `<span class="${digit ? "font-digits text-[#e6007e]/55" : "font-digits text-white/45"}">${ch}</span>`;
       }
     }
     el.innerHTML = progress >= 1 ? final : html;
@@ -112,7 +112,7 @@ document.addEventListener("pointerdown", (event) => {
   Object.assign(wave.style, {
     width: size + "px", height: size + "px",
     left: event.clientX - rect.left - size / 2 + "px", top: event.clientY - rect.top - size / 2 + "px",
-    background: target.classList.contains("md-ripple-dark") ? "rgba(0, 0, 0, 0.24)" : "rgba(245, 197, 66, 0.24)",
+    background: target.classList.contains("md-ripple-dark") ? "rgba(255, 255, 255, 0.28)" : "rgba(230, 0, 126, 0.24)",
   });
   target.appendChild(wave);
   setTimeout(() => wave.remove(), 580);
@@ -151,7 +151,7 @@ function renderRedeemed() {
         : `Saldo ${pesos(account!.balance_mxn)} · ${account!.expires_at ? hoursLeft(account!.expires_at) : "sin vencimiento"}`;
       label.innerHTML = `<span class="text-[22px] sm:text-[24px] font-medium tracking-[-0.02em] text-white">Redimido</span>
         <span class="font-digits text-[12px] text-[#9a9aa2]">${escapeHtml(sub)}</span>
-        ${mine && !account!.expired ? `<a href="/chat/" class="md-ripple md-ripple-dark mt-2 h-8 px-3.5 rounded-full bg-[#f5c542] hover:bg-[#ffd45c] text-[12px] font-semibold text-[#0a0a0b] inline-flex items-center gap-1.5 transition-colors">Abrir chat <span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span></a>` : ""}`;
+        ${mine && !account!.expired ? `<a href="/chat/" class="md-ripple md-ripple-dark mt-2 h-8 px-3.5 rounded-full bg-[#e6007e] hover:bg-[#ff2e97] text-[12px] font-semibold text-white inline-flex items-center gap-1.5 transition-colors">Abrir chat <span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span></a>` : ""}`;
       hydrateIcons(label);
     }
     const apply = () => {
@@ -161,6 +161,7 @@ function renderRedeemed() {
     };
     if (reduceMotion) apply(); else setTimeout(apply, index * 75);
   });
+  if (used) selectTab(used, false);
   // Cupo del bono por CoDi
   const closed = status && !status.codi_open;
   $("[data-codi-foot]").textContent = closed ? "Cupo de hoy agotado" : "Desde $0.01 MXN";
@@ -215,7 +216,7 @@ function closeModal() {
 }
 
 const primaryButton = (id: string, label: string) =>
-  `<button type="submit" id="${id}" class="md-ripple md-ripple-dark w-full h-10 rounded-full bg-[#f5c542] hover:bg-[#ffd45c] text-[13px] font-semibold text-[#0a0a0b] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 disabled:cursor-wait">${label}</button>`;
+  `<button type="submit" id="${id}" class="md-ripple md-ripple-dark w-full h-10 rounded-full bg-[#e6007e] hover:bg-[#ff2e97] text-[13px] font-semibold text-white inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 disabled:cursor-wait">${label}</button>`;
 const errorLine = `<p id="modal-error" class="hidden text-[12px] text-[#f87171] leading-relaxed" role="alert"></p>`;
 function showError(message: string) {
   const el = document.getElementById("modal-error");
@@ -240,7 +241,7 @@ function voucherStep() {
       <div>
         <label for="modal-code" class="block text-[12px] text-[#8a8a95] mb-1.5">Código de voucher</label>
         <input id="modal-code" type="text" autocomplete="off" spellcheck="false" maxlength="40" placeholder="CL402-XXXX" value="${escapeHtml(prefill)}"
-          class="w-full h-10 px-3.5 rounded-[10px] bg-[#18181b] border border-white/[0.09] font-digits text-[14px] uppercase tracking-wider text-white focus:outline-none focus:border-[#f5c542]/50">
+          class="w-full h-10 px-3.5 rounded-[10px] bg-[#18181b] border border-white/[0.09] font-digits text-[14px] uppercase tracking-wider text-white focus:outline-none focus:border-[#e6007e]/50">
       </div>
       ${errorLine}
       ${primaryButton("modal-voucher-go", "Activar acceso con voucher")}
@@ -280,11 +281,11 @@ function pushStep() {
         <div class="col-span-2">
           <label for="modal-phone" class="block text-[12px] text-[#8a8a95] mb-1.5">Celular (10 dígitos)</label>
           <input id="modal-phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="81 0000 0000" value="${escapeHtml(saved)}"
-            class="w-full h-10 px-3.5 rounded-[10px] bg-[#18181b] border border-white/[0.09] font-digits text-[14px] text-white focus:outline-none focus:border-[#f5c542]/50">
+            class="w-full h-10 px-3.5 rounded-[10px] bg-[#18181b] border border-white/[0.09] font-digits text-[14px] text-white focus:outline-none focus:border-[#e6007e]/50">
         </div>
         <div>
           <span class="block text-[12px] text-[#8a8a95] mb-1.5">Monto</span>
-          <div class="w-full h-10 px-3 rounded-[10px] bg-[#18181b] border border-white/[0.09] font-digits text-[14px] text-[#eab308] flex items-center">$0.01</div>
+          <div class="w-full h-10 px-3 rounded-[10px] bg-[#18181b] border border-white/[0.09] font-digits text-[14px] text-[#ff5cad] flex items-center">$0.01</div>
         </div>
       </div>
       ${errorLine}
@@ -305,7 +306,7 @@ function pushStep() {
 async function startCodi(method: "qr" | "push", phone?: string) {
   if (method === "qr") {
     setModal("CoDi QR", "Recarga desde $0.01 MXN", `
-      <div class="flex items-center gap-3 text-[13px] text-[#9a9aa2]"><span class="spin text-[#eab308]" data-icon="loader" data-size="16"></span>Generando tu QR CoDi…</div>`);
+      <div class="flex items-center gap-3 text-[13px] text-[#9a9aa2]"><span class="spin text-[#ff5cad]" data-icon="loader" data-size="16"></span>Generando tu QR CoDi…</div>`);
   } else {
     const go = document.getElementById("modal-push-go") as HTMLButtonElement | null;
     if (go) go.disabled = true;
@@ -344,25 +345,25 @@ function waitStep(charge: Charge, phone?: string) {
   setModal(push ? "CoDi Push" : "CoDi QR", push ? "Aprueba el cobro en tu banco" : "Escanea con tu app bancaria", `
     ${push ? `
     <div class="p-4 rounded-[14px] bg-[#18181b] border border-white/[0.07] space-y-2">
-      <div class="flex items-center gap-2"><span class="w-5 h-5 rounded-full bg-[#f5c542]/15 text-[#eab308] flex items-center justify-center" data-icon="bell-ring" data-size="12"></span>
+      <div class="flex items-center gap-2"><span class="w-5 h-5 rounded-full bg-[#e6007e]/15 text-[#ff5cad] flex items-center justify-center" data-icon="bell-ring" data-size="12"></span>
         <span class="text-[13px] font-medium text-[#e4e4e7]">Solicitud enviada</span></div>
-      <p class="text-[12.5px] text-[#c4c4cc] leading-relaxed">Enviamos un cobro de <span class="font-digits text-[#eab308]">$0.01 MXN</span>${phone ? ` a <span class="font-digits text-white">••• ••• ${phone.slice(-4)}</span>` : ""}. Abre la notificación de tu banco y apruébala con Face ID o NIP.</p>
+      <p class="text-[12.5px] text-[#c4c4cc] leading-relaxed">Enviamos un cobro de <span class="font-digits text-[#ff5cad]">$0.01 MXN</span>${phone ? ` a <span class="font-digits text-white">••• ••• ${phone.slice(-4)}</span>` : ""}. Abre la notificación de tu banco y apruébala con Face ID o NIP.</p>
     </div>` : `
-    <div class="p-4 rounded-[14px] bg-[#18181b] border border-white/[0.07] flex items-center gap-4">
-      <img id="qr-img" alt="Código QR CoDi por $0.01 MXN" class="qr-pulse w-[132px] h-[132px] rounded-[10px] bg-[#f4f4f5] p-1.5 shrink-0">
+    <div class="p-4 rounded-[14px] bg-[#18181b] border border-white/[0.07] flex flex-col items-center gap-3 text-center">
+      <img id="qr-img" alt="Código QR CoDi por $0.01 MXN" class="qr-pulse w-[248px] h-[248px] max-w-full aspect-square rounded-[12px] bg-white p-2">
       <div class="space-y-1 text-[12px]">
         <div class="text-white font-medium">Escanea desde tu banco</div>
-        <div class="font-digits text-[#eab308]">$0.01 MXN · CoDi</div>
+        <div class="font-digits text-[#ff5cad]">$0.01 MXN · CoDi</div>
         <div class="text-[#71717a]">Recibes un voucher de <span class="font-digits text-[#4ade80]">${bonus}</span> al confirmarse.</div>
       </div>
     </div>`}
     <div class="flex items-center justify-between text-[12px]">
-      <span class="flex items-center gap-2 text-[#9a9aa2]"><span class="w-2 h-2 rounded-full bg-[#f5c542] dot-pulse"></span><span id="wait-text">Esperando tu pago…</span></span>
+      <span class="flex items-center gap-2 text-[#9a9aa2]"><span class="w-2 h-2 rounded-full bg-[#e6007e] dot-pulse"></span><span id="wait-text">Esperando tu pago…</span></span>
       <span class="font-digits text-[#71717a]" id="wait-clock">${countdown(charge.expires_at)}</span>
     </div>
     <p class="text-[11.5px] text-[#6e6e77] leading-relaxed">Un voucher por persona y celular. El acceso dura 24 h desde que se acredita.</p>`);
   if (!push && charge.qr_payload) {
-    void QRCode.toDataURL(charge.qr_payload, { margin: 1, width: 264, errorCorrectionLevel: "M", color: { dark: "#0a0a0b", light: "#f4f4f5" } })
+    void QRCode.toDataURL(charge.qr_payload, { margin: 1, width: 560, errorCorrectionLevel: "M", color: { dark: "#000000", light: "#ffffff" } })
       .then((url) => { const img = document.getElementById("qr-img") as HTMLImageElement | null; if (img) img.src = url; });
   }
   const poll = async () => {
@@ -385,7 +386,7 @@ function waitStep(charge: Charge, phone?: string) {
 function expiredStep(method: "qr" | "push") {
   setModal(method === "qr" ? "CoDi QR" : "CoDi Push", "El cobro venció", `
     <p class="text-[13px] text-[#9a9aa2] leading-relaxed">No recibimos el pago a tiempo. Puedes generar otro; no se te cobró nada.</p>
-    <button type="button" data-retry="${method}" class="md-ripple md-ripple-dark w-full h-10 rounded-full bg-[#f5c542] hover:bg-[#ffd45c] text-[13px] font-semibold text-[#0a0a0b] transition-colors">${method === "qr" ? "Generar otro QR" : "Enviar otra notificación"}</button>`);
+    <button type="button" data-retry="${method}" class="md-ripple md-ripple-dark w-full h-10 rounded-full bg-[#e6007e] hover:bg-[#ff2e97] text-[13px] font-semibold text-white transition-colors">${method === "qr" ? "Generar otro QR" : "Enviar otra notificación"}</button>`);
 }
 function noBonusStep() {
   setModal("CoDi", "Pago recibido", `
@@ -400,7 +401,7 @@ function successStep(method: Method, balance: string, expires: string | null) {
       <span class="step-check mt-0.5" data-icon="check" data-size="12" data-stroke="3"></span>
       <p class="text-[13px] text-[#d4d4d8] leading-relaxed">Tienes <span class="font-digits text-[#4ade80]">${pesos(balance)} MXN</span> de saldo${expires ? ` hasta el <span class="font-digits text-white">${new Date(expires).toLocaleString("es-MX", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span>` : ""}. Úsalo en el chat o conecta tus apps de código.</p>
     </div>
-    <a href="/chat/" class="md-ripple md-ripple-dark w-full h-10 rounded-full bg-[#f5c542] hover:bg-[#ffd45c] text-[13px] font-semibold text-[#0a0a0b] inline-flex items-center justify-center gap-1.5 transition-colors">Abrir chat <span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span></a>`);
+    <a href="/chat/" class="md-ripple md-ripple-dark w-full h-10 rounded-full bg-[#e6007e] hover:bg-[#ff2e97] text-[13px] font-semibold text-white inline-flex items-center justify-center gap-1.5 transition-colors">Abrir chat <span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span></a>`);
 }
 
 content.addEventListener("click", (event) => {
@@ -439,6 +440,40 @@ $("#close-modal-btn").addEventListener("click", closeModal);
 modal.addEventListener("click", (event) => { if (event.target === modal) closeModal(); });
 document.addEventListener("keydown", (event) => { if (event.key === "Escape" && openMethod) closeModal(); });
 
+// Celular: pills separadoras (Voucher · QR · Push) que muestran una tarjeta a la vez, con la píldora deslizante M3.
+const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-tab]"));
+const tabPill = $("#tab-pill");
+let activeTab: Method = "voucher";
+function placeTabPill() {
+  const button = tabs.find((tab) => tab.dataset.tab === activeTab);
+  if (!button || !button.offsetWidth) return;
+  tabPill.style.width = button.offsetWidth + "px";
+  tabPill.style.transform = `translateX(${button.offsetLeft}px)`;
+}
+function selectTab(method: Method, animate = true) {
+  activeTab = method;
+  tabs.forEach((tab) => {
+    const on = tab.dataset.tab === method;
+    tab.setAttribute("aria-selected", String(on));
+    tab.classList.toggle("text-white", on);
+    tab.classList.toggle("text-[#8a8a95]", !on);
+  });
+  cards().forEach((card) => {
+    const on = card.dataset.card === method;
+    card.classList.toggle("is-off", !on);
+    if (on && animate && !reduceMotion) {
+      card.classList.remove("tab-in");
+      void card.offsetWidth;
+      card.classList.add("tab-in");
+    }
+  });
+  placeTabPill();
+}
+tabs.forEach((tab) => tab.addEventListener("click", () => selectTab(tab.dataset.tab as Method)));
+addEventListener("resize", placeTabPill);
+selectTab("voucher", false);
+requestAnimationFrame(placeTabPill);
+
 // Voucher dentro de la tarjeta 1: canje directo, sin abrir la hoja.
 const inlineBox = $<HTMLFormElement>("#inline-voucher-box");
 const inlineInput = $<HTMLInputElement>("#inline-voucher-input");
@@ -451,7 +486,7 @@ inlineBox.addEventListener("submit", async (event) => {
   if (!code) {
     inlineInput.focus();
     inlineHint.textContent = "Escribe tu código de voucher para continuar.";
-    inlineHint.className = "text-[12px] text-[#eab308] leading-relaxed";
+    inlineHint.className = "text-[12px] text-[#ff5cad] leading-relaxed";
     return;
   }
   inlineSubmit.disabled = true;

@@ -9,7 +9,7 @@ type Shape = { id: string; aspect: number; scale: number; x: Float32Array; y: Fl
 
 const HOLD_MS = 1300;
 const MORPH_MS = 700;
-const GOLD = "245,197,66";
+const GOLD = "230,0,126";
 
 function decode(entry: { id: string; aspect: number; scale: number; pts: string }): Shape {
   const raw = Uint8Array.from(atob(entry.pts), (c) => c.charCodeAt(0));
@@ -51,7 +51,8 @@ export function startLogoDots(canvas: HTMLCanvasElement, reduceMotion: boolean) 
     const px = new Float32Array(n), py = new Float32Array(n);
     for (let i = 0; i < n; i++) {
       px[i] = W / 2 + (shape.x[i]! - 0.5) * box * shape.aspect;
-      py[i] = H / 2 + (shape.y[i]! - 0.5) * box;
+      // Los puntos vienen del hero en WebGL (Y hacia arriba): se voltean para el canvas 2D (Y hacia abajo).
+      py[i] = H / 2 - (shape.y[i]! - 0.5) * box;
     }
     return { px, py, w: shape.w };
   });
