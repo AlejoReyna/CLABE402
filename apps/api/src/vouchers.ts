@@ -1,5 +1,6 @@
 // Creates free-trial voucher codes and prints them once. Only their SHA-256 is stored.
-// Usage: pnpm --filter api vouchers -- --count 20 --amount 10 --uses 1 --days 14 --campaign linkedin
+// Usage: pnpm --filter api vouchers -- --count 20 --amount 10 --uses 1 --days 14 --campaign linkedin [--horas 24]
+// --horas: horas de acceso desde el canje (por defecto VOUCHER_ACCESS_HOURS del gateway; 0 = sin vencimiento).
 import { parseArgs } from "node:util";
 import { z } from "zod";
 import { PostgresStore } from "./adapters/postgres.js";
@@ -14,6 +15,7 @@ const { values } = parseArgs({
     uses: { type: "string", default: "1" },
     days: { type: "string", default: "14" },
     campaign: { type: "string", default: "linkedin" },
+    horas: { type: "string" },
   },
 });
 const options = z.object({
@@ -22,6 +24,7 @@ const options = z.object({
   uses: z.coerce.number().int().min(1).max(1000),
   days: z.coerce.number().int().min(1).max(90),
   campaign: z.string().regex(/^[\w-]{1,40}$/),
+  horas: z.coerce.number().int().min(0).max(8760).optional(),
 }).parse(values);
 
 const store = new PostgresStore(z.string().url().parse(process.env.DATABASE_URL));
@@ -33,6 +36,7 @@ try {
     amount: decimal(options.amount),
     maxRedemptions: options.uses,
     expiresAt: new Date(Date.now() + options.days * 86_400_000),
+    ...(options.horas !== undefined ? { accessHours: options.horas } : {}),
   });
   const total = Number(options.amount) * options.uses * inserted;
   console.error(`${inserted} códigos · $${options.amount} MXN c/u · ${options.uses} uso(s) · vencen en ${options.days} días`

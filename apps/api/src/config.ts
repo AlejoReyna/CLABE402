@@ -102,6 +102,21 @@ const schema = z.object({
   ADMIN_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(https.transform((value) => new URL(value).origin))),
   VOUCHER_MAX_PER_IP_DAY: z.coerce.number().int().min(1).max(50).default(2),
+  // Acceso anticipado (portada /). Un voucher de prueba da acceso por estas horas desde que se canjea (0 = sin
+  // vencimiento). No aplica a vouchers de jurado (PRIORITY_CAMPAIGNS), de regalo ni pagados.
+  VOUCHER_ACCESS_HOURS: z.coerce.number().int().min(0).max(8760).default(24),
+  // Tope de saldo regalado (vouchers de prueba + bonos de $0.01): en 24 h móviles y en total. Al llegar, se pausa.
+  PROMO_BUDGET_MXN_DAY: z.coerce.number().min(0).max(100_000).default(300),
+  PROMO_BUDGET_MXN_TOTAL: z.coerce.number().min(0).max(1_000_000).default(1500),
+  // Pagar $0.01 MXN por CoDi (QR o push) da un saldo de prueba de este monto, como mucho EARLY_ACCESS_DAILY veces al día.
+  EARLY_ACCESS_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
+  EARLY_ACCESS_BONUS_MXN: z.coerce.number().min(1).max(100).default(20),
+  EARLY_ACCESS_DAILY: z.coerce.number().int().min(0).max(1000).default(15),
+  // Cuentas de prueba: solicitudes a la vez, por minuto, tokens de salida por respuesta y si pueden prender la GPU.
+  TRIAL_MAX_INFLIGHT: z.coerce.number().int().min(1).max(10).default(1),
+  TRIAL_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(8),
+  TRIAL_MAX_COMPLETION_TOKENS: z.coerce.number().int().min(64).max(4096).default(1024),
+  TRIAL_WAKES_GPU: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   GIFT_EMAIL_LAMBDA_NAME: optionalString,
   GIFT_EMAIL_AWS_REGION: optionalString,
   // GPU propia bajo demanda: si está, el gateway prende esta EC2 cuando vLLM no responde.

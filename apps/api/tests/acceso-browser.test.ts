@@ -1,0 +1,127 @@
+import assert from "node:assert/strict";
+import { mkdir, readFile } from "node:fs/promises";
+import { extname, join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+import type { BrowserContext } from "playwright";
+import { newVoucherCode } from "../src/domain/voucher.js";
+import { fixture } from "./fixture.js";
+
+// Drives the early-access home page (apps/ui/acceso.html; build it first: pnpm --filter ui build) against the
+// fixture gateway: voucher redeemed inline, $0.01 QR paid by webhook, push request. ACCESO_SHOTS=dir saves screenshots.
+const dist = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
+const ORIGIN = "https://clabe402.example";
+const types: Record<string, string> = {
+  ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml",
+};
+
+test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas pasan a Redimido",
+  { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 90_000 }, async (t) => {
+    const f = await fixture();
+    t.after(f.close);
+    const shots = process.env.ACCESO_SHOTS;
+    if (shots) await mkdir(shots, { recursive: true });
+    const browser = await chromium.launch({ executablePath: process.env.TEST_BROWSER === "chromium" ? undefined : process.env.TEST_BROWSER });
+    t.after(() => browser.close());
+    const errors: string[] = [];
+
+    async function open(width: number, height: number, motion = false): Promise<BrowserContext> {
+      const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2,
+        reducedMotion: motion ? "no-preference" : "reduce", hasTouch: width < 600, isMobile: width < 600 });
+      const ip = `198.19.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
+      await context.route(ORIGIN + "/**", async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname.startsWith("/v1/")) {
+          const request = route.request();
+          const response = await fetch(f.url + url.pathname + url.search, {
+            method: request.method(), body: request.postData() ?? undefined,
+            headers: { ...await request.allHeaders(), "X-Forwarded-For": ip },
+          });
+          return route.fulfill({ status: response.status, body: Buffer.from(await response.arrayBuffer()),
+            headers: { "Content-Type": response.headers.get("Content-Type") ?? "application/json" } });
+        }
+        if (url.pathname === "/chat/") return route.fulfill({ status: 200, body: "<h1>chat</h1>", contentType: "text/html" });
+        const file = url.pathname === "/" ? "acceso.html" : url.pathname.slice(1);
+        try {
+          return route.fulfill({ status: 200, body: await readFile(join(dist, file)), contentType: types[extname(file)] ?? "application/octet-stream" });
+        } catch {
+          return route.fulfill({ status: 404, body: "" });
+        }
+      });
+      await context.route(/fonts\.(googleapis|gstatic)\.com/, (route) => route.fulfill({ status: 200, body: "", contentType: "text/css" }));
+      context.on("page", (page) => {
+        page.on("pageerror", (error) => errors.push(error.message));
+        page.on("console", (message) => { if (message.type() === "error" && !/40[49]|503/.test(message.text())) errors.push(message.text()); });
+      });
+      return context;
+    }
+    const shot = async (page: import("playwright").Page, name: string) => {
+      if (shots) await page.screenshot({ path: join(shots, name + ".png"), fullPage: true });
+    };
+
+    for (const [width, height] of [[1280, 820], [375, 812]] as const) {
+      // 1. Portada limpia y canje de voucher dentro de la tarjeta.
+      const context = await open(width, height);
+      const page = await context.newPage();
+      await page.goto(ORIGIN + "/");
+      await page.waitForFunction(() => document.querySelectorAll("[data-icon] svg").length > 10);
+      assert.equal(await page.locator("#state-seg").count(), 0, "no preview switcher");
+      await shot(page, `${width}-1-inicio`);
+
+      const code = newVoucherCode();
+      await f.store.createVouchers({ codes: [code.normalized], campaign: "linkedin-test", amount: 20_000_000n, maxRedemptions: 1,
+        expiresAt: new Date(Date.now() + 86_400_000) });
+      await page.fill("#inline-voucher-input", code.display.toLowerCase());
+      await page.click("#inline-voucher-submit");
+      await page.locator('[data-card="voucher"].is-redeemed').waitFor();
+      await page.locator('[data-card="push"].is-redeemed').waitFor();
+      assert.match(await page.locator('[data-card="voucher"] .redeemed-label').innerText(), /Redimido[\s\S]*vence en 2[34] h/);
+      await page.waitForTimeout(400);
+      await shot(page, `${width}-2-voucher-redimido`);
+      await context.close();
+
+      // 2. QR CoDi de $0.01: QR real, pago por webhook, bono de $20 y Redimido.
+      const qrContext = await open(width, height);
+      const qrPage = await qrContext.newPage();
+      await qrPage.goto(ORIGIN + "/");
+      await qrPage.click('[data-open-modal="qr"]');
+      await qrPage.locator("#qr-img[src^='data:image/png']").waitFor();
+      await shot(qrPage, `${width}-3-qr`);
+      const key = await qrPage.evaluate(() => localStorage.getItem("rfl.k"));
+      assert.ok(key);
+      const state = await (await fetch(f.url + "/v1/early-access/status", { headers: { Authorization: "Bearer " + key } })).json() as {
+        account: { charge: never } };
+      assert.equal((await f.postWebhook(JSON.stringify(await f.makeCharge(state.account.charge)))).status, 200);
+      await qrPage.getByText("Acceso activado").waitFor();
+      await qrPage.waitForTimeout(400);
+      await shot(qrPage, `${width}-4-qr-pagado`);
+      await qrPage.keyboard.press("Escape");
+      await qrPage.locator('[data-card="qr"].is-redeemed').waitFor();
+      await qrPage.waitForTimeout(400);
+      await shot(qrPage, `${width}-5-qr-redimido`);
+      await qrContext.close();
+
+      // 3. Push CoDi: celular y espera.
+      const pushContext = await open(width, height);
+      const pushPage = await pushContext.newPage();
+      await pushPage.goto(ORIGIN + "/");
+      await pushPage.click('[data-open-modal="push"]');
+      await pushPage.fill("#modal-phone", "55" + String(Math.floor(Math.random() * 9e7 + 1e7)));
+      await pushPage.click("#modal-push-go");
+      await pushPage.getByText("Aprueba el cobro en tu banco").waitFor();
+      await shot(pushPage, `${width}-6-push-esperando`);
+      await pushContext.close();
+    }
+
+    // Logo animado: tres momentos del ciclo de 2 s (Sor Juana, Arco, ajolote).
+    const motion = await open(1280, 820, true);
+    const page = await motion.newPage();
+    await page.goto(ORIGIN + "/");
+    for (const [index, wait] of [[0, 600], [1, 2000], [2, 2000]] as const) {
+      await page.waitForTimeout(wait);
+      if (shots) await page.locator("#brand-logo").screenshot({ path: join(shots, `logo-${index + 1}.png`) });
+    }
+    await motion.close();
+    assert.deepEqual(errors, []);
+  });
