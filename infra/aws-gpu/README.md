@@ -84,9 +84,14 @@ Con `GPU_INSTANCE_ID` configurado, el gateway sondea `/v1/models` (3 s) si vLLM 
 Credenciales para Lightsail (no tiene rol IAM): un usuario IAM con solo esta política, y sus llaves en `GPU_AWS_ACCESS_KEY_ID` (variable) y `GPU_AWS_SECRET_ACCESS_KEY` (secreto) de GitHub, más `GPU_INSTANCE_ID` y `GPU_AWS_REGION`:
 
 ```json
-{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":"ec2:StartInstances",
- "Resource":"arn:aws:ec2:us-east-2:<cuenta>:instance/<id-de-la-instancia>"}]}
+{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":"ec2:StartInstances",
+  "Resource":"arn:aws:ec2:us-east-2:<cuenta>:instance/<id-de-la-instancia>"},
+ {"Effect":"Allow","Action":"ec2:DescribeInstances","Resource":"*",
+  "Condition":{"StringEquals":{"aws:RequestedRegion":"us-east-2"}}}]}
 ```
+
+`ec2:DescribeInstances` es para la píldora de estado del chat (`GET /v1/gpu/status`: apagada, encendiéndose, cargando, lista o atorada). AWS no deja limitarlo a una instancia, por eso va con `"*"` y solo la región. Sin ese permiso el chat sigue funcionando, pero la píldora no puede decir si la GPU está apagada ("No pudimos leer el estado de la GPU"). Cambiar la política no requiere redesplegar: las mismas llaves la toman al momento.
 
 ## Poner o cambiar modelos
 
