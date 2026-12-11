@@ -657,7 +657,7 @@ async function respond() {
     } else if ((error as { code?: string }).code === "gpu_warming_up" && activeId === thread.id) {
       li.remove();
       showGpuWait();
-    } else if ((error as { code?: string }).code === "gpu_busy" && activeId === thread.id) {
+    } else if (["gpu_busy", "gpu_wake_limited"].includes((error as { code?: string }).code ?? "") && activeId === thread.id) {
       li.remove();
       const notice = retryNode();
       notice.querySelector("span")!.textContent = (error as Error).message;
@@ -994,7 +994,9 @@ async function retryGpu(button: HTMLButtonElement) {
   button.disabled = true;
   try {
     const result = await warmup();
-    toast(result.needs_balance ? "Necesitas saldo para prender la GPU." : "Pedí prender la GPU otra vez.");
+    toast(result.needs_balance ? "Necesitas saldo para prender la GPU."
+      : result.wake_limited ? "Ya prendiste la GPU varias veces hoy. Usa el otro modelo mientras tanto."
+      : "Pedí prender la GPU otra vez.");
   } catch (error) {
     toast(error instanceof Error ? error.message : "No se pudo pedir el arranque.");
   } finally {

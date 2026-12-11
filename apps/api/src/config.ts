@@ -88,6 +88,15 @@ const schema = z.object({
   GPU_AWS_REGION: optionalString,
   GPU_AWS_ACCESS_KEY_ID: optionalString,
   GPU_AWS_SECRET_ACCESS_KEY: optionalString,
+  // Cost basis published by GET /v1/public/pricing (the landing's "tokens por recarga"). Public AWS prices, not secrets.
+  GPU_INSTANCE_TYPE: z.string().trim().regex(/^[a-z0-9.]{3,40}$/).default("g6e.xlarge"),
+  GPU_USD_PER_HOUR: decimalSetting.default("1.861"),
+  GPU_IDLE_MINUTES: z.coerce.number().min(1).max(240).default(10),
+  UPSTREAM_SECONDARY_COST_INPUT_USD: decimalSetting.default("0.15"),
+  UPSTREAM_SECONDARY_COST_OUTPUT_USD: decimalSetting.default("1.20"),
+  // Times per UTC day one account (and one network) may start a cold GPU. Judges and payments don't count. 0 = no cap.
+  GPU_WAKES_PER_ACCOUNT_DAY: z.coerce.number().int().min(0).max(1000).default(3),
+  GPU_WAKES_PER_IP_DAY: z.coerce.number().int().min(0).max(1000).default(6),
 });
 
 export function config(env: NodeJS.ProcessEnv) {

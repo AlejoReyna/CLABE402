@@ -142,6 +142,11 @@ async function waitForGpu(gateway: Gateway, maxMs = 8 * 60_000) {
       line.done(red("✗ ") + "La GPU se enciende solo para cuentas con saldo. Recarga con `clabe402 recargar`.");
       return false;
     }
+    if (status?.wake_limited) {
+      line.done(red("✗ ") + "Ya prendiste la GPU varias veces hoy y sigue apagada." +
+        (status.alternative_model ? ` Usa el modelo ${status.alternative_model}, que responde ya.` : ""));
+      return false;
+    }
     if (status?.status === "ready" && fresh) {
       line.done(green("✓ ") + `GPU lista (${status.model}) en ${mmss(Date.now() - since)}`);
       return true;

@@ -3,7 +3,7 @@ import { getCookie } from "hono/cookie";
 import { apiError } from "../application/chat.js";
 
 export const gateCookie = "c402";
-const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt"]);
+const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt", "/v1/public/pricing"]);
 const CACHE_MS = 30_000;
 const publicPages = /^\/(?:$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$)/;
 
@@ -11,7 +11,8 @@ const publicPages = /^\/(?:$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$)/;
  * Hides the whole site behind a redeemed voucher. A request passes with a valid API key, sent either as the
  * HttpOnly cookie that voucher redemption sets (pages and the web UI) or as a Bearer header on /v1/* (CLI).
  * Keys are checked against the database, so revoking a key closes access. Payment webhooks, the health check
- * and the redeem route stay open: Pey and Lightsail need them, and redeeming is how a guest gets in.
+ * and the redeem route stay open: Pey and Lightsail need them, and redeeming is how a guest gets in. The public price
+ * list stays open too: the home page shows it to every visitor, and it spends nothing.
  */
 export function inviteGate(authenticate: (key: string) => Promise<string | undefined>): MiddlewareHandler {
   const valid = new Map<string, number>();

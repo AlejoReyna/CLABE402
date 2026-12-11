@@ -94,7 +94,9 @@ export const phone = {
   set: (digits: string) => localStorage.setItem(PHONE_STORE, digits),
 };
 
-export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null; needs_balance?: boolean };
+export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null; needs_balance?: boolean;
+  /** This account already started the GPU too often today: it stays off (the other model still answers). */
+  wake_limited?: boolean; alternative_model?: string };
 /** Probes the GPU (and turns it on when it's off). `checked_at` says how fresh `status` is. */
 export const warmup = async () => await call("/warmup", { method: "POST" }) as Warmup;
 

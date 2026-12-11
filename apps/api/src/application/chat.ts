@@ -374,6 +374,7 @@ export class ChatGateway {
       if (!response.ok) {
         await response.body?.cancel();
         await release();
+        if (response.headers.get("X-Gpu-Wake") === "limited") return this.wakeLimited(model, options.alternativeModelId);
         return [502, 503, 504, 408].includes(response.status)
           ? this.warmingUp(model, options.alternativeModelId)
           : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
@@ -385,6 +386,15 @@ export class ChatGateway {
         ? this.warmingUp(model, options.alternativeModelId)
         : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
     }
+  }
+
+  /** 429 when this account already started the GPU too often today: it stays off, another model can answer. */
+  private wakeLimited(model: Model, alternativeModelId?: string) {
+    const alternative = alternativeModelId && alternativeModelId !== model.public.id ? alternativeModelId : undefined;
+    return apiError(429, "gpu_wake_limited", alternative
+      ? `Ya prendiste la GPU dedicada varias veces hoy y está apagada. Usa el modelo ${alternative}, que responde ya, o vuelve cuando alguien más la prenda.`
+      : "Ya prendiste la GPU dedicada varias veces hoy y está apagada. Vuelve cuando alguien más la prenda.",
+    alternative ? { alternative_model: alternative } : {});
   }
 
   /** 503 for a cold GPU. When another catalog model can answer now, the error names it. */
