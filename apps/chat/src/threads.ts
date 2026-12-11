@@ -1,6 +1,10 @@
 /* Conversation history lives only in this browser (localStorage). Nothing here is sent anywhere except the
  * recent turns of the open thread, which go to the model with each new message. */
-export type Message = { id: string; role: "user" | "assistant"; text: string; model?: string; at: number };
+export type Message = {
+  id: string; role: "user" | "assistant"; text: string; model?: string; at: number;
+  /** Assistant only: the user prompt that produced this reply, plus real usage for the receipt / API view. */
+  prompt?: string; inTokens?: number; outTokens?: number; costMxn?: number; maxTokens?: number;
+};
 export type Thread = { id: string; title: string; updatedAt: number; messages: Message[] };
 
 const STORE = "rfl.chat.threads";
@@ -12,7 +16,15 @@ export const uid = () => crypto.randomUUID();
 export function loadThreads(): Thread[] {
   try {
     const parsed = JSON.parse(localStorage.getItem(STORE) ?? "[]");
-    return Array.isArray(parsed) ? parsed.filter((t) => t && typeof t.id === "string" && Array.isArray(t.messages)) : [];
+    if (!Array.isArray(parsed)) return [];
+    // Soft migration: threads saved before the API-view fields existed simply lack them; the UI guards for absence.
+    return parsed.filter((t) => t && typeof t.id === "string" && Array.isArray(t.messages)).map((t) => ({
+      ...t,
+      title: typeof t.title === "string" ? t.title : "Hilo nuevo",
+      updatedAt: Number(t.updatedAt) || Date.now(),
+      messages: t.messages.filter((m: Message) => m && typeof m.text === "string" && (m.role === "user" || m.role === "assistant"))
+        .map((m: Message) => ({ ...m, id: typeof m.id === "string" ? m.id : uid(), at: Number(m.at) || Date.now() })),
+    }));
   } catch {
     return [];
   }

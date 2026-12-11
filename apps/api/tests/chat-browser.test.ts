@@ -54,7 +54,7 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       page.setDefaultTimeout(8000);
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
-      page.on("console", (message) => { if (message.type() === "error" && !/402|501/.test(message.text())) errors.push(message.text()); });
+      page.on("console", (message) => { if (message.type() === "error" && !/402|501|fonts\.googleapis|fonts\.gstatic/.test(message.text())) errors.push(message.text()); });
       await page.route(ORIGIN + "/**", async (route) => {
         const url = new URL(route.request().url());
         if (url.pathname.startsWith("/v1/")) {
@@ -82,8 +82,8 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       const tag = String(width);
       const { page, errors, close } = await open(width, height);
 
-      // 1. Clean chat: greeting, four shortcuts, balance pill.
-      assert.equal(await page.locator("[data-shortcut]").count(), 4);
+      // 1. Clean chat: greeting, four task cards, balance pill.
+      assert.equal(await page.locator("[data-task]").count(), 4);
       assert.equal(await page.textContent("#balance-pill"), "$0.00");
       await page.waitForSelector("#model-pro:not([hidden])");
       const pinned = await page.evaluate(() => ({ threads: document.getElementById("app")!.dataset.threads, wallet: document.getElementById("app")!.dataset.wallet }));
@@ -91,8 +91,6 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       await shot(page, tag + "-1-chat-limpio");
 
       // 2. First message with no balance: anonymous account, 402, QR inside the thread.
-      await page.click("[data-shortcut=study]");
-      assert.match(await page.inputValue("#input"), /^Explícame/);
       await page.fill("#input", "Explícame de forma sencilla, con un ejemplo, qué es la fotosíntesis");
       await page.click("#send");
       if (width < 600) {
@@ -102,16 +100,17 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
         await page.click(".msg.pay [data-method=qr]");
       }
       await page.waitForSelector(".msg.pay .qr[data-ready=true] img");
+      await page.waitForFunction(() => /Recarga de \$20\.00 MXN con CoDi/.test(document.querySelector(".msg.pay .steps")?.textContent ?? ""));
       const payText = await page.textContent(".msg.pay");
       assert.match(payText!, /Se te acabó el saldo/);
       assert.match(payText!, /Recarga de \$20\.00 MXN con CoDi/);
       assert.match(payText!, /Esperando tu pago… \d:\d\d/);
-      assert.doesNotMatch(payText!, /402|token|llave|URL/i);
-      assert.deepEqual(await page.locator(".msg.pay .amounts:not(.amounts-more) button").allTextContents(), ["$20", "$50", "Otro"]);
+      assert.match(payText!, /HTTP 402 · PAYMENT REQUIRED/);
+      assert.doesNotMatch(payText!, /token|llave|URL/i);
+      assert.deepEqual(await page.locator(".msg.pay .amounts:not(.amounts-more) button").allTextContents(), ["$10", "$20", "$50"]);
       await page.locator(".msg.pay").scrollIntoViewIfNeeded();
       await shot(page, tag + "-2-hilo-qr-saldo-agotado");
-      await page.click(".msg.pay button:has-text('Otro')");
-      assert.deepEqual(await page.locator(".msg.pay .amounts-more button").allTextContents(), ["$10", "$0.01 (prueba)"]);
+      assert.deepEqual(await page.locator(".msg.pay .amounts-more button").allTextContents(), ["$0.01 (prueba)"]);
       const key = await page.evaluate(() => localStorage.getItem("rfl.k"));
       assert.match(key!, /^sk-refill-/);
 
@@ -133,32 +132,34 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Listo desde el gateway/);
       assert.match(await page.textContent("#balance-pill") ?? "", /^\$(49\.\d\d|50\.00)$/);
 
-      // 4. Wallet: balance, messages left, today's spend per model, actions.
-      if (width < 1180) await page.click("#open-wallet");
-      await page.waitForSelector(".usage-rows li");
+      // 4. Wallet: balance, messages left, today's spend, actions.
+      if (width < 1280) await page.click("#open-wallet-panel");
+      await page.waitForSelector(".telemetry-grid");
+      await page.waitForFunction(() => /Mensajes\s*1/.test(document.getElementById("wallet")?.textContent ?? ""));
       const wallet = await page.textContent("#wallet");
       assert.match(wallet!, /Saldo disponible/);
-      assert.match(wallet!, /Te alcanza para unos [\d,]+ mensajes/);
-      assert.match(wallet!, /Normal · Qwen3\.6\s*1 mensaje/);
-      for (const label of ["Recargar", "Canjear voucher", "Regalar", "Guarda tu saldo con tu correo"]) assert.ok(wallet!.includes(label), label);
+      assert.match(wallet!, /Alcance estimado\s*~[\d,]+ msg/);
+      assert.match(wallet!, /HOY LLEVAS/);
+      assert.match(wallet!, /Mensajes\s*1/);
+      for (const label of ["Recargar con CoDi", "Voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
       await shot(page, tag + "-4-panel-saldo");
 
       // Email save is a reserved gap: the UI explains it's coming.
       await page.click(".save-callout button");
       await page.fill("#save-email", "persona@example.com");
-      await page.click(".wallet-email button[type=submit]");
-      await page.waitForFunction(() => /Muy pronto/.test(document.querySelector(".wallet-email .status")?.textContent ?? ""));
-      await page.click("#wallet-back");
+      await page.click("#view-email button[type=submit]");
+      await page.waitForFunction(() => /Muy pronto/.test(document.querySelector("#view-email .status")?.textContent ?? ""));
+      await page.click("#modal-close");
 
       // Regalar mounts the shared golden ticket.
       await page.click(".wallet-actions button:has-text('Regalar')");
       await page.waitForSelector("#gift-checkout:not([hidden]) .gift-ticket");
-      await page.click("#wallet-back");
+      await page.click("#modal-close");
 
       // A voucher is refused while the account has balance (one voucher per account, vouchers are to start).
-      await page.click(".wallet-actions button:has-text('Canjear voucher')");
-      assert.match(await page.textContent(".wallet-voucher .error") ?? "", /ya tiene saldo/);
-      await page.click("#wallet-back");
+      await page.click(".wallet-actions button:has-text('Voucher')");
+      assert.match(await page.textContent("#view-voucher .error") ?? "", /ya tiene saldo/);
+      await page.click("#modal-close");
       assert.deepEqual(errors, []);
       await close();
 

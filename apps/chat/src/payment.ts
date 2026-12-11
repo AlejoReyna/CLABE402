@@ -147,6 +147,10 @@ export function gpuCard(onReady: () => void) {
 
 export function paymentCard(options: PaymentOptions) {
   const card = h("div", "pay-card");
+  const httpHead = h("div", "pay-http font-digits");
+  const httpLabel = h("span", "pay-http-label", "HTTP 402 · PAYMENT REQUIRED");
+  const httpBalance = h("span", "pay-balance font-digits", "");
+  httpHead.append(httpLabel, httpBalance);
   const title = h("p", "pay-title", options.title);
   const intro = h("p", "pay-text", options.text);
 
@@ -164,18 +168,10 @@ export function paymentCard(options: PaymentOptions) {
     parent.append(button);
     return button;
   };
+  amountButton(10, "$10", amounts);
   amountButton(20, "$20", amounts);
   amountButton(50, "$50", amounts);
-  const other = h("button", "", "Otro");
-  other.type = "button";
-  other.setAttribute("aria-expanded", "false");
-  other.addEventListener("click", () => {
-    more.hidden = !more.hidden;
-    other.setAttribute("aria-expanded", String(!more.hidden));
-  });
-  amounts.append(other);
-  amountButton(10, "$10", more);
-  if (options.allowCent) amountButton(0.01, "$0.01 (prueba)", more);
+  if (options.allowCent) { amountButton(0.01, "$0.01 (prueba)", more); more.hidden = false; }
 
   // How to pay: a CoDi request to your phone (the CLI's --push) or a QR to scan (--qr).
   const methods = h("div", "methods");
@@ -260,7 +256,7 @@ export function paymentCard(options: PaymentOptions) {
   });
 
   const legal = h("p", "pay-legal", "Pagas con CoDi desde tu banco, sin tarjeta y sin comisión. El saldo no se puede retirar en efectivo.");
-  card.append(title, intro, amounts, more, methods, pushForm, qrWrap, log.el, actions, voucherForm, legal);
+  card.append(httpHead, title, intro, amounts, more, methods, pushForm, qrWrap, log.el, actions, voucherForm, legal);
 
   let current: Charge | null = null;
   let finished = false;
@@ -279,7 +275,6 @@ export function paymentCard(options: PaymentOptions) {
     for (const button of card.querySelectorAll<HTMLButtonElement>("[data-amount]")) {
       button.setAttribute("aria-pressed", String(Number(button.dataset.amount) === value));
     }
-    other.setAttribute("aria-pressed", String(value !== 20 && value !== 50));
   };
 
   function setMethod(value: "push" | "qr", create = true) {
@@ -309,6 +304,7 @@ export function paymentCard(options: PaymentOptions) {
   /** The first lines of the terminal: what we're charging and where it went. */
   async function announce(charge: Charge, digits?: string) {
     const before = await knownBalance();
+    httpBalance.textContent = "saldo " + options.peso(before) + " MXN";
     log.line("charge", "info", "Recarga de " + options.peso(charge.amount_mxn) + " MXN con CoDi",
       "saldo actual " + options.peso(before));
     log.line("sent", "info", charge.method === "push" && digits
@@ -438,6 +434,9 @@ export function paymentCard(options: PaymentOptions) {
     watchToken++;
     if (clock) clearInterval(clock);
     card.dataset.state = "paid";
+    httpLabel.textContent = how === "voucher" ? "HTTP 200 · ACREDITADO" :
+      "HTTP 200 · ACREDITADO (+" + options.peso(paid) + " MXN)";
+    httpBalance.textContent = current?.id ? "folio " + current.id.slice(0, 8) : "saldo " + options.peso(balanceMxn) + " MXN";
     for (const el of [amounts, more, methods, pushForm, qrWrap, actions, voucherForm, legal]) el.hidden = true;
     title.textContent = how === "voucher" ? "Voucher canjeado" : "¡Pago recibido!";
     intro.textContent = (how === "voucher" ? "Tu saldo ahora es " : "Se sumaron " + options.peso(paid) + ". Tu saldo: ") +

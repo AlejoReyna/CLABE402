@@ -17,6 +17,13 @@ import qr from "lucide/icons/qr-code.svg?raw";
 import mail from "lucide/icons/mail.svg?raw";
 import phone from "lucide/icons/smartphone.svg?raw";
 import retry from "lucide/icons/rotate-ccw.svg?raw";
+import zap from "lucide/icons/zap.svg?raw";
+import copy from "lucide/icons/copy.svg?raw";
+import check from "lucide/icons/check.svg?raw";
+import fileText from "lucide/icons/file-text.svg?raw";
+import webhook from "lucide/icons/webhook.svg?raw";
+import panelRight from "lucide/icons/panel-right.svg?raw";
+import scale from "lucide/icons/scale.svg?raw";
 
-export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone };
+export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone, zap, copy, check, fileText, webhook, panelRight, scale };
 export type IconName = keyof typeof icons;

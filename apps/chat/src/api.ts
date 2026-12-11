@@ -132,15 +132,16 @@ export type StreamResult =
   | { kind: "done"; text: string; usage?: { prompt_tokens: number; completion_tokens: number } }
   | { kind: "payment"; charge: Charge | null; balance?: string };
 
-/** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge. */
+/** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge.
+ *  `maxTokens` is the composer's depth selector, capped at the model's real server-side maximum. */
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
-  signal: AbortSignal): Promise<StreamResult> {
+  signal: AbortSignal, maxTokens = 1024): Promise<StreamResult> {
   const response = await fetch(endpoint("/v1/chat/completions"), {
     method: "POST",
     headers: authHeaders(true),
     body: JSON.stringify({
       model: model.id, messages, stream: true, stream_options: { include_usage: true },
-      max_tokens: Math.min(1500, model.maxOutput),
+      max_tokens: Math.min(maxTokens, model.maxOutput),
     }),
     signal, referrerPolicy: "no-referrer", credentials: "omit",
   });
