@@ -101,6 +101,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       const qrPage = await qrContext.newPage();
       await qrPage.goto(ORIGIN + "/");
       if (width < 640) await qrPage.click('[data-tab="qr"]');
+      await qrPage.fill("#qr-phone", "56" + String(Math.floor(Math.random() * 9e7 + 1e7)));
       await qrPage.click("#qr-start");
       await qrPage.locator("#stage-qr[data-state='waiting'] #qr-img:not(.qr-dim)[src^='data:image/png']").waitFor();
       await qrPage.waitForTimeout(800);

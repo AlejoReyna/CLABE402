@@ -193,21 +193,28 @@ let sampleQrUrl = "";
 const sampleQr = QRCode.toDataURL(SAMPLE_QR, { margin: 1, width: 560, errorCorrectionLevel: "M", color: { dark: "#000000", light: "#ffffff" } })
   .then((url) => { sampleQrUrl = url; return url; });
 
+const savedPhone = () => { try { return localStorage.getItem("rfl.phone") ?? ""; } catch { return ""; } };
+const phoneInput = (id: string, form: string) => `
+  <input id="${id}" form="${form}" type="tel" inputmode="numeric" autocomplete="tel-national" aria-label="Tu celular (10 dígitos)"
+    placeholder="Tu celular (10 dígitos)" value="${escapeHtml(savedPhone())}"
+    class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-wider text-white placeholder:font-sans placeholder:tracking-normal placeholder:text-[#52525b] focus:outline-none transition-colors">`;
+
 function idleStep(method: Codi) {
   if (method === "qr") {
     setStage("qr", "idle", `
       <img id="qr-img" alt="Vista previa del QR CoDi" class="qr-img qr-dim" ${sampleQrUrl ? `src="${sampleQrUrl}"` : ""}>
-      <div id="qr-caption" class="font-digits text-[12px] text-[#71717a]">$0.01 MXN · cualquier banco</div>`,
-      primaryButton('type="button" data-action="qr-start" id="qr-start"', "Generar QR"));
+      <div id="qr-ask" class="w-full space-y-2">
+        ${phoneInput("qr-phone", "qr-form")}
+        <p id="qr-error" class="text-[12px] text-[#71717a] leading-relaxed" role="status" aria-live="polite">Uno por celular.</p>
+      </div>
+      <div id="qr-caption" class="hidden"></div>`,
+      `<form id="qr-form" class="w-full" novalidate>${primaryButton('type="submit" id="qr-start"', "Generar QR")}</form>`);
     if (!sampleQrUrl) void sampleQr.then((url) => { const img = document.querySelector<HTMLImageElement>("#qr-img.qr-dim"); if (img) img.src = url; });
     return;
   }
-  let saved = "";
-  try { saved = localStorage.getItem("rfl.phone") ?? ""; } catch { /* sin almacenamiento */ }
   setStage("push", "idle", `
     <label for="push-phone" class="block text-[13px] font-medium text-[#e4e4e7]">Tu celular (10 dígitos)</label>
-    <input id="push-phone" form="push-form" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="81 0000 0000" value="${escapeHtml(saved)}"
-      class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-wider text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
+    ${phoneInput("push-phone", "push-form")}
     <p id="push-error" class="text-[12px] text-[#71717a] leading-relaxed" role="status" aria-live="polite">Uno por celular.</p>`,
     `<form id="push-form" class="w-full" novalidate>${primaryButton('type="submit" id="push-go"', "Enviar cobro de $0.01")}</form>`);
 }
@@ -239,6 +246,7 @@ function waitStep(charge: Charge, phone?: string) {
     if (stageState.qr !== "idle" || !document.getElementById("qr-img")) idleStep("qr");
     stageState.qr = "waiting";
     stage("qr").dataset.state = "waiting";
+    document.getElementById("qr-ask")?.remove();
     const caption = $("#qr-caption");
     caption.className = "";
     caption.innerHTML = waitLine(charge);
@@ -310,8 +318,11 @@ async function startCodi(method: Codi, phone?: string) {
 document.querySelectorAll<HTMLElement>(".codi-stage[id^='stage-']").forEach((el) => {
   el.addEventListener("click", (event) => {
     const action = (event.target as HTMLElement).closest<HTMLElement>("[data-action]")?.dataset.action;
-    if (action === "qr-start") void startCodi("qr");
-    else if (action === "qr-reset") idleStep("qr");
+    if (action === "qr-start") {
+      if (activeCharge?.method === "qr") { activeCharge = null; clearTimeout(pollTimer); }
+      idleStep("qr");
+      setTimeout(() => document.getElementById("qr-phone")?.focus(), 60);
+    } else if (action === "qr-reset") idleStep("qr");
     else if (action === "push-reset") {
       if (activeCharge?.method === "push") { activeCharge = null; clearTimeout(pollTimer); }
       idleStep("push");
@@ -319,19 +330,21 @@ document.querySelectorAll<HTMLElement>(".codi-stage[id^='stage-']").forEach((el)
     }
   });
   el.addEventListener("submit", (event) => {
-    if ((event.target as HTMLElement).id !== "push-form") return;
+    const formId = (event.target as HTMLElement).id;
+    if (formId !== "push-form" && formId !== "qr-form") return;
     event.preventDefault();
-    const input = $<HTMLInputElement>("#push-phone");
+    const method: Codi = formId === "qr-form" ? "qr" : "push";
+    const input = $<HTMLInputElement>(`#${method}-phone`);
     const phone = input.value.replace(/\D/g, "");
     if (phone.length !== 10) {
-      const err = $("#push-error");
+      const err = $(`#${method}-error`);
       err.textContent = "Escribe un celular de 10 dígitos.";
       err.className = "text-[12px] text-[#f87171] leading-relaxed";
       input.focus();
       return;
     }
     try { localStorage.setItem("rfl.phone", phone); } catch { /* sin almacenamiento */ }
-    void startCodi("push", phone);
+    void startCodi(method, phone);
   });
 });
 setInterval(() => {

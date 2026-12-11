@@ -31,26 +31,31 @@ async function voucher(campaign = "linkedin-ea", accessHours?: number, amount = 
   });
   return code.display;
 }
-async function redeem(code: string) {
+async function redeem(code: string, cookie?: string) {
   return fetch(env.url + "/v1/vouchers/redeem", {
-    method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": ip() }, body: JSON.stringify({ code }),
+    method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": ip(), ...(cookie ? { Cookie: cookie } : {}) },
+    body: JSON.stringify({ code }),
   });
 }
+const deviceCookie = (response: Response) => /c402d=[^;]+/.exec(response.headers.get("set-cookie") ?? "")?.[0];
 function chat(key: string, body: Record<string, unknown> = {}) {
   return fetch(env.url + "/v1/chat/completions", {
     method: "POST", headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "X-Forwarded-For": ip() },
     body: JSON.stringify({ model: "qwen3.6-35b-a3b", messages: [{ role: "user", content: "hola" }], ...body }),
   });
 }
-async function startCodi(body: Record<string, unknown>, key?: string) {
+async function startCodi(body: Record<string, unknown>, key?: string, cookie?: string) {
   return fetch(env.url + "/v1/early-access/codi", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Forwarded-For": ip(), ...(key ? { Authorization: "Bearer " + key } : {}) },
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": ip(), ...(key ? { Authorization: "Bearer " + key } : {}),
+      ...(cookie ? { Cookie: cookie } : {}) },
     body: JSON.stringify(body),
   });
 }
-async function status(key?: string) {
-  const response = await fetch(env.url + "/v1/early-access/status", { headers: key ? { Authorization: "Bearer " + key } : {} });
+async function status(key?: string, cookie?: string) {
+  const response = await fetch(env.url + "/v1/early-access/status", {
+    headers: { ...(key ? { Authorization: "Bearer " + key } : {}), ...(cookie ? { Cookie: cookie } : {}) },
+  });
   return await response.json() as {
     codi_open: boolean; bonus_mxn: string;
     account: null | { method: string | null; expires_at: string | null; expired: boolean; balance_mxn: string;
@@ -144,7 +149,7 @@ test("the promo budget stops new trial vouchers", async () => {
 });
 
 test("paying $0.01 by QR gives a $20 trial that lasts 24 h; the card shows as redeemed", async () => {
-  const start = await startCodi({ method: "qr" });
+  const start = await startCodi({ method: "qr", phone_mx: phone() });
   assert.equal(start.status, 201);
   const { api_key: key, charge } = await start.json() as { api_key: string; charge: { id: string; amount_mxn: string; method: "qr" } };
   assert.equal(charge.amount_mxn, "0.010000");
@@ -159,7 +164,7 @@ test("paying $0.01 by QR gives a $20 trial that lasts 24 h; the card shows as re
   assert.ok(state.account?.expires_at);
   assert.equal((await chat(key)).status, 200);
 
-  const again = await startCodi({ method: "qr" }, key);
+  const again = await startCodi({ method: "qr", phone_mx: phone() }, key);
   assert.equal(again.status, 409);
 });
 
@@ -175,7 +180,7 @@ test("one bonus per phone: the second push to the same number is refused", async
 });
 
 test("when the day's quota runs out the payment keeps its cent but gets no bonus", async () => {
-  const start = await startCodi({ method: "qr" });
+  const start = await startCodi({ method: "qr", phone_mx: phone() });
   const { api_key: key, charge } = await start.json() as { api_key: string; charge: never };
   const saved = env.store.promo;
   env.store.promo = { ...saved, earlyAccess: { ...saved.earlyAccess, daily: 0 } };
@@ -186,7 +191,7 @@ test("when the day's quota runs out the payment keeps its cent but gets no bonus
     assert.equal(state.account?.method, null);
     assert.equal(state.account?.bonus_mxn, "0.000000");
     assert.equal(state.account?.balance_mxn, "0.010000");
-    const closed = await startCodi({ method: "qr" });
+    const closed = await startCodi({ method: "qr", phone_mx: phone() });
     assert.equal(closed.status, 503);
   } finally {
     env.store.promo = saved;
@@ -200,4 +205,43 @@ test("a real top-up of $10 or more turns a trial into a normal account", async (
   assert.equal((await env.postWebhook(JSON.stringify(await env.makeCharge(charge)))).status, 200);
   const id = (await env.store.authenticate(key))!;
   assert.equal((await env.store.trialInfo(id))?.expiresAt, null);
+});
+
+test("the QR also asks for the phone, and a phone that got the bonus by push cannot get it again by QR", async () => {
+  assert.equal((await startCodi({ method: "qr" })).status, 400);
+  const number = phone();
+  const first = await startCodi({ method: "push", phone_mx: number });
+  const { charge } = await first.json() as { charge: never };
+  assert.equal((await env.postWebhook(JSON.stringify(await env.makeCharge(charge)))).status, 200);
+  const byQr = await startCodi({ method: "qr", phone_mx: number });
+  assert.equal(byQr.status, 409);
+  assert.equal((await byQr.json() as Err).error.code, "promo_phone_used");
+});
+
+test("device cookie: one trial per browser even after its saved key is gone", async () => {
+  const first = await redeem(await voucher());
+  assert.equal(first.status, 201);
+  const cookie = deviceCookie(first);
+  assert.ok(cookie, "trial voucher sets the device cookie");
+  // Without the key, the cookie alone still shows the card as redeemed.
+  assert.equal((await status(undefined, cookie)).account?.method, "voucher");
+  const second = await redeem(await voucher(), cookie);
+  assert.equal(second.status, 409);
+  assert.equal((await second.json() as Err).error.code, "promo_already_redeemed");
+  const codi = await startCodi({ method: "qr", phone_mx: phone() }, undefined, cookie);
+  assert.equal(codi.status, 409);
+  // A forged cookie is ignored, and judges' codes are never blocked.
+  assert.equal((await redeem(await voucher(), cookie.replace(/.$/, (ch) => (ch === "0" ? "1" : "0")))).status, 201);
+  assert.equal((await redeem(await voucher("jurado-ea"), cookie)).status, 201);
+});
+
+test("device cookie from a paid $0.01 QR blocks a later voucher on that browser", async () => {
+  const start = await startCodi({ method: "qr", phone_mx: phone() });
+  const cookie = deviceCookie(start);
+  assert.ok(cookie);
+  const { charge } = await start.json() as { charge: never };
+  // Before the payment lands the browser may still retry (new QR); afterwards it is done.
+  assert.equal((await startCodi({ method: "qr", phone_mx: phone() }, undefined, cookie)).status, 201);
+  assert.equal((await env.postWebhook(JSON.stringify(await env.makeCharge(charge)))).status, 200);
+  assert.equal((await redeem(await voucher(), cookie)).status, 409);
 });
