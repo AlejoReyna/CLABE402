@@ -56,6 +56,7 @@ args=(
   --gpu-memory-utilization "${GPU_MEMORY_UTILIZATION:-0.92}"
 )
 [ -n "${TOOL_CALL_PARSER:-}" ] && args+=(--enable-auto-tool-choice --tool-call-parser "$TOOL_CALL_PARSER")
+[ -n "${LIMIT_MM_PER_PROMPT:-}" ] && args+=(--limit-mm-per-prompt "$LIMIT_MM_PER_PROMPT")
 [ -n "${REASONING_PARSER:-}" ] && args+=(--reasoning-parser "$REASONING_PARSER")
 [ -n "${DEFAULT_CHAT_TEMPLATE_KWARGS:-}" ] && args+=(--default-chat-template-kwargs "$DEFAULT_CHAT_TEMPLATE_KWARGS")
 # shellcheck disable=SC2206

@@ -9,7 +9,9 @@ import {
 } from "../domain/responses.js";
 import { newMessageId, stopReason, toolInput } from "../domain/messages.js";
 import type { catalog } from "../domain/catalog.js";
-import type { ChatRequest, LlmProvider, UsageLedger } from "../ports/services.js";
+import { withRuntimeContext, type RuntimeContext } from "../domain/identity.js";
+import { executeServerTool, isServerToolName } from "../domain/web-tools.js";
+import type { ChatRequest, LlmProvider, UsageLedger, WebSearchProvider } from "../ports/services.js";
 
 type Model = ReturnType<typeof catalog>[number];
 
@@ -120,6 +122,8 @@ export class ChatGateway {
     private readonly exchange: bigint,
     private readonly markup: bigint,
     private readonly minReservation = 100_000n,
+    private readonly runtime: RuntimeContext = {},
+    private readonly webSearch?: WebSearchProvider,
   ) {}
 
   async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
@@ -192,6 +196,88 @@ export class ChatGateway {
     });
   }
 
+  /** Gateway-executed web tools run only when the client declared them (or the hosted Responses equivalent). */
+  private wantsServerTools(input: ChatRequest): boolean {
+    if (!this.webSearch || this.runtime.searchEnabled === false) return false;
+    const names = (input.tools ?? []).map((tool) => tool.function.name).filter(isServerToolName);
+    if (!names.length || input.tool_choice === "none") return false;
+    if (input.tool_choice && typeof input.tool_choice === "object"
+      && input.tool_choice.type === "function" && !isServerToolName(input.tool_choice.function.name)) return false;
+    return true;
+  }
+
+  /**
+   * One upstream call with the runtime block injected. With server web tools, this runs the
+   * tool loop (model → gateway executes web_search/web_fetch → model) non-streaming against
+   * vLLM and re-emits the final answer in the shape the caller asked for (JSON or a synthesized
+   * SSE stream): usage is aggregated across rounds so the existing settle bills every token once.
+   * Calls to client tools are never executed here — they pass through untouched.
+   */
+  private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal): Promise<Response> {
+    const searchEnabled = this.webSearch ? this.runtime.searchEnabled ?? true : this.runtime.searchEnabled;
+    const contextual = withRuntimeContext(input, model, { ...this.runtime, searchEnabled });
+    if (!this.wantsServerTools(contextual) || !this.webSearch) {
+      return this.provider.complete(contextual, model.upstream, maxTokens, signal);
+    }
+    const search = this.webSearch;
+    const maxToolRounds = 3;
+    let current: ChatRequest = { ...contextual, stream: false, stream_options: undefined };
+    let usage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+    let final: Record<string, unknown> = {};
+    for (let round = 0; round <= maxToolRounds; round++) {
+      signal?.throwIfAborted();
+      const response = await this.provider.complete(current, model.upstream, maxTokens, signal);
+      if (!response.ok) return response;
+      const raw = await response.json() as Record<string, unknown>;
+      const body = providerReply.parse(raw);
+      usage = {
+        prompt_tokens: usage.prompt_tokens + body.usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens + body.usage.completion_tokens,
+        total_tokens: usage.prompt_tokens + body.usage.prompt_tokens
+          + usage.completion_tokens + body.usage.completion_tokens,
+      };
+      final = { ...raw, usage };
+      const parsed = providerChoice.safeParse(body.choices[0]);
+      const message = parsed.success ? parsed.data.message : undefined;
+      const calls = message?.tool_calls ?? [];
+      const serverCalls = calls.filter((call) => isServerToolName(call.function.name));
+      if (!serverCalls.length || serverCalls.length !== calls.length || round === maxToolRounds) break;
+      const results: ChatRequest["messages"] = [];
+      for (const call of serverCalls) {
+        results.push({
+          role: "tool", tool_call_id: call.id,
+          content: await executeServerTool(search, call.function.name, call.function.arguments),
+        });
+      }
+      current = {
+        ...current,
+        messages: [
+          ...current.messages,
+          { role: "assistant", content: message?.content ?? null, tool_calls: calls.map((call) => ({ ...call, type: "function" as const })) },
+          ...results,
+        ],
+      };
+    }
+    if (!input.stream) return Response.json(final);
+    const choice = (Array.isArray(final.choices) ? final.choices[0] : undefined) as
+      { message?: { content?: string | null; tool_calls?: unknown }, finish_reason?: string | null } | undefined;
+    const base = {
+      id: typeof final.id === "string" ? final.id : "chatcmpl-clabe402-tools",
+      object: "chat.completion.chunk", created: 0, model: model.upstream,
+    };
+    const delta = choice?.message?.tool_calls
+      ? { tool_calls: choice.message.tool_calls }
+      : { content: choice?.message?.content ?? "" };
+    const frames = [
+      { ...base, choices: [{ index: 0, delta, finish_reason: choice?.finish_reason ?? null }] },
+      { ...base, choices: [], usage },
+    ];
+    return new Response(
+      frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n",
+      { status: 200, headers: sseHeaders },
+    );
+  }
+
   private async execute(
     account: string,
     model: Model,
@@ -232,12 +318,12 @@ export class ChatGateway {
     };
     const release = () => this.ledger.release(id, account);
     try {
-      let response = await this.provider.complete(input, model.upstream, maxTokens, signal);
+      let response = await this.callUpstream(model, input, maxTokens, signal);
       if (options.fallbackModel && [403, 404, 429].includes(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         signal.throwIfAborted();
         model = options.fallbackModel;
-        response = await this.provider.complete(input, model.upstream, maxTokens, signal);
+        response = await this.callUpstream(model, input, maxTokens, signal);
       }
       if (!response.ok) {
         await response.body?.cancel();

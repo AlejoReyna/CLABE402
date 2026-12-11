@@ -40,7 +40,8 @@ GPU_MEMORY_UTILIZATION=0.92
 TOOL_CALL_PARSER=qwen3_coder
 REASONING_PARSER=qwen3
 DEFAULT_CHAT_TEMPLATE_KWARGS='{"enable_thinking":false}'
-EXTRA_ARGS='--language-model-only --cudagraph-capture-sizes 1 2 4 8 16 32 64'
+EXTRA_ARGS='--cudagraph-capture-sizes 1 2 4 8 16 32 64'
+LIMIT_MM_PER_PROMPT='{"image":4}'
 VLLM_IMAGE=vllm/vllm-openai:v0.34.0
 IDLE_MINUTES=30
 MODEL_CACHE=nvme
@@ -232,6 +233,11 @@ cmd_gateway() {
   echo "UPSTREAM_LLM_API_KEY=$(param api-key)"
   echo "UPSTREAM_MODEL_ID=$(config_value SERVED_MODEL_NAME)"
   echo "UPSTREAM_TIMEOUT_MS=180000"
+  # Runtime facts inyectados al modelo (domain/identity.ts): ajústalos si cambias de instancia/tipo.
+  echo "INFERENCE_PROVIDER=AWS EC2"
+  echo "GPU_MODEL=NVIDIA L40S 48 GB"
+  echo "GPU_AWS_REGION=$AWS_REGION"
+  echo "UPSTREAM_VISION_ENABLED=$([ -n "$(config_value LIMIT_MM_PER_PROMPT)" ] && echo 1 || echo 0)"
 }
 
 instance_state() { aws ec2 describe-instances --instance-ids "$1" --query 'Reservations[0].Instances[0].State.Name' --output text; }

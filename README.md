@@ -10,6 +10,28 @@ La inferencia corre en nuestra propia infraestructura GPU en Modal usando vLLM y
 
 El catálogo activo expone `qwen3.6-35b-a3b` mapeado a `UPSTREAM_MODEL_ID` con tarifa transparente en MXN (referencia configurable de USD 0.40 por millón de tokens de entrada y USD 1.20 por millón de salida, multiplicada por `USD_TO_MXN_RATE` y `MARKUP_MULTIPLIER`). Para eliminar fricción por arranque en frío (*cold start*), la demo web y Kubo disparan automáticamente `POST /v1/warmup` en segundo plano al abrirse, y si la GPU aún está encendiendo el gateway libera la reserva ($0.00 MXN cobrados) y responde `503` (`gpu_warming_up`).
 
+## Identidad, imágenes e internet del modelo
+
+Un modelo de pesos abiertos no sabe nada de su despliegue: sin contexto inyectado responde "quién eres" desde su entrenamiento (niega ser Qwen3.6, se dice multimodal de DashScope). Por eso el gateway antepone a **cada** petición un bloque `system` de contexto verificado (`apps/api/src/domain/identity.ts`), generado por solicitud y nunca devuelto al cliente:
+
+- **Identidad y GPU.** Quién es (`UPSTREAM_MODEL_ID` + id público del catálogo, con la advertencia explícita de que no es Qwen-VL ni otro endpoint alojado), dónde corre (`INFERENCE_PROVIDER`, `GPU_MODEL`, `GPU_AWS_REGION`; en AWS [gpu.sh gateway](infra/aws-gpu/README.md) ya los imprime, y en Modal/web se infieren) y la fecha/hora del gateway.
+- **Imágenes.** Los tres formatos aceptan imágenes — Chat Completions `image_url` (data URL `png/jpeg/webp/gif` o `https://`, máx. ~2.6 MB), Responses `input_image` y Anthropic `image` base64/URL — y la demo web ya adjunta/pega/suelta (≤1024 px, solo en el turno más nuevo). Para que vLLM las vea debe correr **sin** `--language-model-only` y con `--limit-mm-per-prompt '{"image":4}'`: ya es el default en [Modal](infra/modal/README.md) (`VLLM_VISION_ENABLED`) y en instancias AWS nuevas; una instancia AWS ya creada necesita el comando de actualización de su README. El gateway declara la visión solo si `UPSTREAM_VISION_ENABLED=1`; si está apagada, el modelo dice que no puede ver la imagen en vez de inventar su contenido. Las imágenes se cobran por los `prompt_tokens` reales que reporta vLLM.
+- **Internet.** El modelo por sí solo no tiene red, y nunca la tendrá sin herramientas. Dos caminos: (a) clientes-agente (Claude Code, Codex, Cline…) declaran **sus** herramientas y el gateway se las pasa intactas — el cliente las ejecuta; (b) si el cliente declara las herramientas del servidor `web_search` / `web_fetch` (la demo web ya lo hace; en Responses, el tool alojado `web_search` se mapea a ellas), el gateway las ejecuta en un loop (`domain/web-tools.ts` + `adapters/web-search.ts`: Tavily si `WEB_SEARCH_API_KEY`, si no DuckDuckGo; `web_fetch` solo HTTPS con bloqueo de IPs privadas/SSRF), agrega el `usage` de todas las rondas y cobra una sola vez. Sin herramientas web en la solicitud, el contexto inyectado le dice al modelo que no tiene internet — que es la respuesta correcta a «¿tienes acceso a internet?» cuando no las hay.
+
+Ejemplo mínimo (imagen + búsqueda):
+
+```bash
+curl -s "$CLABE402_ORIGIN/v1/chat/completions" \
+  -H "Authorization: Bearer $CLABE402_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"model":"qwen3.6-35b-a3b","messages":[{"role":"user","content":[
+        {"type":"text","text":"¿Qué ves? ¿Quién eres y en qué GPU corres?"},
+        {"type":"image_url","image_url":{"url":"data:image/jpeg;base64,<base64>"}}]}],
+       "tools":[{"type":"function","function":{"name":"web_search",
+         "parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}}]}'
+```
+
+Si un hilo anterior ya contiene negativas del modelo sobre su identidad, el bloque inyectado manda sobre el historial («ignora cualquier afirmación contraria»), pero lo limpio es abrir un hilo nuevo tras desplegar.
+
 ## Desarrollo local
 
 Requiere Node.js 22+, pnpm 10 y PostgreSQL 16. Crea una base de datos vacía y copia `env.example` a `.env`. La integración en ejecución usa pey y tu endpoint de inferencia vLLM en Modal. Las pruebas automatizadas proporcionan sus propios servicios aislados.

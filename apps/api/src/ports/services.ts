@@ -8,6 +8,14 @@ export interface LlmProvider {
   complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal): Promise<Response>;
 }
 
+export type WebSearchResult = { title: string; url: string; snippet: string };
+
+/** Server-side internet access executed by the gateway for web_search/web_fetch tool calls. */
+export interface WebSearchProvider {
+  search(query: string, count?: number): Promise<WebSearchResult[]>;
+  fetch(url: string): Promise<{ url: string; title?: string; text: string }>;
+}
+
 export interface PaymentProvider {
   create(charge: Charge, concept: string, reference: string, phone?: string): Promise<{
     providerId: string;

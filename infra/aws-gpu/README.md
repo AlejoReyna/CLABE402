@@ -101,7 +101,21 @@ Un modelo por GPU. Cambiar = actualizar la config en SSM y reiniciar vLLM (desca
 ./infra/aws-gpu/gpu.sh config      # ver la config activa
 ```
 
-Variables que acepta `modelo` (todas opcionales): `MAX_MODEL_LEN`, `MAX_NUM_SEQS`, `GPU_MEMORY_UTILIZATION`, `TOOL_CALL_PARSER`, `REASONING_PARSER`, `DEFAULT_CHAT_TEMPLATE_KWARGS`, `EXTRA_ARGS`, `VLLM_IMAGE`, `IDLE_MINUTES`. Para modelos con acceso restringido en Hugging Face: `aws ssm put-parameter --name /refillmx/refillmx-gpu/hf-token --type SecureString --value hf_xxx`.
+Variables que acepta `modelo` (todas opcionales): `MAX_MODEL_LEN`, `MAX_NUM_SEQS`, `GPU_MEMORY_UTILIZATION`, `TOOL_CALL_PARSER`, `REASONING_PARSER`, `DEFAULT_CHAT_TEMPLATE_KWARGS`, `EXTRA_ARGS`, `VLLM_IMAGE`, `IDLE_MINUTES`, `LIMIT_MM_PER_PROMPT`. Para modelos con acceso restringido en Hugging Face: `aws ssm put-parameter --name /refillmx/refillmx-gpu/hf-token --type SecureString --value hf_xxx`.
+
+### Visión e identidad del modelo (instancias ya creadas)
+
+La config por defecto de instancias nuevas ya no trae `--language-model-only`: el encoder de visión carga y `--limit-mm-per-prompt '{"image":4}'` permite adjuntar imágenes (`image_url` en Chat Completions, `input_image` en Responses, bloques `image` en Messages). El precio es ~80 s más de arranque en frío. **Una instancia creada antes conserva su config en SSM** hasta que la actualices:
+
+```bash
+./infra/aws-gpu/gpu.sh actualizar   # start-vllm.sh nuevo (acepta LIMIT_MM_PER_PROMPT)
+./infra/aws-gpu/gpu.sh modelo Qwen/Qwen3.6-35B-A3B-FP8 \
+  EXTRA_ARGS='--cudagraph-capture-sizes 1 2 4 8 16 32 64' \
+  LIMIT_MM_PER_PROMPT='{"image":4}'
+./infra/aws-gpu/gpu.sh logs 100     # confirma que vLLM arrancó con el encoder de visión
+```
+
+Esto borra `MODEL_S3_URI` (corre `s3-subir` después si lo usabas). En el gateway, `gpu.sh gateway` ahora también imprime `INFERENCE_PROVIDER`, `GPU_MODEL`, `GPU_AWS_REGION` y `UPSTREAM_VISION_ENABLED=1`: pégalas en `.env.production` y redeploya para que el system prompt de identidad que inyecta el gateway (`domain/identity.ts`) diga la verdad. Si el checkpoint desplegado resultara ser solo-texto, vLLM no arrancará con visión: revierte quitando `LIMIT_MM_PER_PROMPT` y pon `UPSTREAM_VISION_ENABLED=0`.
 
 Después de cambiar de modelo, actualiza `UPSTREAM_MODEL_ID` en el gateway y redeploya (el nombre público `qwen3.6-35b-a3b` y su precio viven en `apps/api/src/domain/catalog.ts`).
 
