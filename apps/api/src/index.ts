@@ -26,6 +26,7 @@ store.promo = {
   budgetDayMicros: pesosToMicros(settings.PROMO_BUDGET_MXN_DAY),
   budgetTotalMicros: pesosToMicros(settings.PROMO_BUDGET_MXN_TOTAL),
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS,
+  slotsPerMethod: settings.EARLY_ACCESS_SLOTS,
   earlyAccess: {
     enabled: settings.EARLY_ACCESS_ENABLED,
     priceMicros: 10_000n,

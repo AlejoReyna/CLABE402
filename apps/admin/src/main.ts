@@ -1004,7 +1004,8 @@ function openVoucherModal(existing?: AdminVoucher) {
         : `<div class="grid grid-cols-2 gap-3">
              ${field("Días de vigencia", `<input name="days" type="number" min="1" max="365" value="14" class="input font-mono">`)}
              ${field("Cantidad de códigos", `<input name="count" type="number" min="1" max="20" value="1" class="input font-mono">`)}
-           </div>`}
+           </div>
+           ${field("Horas de acceso tras canjear (0 = sin vencimiento)", `<input name="access_hours" type="number" min="0" max="8760" value="24" class="input font-mono">`)}`}
       <div class="flex justify-end gap-2 pt-1">
         <button type="button" data-modal-close class="rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-700 hover:bg-zinc-50">Cancelar</button>
         <button type="submit" class="btn-cta rounded-xl px-3.5 py-2 text-sm font-medium inline-flex items-center gap-1.5">${ic("check")} ${existing ? "Guardar cambios" : "Crear voucher"}</button>
@@ -1035,18 +1036,24 @@ function openVoucherModal(existing?: AdminVoucher) {
           max_redemptions: Number(data.get("max_redemptions")),
           days: Number(data.get("days")),
           count: Number(data.get("count")),
+          access_hours: Number(data.get("access_hours") ?? 24),
         });
+        // Enlace listo para LinkedIn: la portada llena el código desde el #.
+        const link = (code: string) => `https://www.clabe402.xyz/#${encodeURIComponent(code)}`;
         closeModal();
         openModal(`
           ${modalHead("Voucher creado", "Copia estos códigos ahora: solo se guarda su SHA-256.")}
           <div class="px-5 pb-5 space-y-3">
-            ${made.codes.map((code) => `<p class="rounded-xl bg-zinc-50 border border-zinc-200 px-3 py-2.5 font-mono text-sm select-all">${esc(code)}</p>`).join("")}
-            <div class="flex justify-end gap-2">
+            ${made.codes.map((code) => `<p class="rounded-xl bg-zinc-50 border border-zinc-200 px-3 py-2.5 font-mono text-sm select-all">${esc(code)}</p>
+              <p class="-mt-1.5 px-1 font-mono text-[11px] text-zinc-500 break-all select-all">${esc(link(code))}</p>`).join("")}
+            <div class="flex flex-wrap justify-end gap-2">
               <button type="button" id="copy-codes" class="rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5">${ic("copy")} Copiar códigos</button>
+              <button type="button" id="copy-links" class="rounded-xl border border-zinc-200 px-3.5 py-2 text-sm text-zinc-700 hover:bg-zinc-50 inline-flex items-center gap-1.5">${ic("copy")} Copiar enlace para LinkedIn</button>
               <button type="button" data-modal-close class="btn-cta rounded-xl px-3.5 py-2 text-sm font-medium">Listo</button>
             </div>
           </div>`);
         document.querySelector("#copy-codes")?.addEventListener("click", () => { void copyText(made.codes.join("\n"), "Códigos copiados"); });
+        document.querySelector("#copy-links")?.addEventListener("click", () => { void copyText(made.codes.map(link).join("\n"), "Enlaces copiados"); });
         document.querySelectorAll("#overlay-root [data-modal-close]").forEach((b) => b.addEventListener("click", closeModal));
       }
       await loadData();
