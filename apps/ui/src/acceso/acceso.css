@@ -85,22 +85,34 @@ body {
   .cards-grid > .grok-card { grid-row: span 2; display: grid; grid-template-rows: subgrid; }
   .cards-grid .grok-card-body { grid-row: span 2; display: grid; grid-template-rows: subgrid; row-gap: 24px; }
 }
+/* Zona CoDi: contenido centrado arriba y el botón siempre en el mismo lugar (abajo) en las tres tarjetas. */
 .stage-step {
   flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  text-align: center;
+}
+.stage-main {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 16px;
-  padding: 20px;
-  text-align: center;
+  gap: 12px;
   animation: stepIn 360ms var(--md-ease-decel) backwards;
 }
-.stage-icon {
-  width: 44px; height: 44px; border-radius: 9999px;
-  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+.stage-action { width: 100%; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
+/* QR: realista pero apagado hasta que se genera el cobro; entonces se ilumina. */
+.qr-img {
+  width: 196px; height: 196px; max-width: 100%; aspect-ratio: 1; border-radius: 12px; background: #fff; padding: 8px;
+  transition: filter 700ms var(--md-ease-emphasized), opacity 700ms var(--md-ease-emphasized), transform 700ms var(--md-ease-emphasized);
 }
-.qr-ghost { opacity: 0.16; filter: blur(0.4px); }
+.qr-img.qr-dim { filter: brightness(0.3) saturate(0); opacity: 0.85; transform: scale(0.97); }
 @keyframes stepIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* Celular: pills separadoras y una tarjeta a la vez */
@@ -215,7 +227,7 @@ body {
 .grok-card.is-redeemed .redeemed-label { opacity: 1; transform: translateY(0) scale(1); }
 
 @media (prefers-reduced-motion: reduce) {
-  .reveal-item, .stage-step, .qr-pulse, [data-card].tab-in { animation: none !important; }
+  .reveal-item, .stage-main, .qr-pulse, .qr-img, [data-card].tab-in { animation: none !important; }
   .tab-pill { transition-duration: 1ms !important; }
-  .grok-card, .grok-card-body, .redeemed-label { transition-duration: 1ms !important; }
+  .grok-card, .grok-card-body, .redeemed-label, .qr-img { transition-duration: 1ms !important; }
 }
