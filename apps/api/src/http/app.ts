@@ -226,6 +226,8 @@ export function createApp({
         httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400,
       });
     }
+    // Credited balance enables chat right away: wake the GPU like a confirmed payment does.
+    triggerWarmup("payment");
     return c.json({ api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance) }, 201);
   });
 
