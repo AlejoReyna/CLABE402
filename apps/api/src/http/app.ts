@@ -224,6 +224,7 @@ export function createApp({
     paused: [403, "voucher_paused", "Este voucher está pausado."],
     budget: [503, "promo_sold_out", "Se acabó el cupo de vouchers de hoy. Vuelve mañana."],
     device_used: [409, "promo_already_redeemed", "Este dispositivo ya usó su acceso anticipado."],
+    slot_taken: [410, "promo_slot_taken", "Alguien más ya redimió este voucher."],
   } as const;
 
   // Device cookie: one trial per browser even after its saved key is cleared. HttpOnly, signed with the same
@@ -247,12 +248,12 @@ export function createApp({
       const [status, code, message] = voucherErrors[outcome.reason];
       return apiError(status, code, message);
     }
-    if (outcome.trial) markDevice(c, outcome.account);
     if (inviteRequired) {
       setCookie(c, gateCookie, outcome.api_key, {
         httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400,
       });
     }
+    if (outcome.trial) markDevice(c, outcome.account);
     return c.json({
       api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance),
       expires_at: outcome.expires_at?.toISOString() ?? null,
@@ -272,6 +273,8 @@ export function createApp({
       ?? (device && await store.trialUsed(device) ? device : undefined);
     return c.json({
       codi_open: await store.earlyAccessOpen(),
+      // Cards whose total slots are gone: they show as "Redimido" for everyone.
+      slots_taken: await store.slotsTaken(),
       bonus_mxn: money(store.promo.earlyAccess.bonusMicros),
       price_mxn: money(store.promo.earlyAccess.priceMicros),
       access_hours: store.promo.earlyAccess.accessHours,
@@ -293,6 +296,9 @@ export function createApp({
     }
     if (!await store.earlyAccessOpen()) {
       return apiError(503, "promo_sold_out", "Se acabó el cupo de hoy para el voucher de $0.01. Vuelve mañana.");
+    }
+    if ((await store.slotsTaken())[input.data.method]) {
+      return apiError(410, "promo_slot_taken", "Alguien más ya se llevó este acceso. Prueba otra tarjeta.");
     }
     if (await store.earlyAccessPhoneUsed(charges.recipientKey(input.data.phone_mx))) {
       return apiError(409, "promo_phone_used", "Ese celular ya recibió su voucher de acceso anticipado.");

@@ -45,7 +45,7 @@ export async function fixture(
   const store = new PostgresStore(database);
   await store.health();
   // The test database is shared by every file: no promo budget unless a test sets one.
-  store.promo = { ...defaultPromoPolicy, budgetDayMicros: 10n ** 15n, budgetTotalMicros: 10n ** 15n, earlyAccess: {
+  store.promo = { ...defaultPromoPolicy, budgetDayMicros: 10n ** 15n, budgetTotalMicros: 10n ** 15n, slotsPerMethod: 0, earlyAccess: {
     ...defaultPromoPolicy.earlyAccess, daily: 1_000_000 } };
   const state = {
     calls: 0,

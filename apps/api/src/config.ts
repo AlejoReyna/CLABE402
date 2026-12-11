@@ -112,6 +112,8 @@ const schema = z.object({
   EARLY_ACCESS_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
   EARLY_ACCESS_BONUS_MXN: z.coerce.number().min(1).max(100).default(20),
   EARLY_ACCESS_DAILY: z.coerce.number().int().min(0).max(1000).default(15),
+  // Canjes totales por tarjeta de la portada (voucher, QR, push). 1 = solo la primera persona de cada una; 0 = sin límite.
+  EARLY_ACCESS_SLOTS: z.coerce.number().int().min(0).max(100000).default(1),
   // Cuentas de prueba: solicitudes a la vez, por minuto, tokens de salida por respuesta y si pueden prender la GPU.
   TRIAL_MAX_INFLIGHT: z.coerce.number().int().min(1).max(10).default(1),
   TRIAL_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(8),
