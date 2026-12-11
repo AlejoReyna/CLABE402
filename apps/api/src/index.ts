@@ -197,6 +197,11 @@ const chatDist = fileURLToPath(new URL("../../chat/dist/", import.meta.url));
 const chatPage = serveStatic({ path: chatDist + "index.html" });
 app.get("/chat", (c) => c.redirect("/chat/" + new URL(c.req.url).search, 301));
 app.get("/chat/", chatPage);
+// Unlisted entrance for a school visit: the chat with CoDi top-up enabled (the public chat has it off).
+app.get("/school=:name", (c) => {
+  c.header("X-Robots-Tag", "noindex, nofollow");
+  return c.redirect("/chat/?school=" + encodeURIComponent(c.req.param("name") ?? ""), 302);
+});
 app.get("/chat/privacidad.html", serveStatic({ path: chatDist + "privacidad.html" }));
 app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (path) => path.replace(/^\/chat/, "") }));
 app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));

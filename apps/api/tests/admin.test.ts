@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { fixture } from "./fixture.js";
 
@@ -133,6 +133,50 @@ test("voucher create stores only the hash, pause blocks redemption, reactivate w
     body: JSON.stringify({ code: madeBody.codes[0] }),
   });
   assert.equal(redeem.status, 201);
+});
+
+test("voucher reset lets a burned code redeem again from the same network", async () => {
+  const made = await call("/v1/admin/vouchers", {
+    method: "POST",
+    body: JSON.stringify({ amount_mxn: "10.000000", campaign: "admin-reset", max_redemptions: 1, days: 7 }),
+  });
+  assert.equal(made.status, 201);
+  const code = ((await made.json()) as { codes: string[] }).codes[0]!;
+  const redeem = (c: string) => fetch(env.url + "/v1/vouchers/redeem", {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ code: c }),
+  });
+
+  assert.equal((await redeem(code)).status, 201);
+  assert.equal((await redeem(code)).status, 410); // burned: exhausted
+
+  const listed = await (await call("/v1/admin/vouchers?search=admin-reset")).json() as
+    { data: { id: string; redemptions: number; status: string }[] };
+  const voucher = listed.data[0]!;
+  assert.equal(voucher.redemptions, 1);
+
+  const reset = await call(`/v1/admin/vouchers/${voucher.id}/reset`, { method: "POST" });
+  assert.equal(reset.status, 200);
+  const resetBody = await reset.json() as { redemptions: number; status: string; cleared_redemptions: number };
+  assert.equal(resetBody.redemptions, 0);
+  assert.equal(resetBody.status, "active");
+  assert.equal(resetBody.cleared_redemptions, 1);
+
+  // Same fixture IP: the per-network record was cleared, so it redeems instead of 409/410.
+  assert.equal((await redeem(code)).status, 201);
+
+  // Gift vouchers are refused: the amount already left the sender's balance.
+  const session = await env.session();
+  await env.seed(session.id, 10_000_000n);
+  const giftCode = "CLBE" + randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
+  const issued = await env.store.issueGiftVoucher(session.id, {
+    giftId: randomUUID(), code: giftCode, amount: 5_000_000n,
+    recipientEmail: "gift-reset@example.com", expiresAt: new Date(Date.now() + 7 * 86_400_000),
+  });
+  assert.equal(issued.ok, true);
+  const giftHash = createHash("sha256").update(giftCode).digest("hex");
+  const giftReset = await call(`/v1/admin/vouchers/${giftHash}/reset`, { method: "POST" });
+  assert.equal(giftReset.status, 409);
+  assert.equal(((await giftReset.json()) as { error: { code: string } }).error.code, "voucher_is_gift");
 });
 
 test("charges filter by status and Fund My Tokens type; config reports gateway state", async () => {

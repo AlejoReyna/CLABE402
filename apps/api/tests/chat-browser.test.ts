@@ -3,7 +3,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { chargeSchema } from "@refillmx/shared";
+import { newVoucherCode } from "../src/domain/voucher.js";
 import { chromium } from "playwright";
 import type { Page } from "playwright";
 import { fixture } from "./fixture.js";
@@ -38,9 +38,12 @@ const sampleThreads = (now: number) => [
   ] },
 ];
 
-test("chat: clean start, QR inside the thread on 402, auto-retry after payment, wallet and threads",
+test("chat: clean start, voucher-only 402 inside the thread, auto-retry after redeem, wallet and threads",
   { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 60_000 }, async (t) => {
-    const f = await fixture(true, undefined, 1n);
+    // The fixture upstream is always warm; let this voucher-only flow wake/report it like before.
+    const f = await fixture(true, undefined, 1n, {
+      trial: { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: true },
+    });
     t.after(f.close);
     const shots = process.env.CHAT_SHOTS;
     if (shots) await mkdir(shots, { recursive: true });
@@ -92,44 +95,34 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       assert.deepEqual(pinned, width >= 1180 ? { threads: "pinned", wallet: "pinned" } : { threads: "closed", wallet: "closed" });
       await shot(page, tag + "-1-chat-limpio");
 
-      // 2. First message with no balance: anonymous account, 402, QR inside the thread.
+      // 2. First message with no balance: anonymous account, 402 inside the thread.
+      // Preview mode: the card offers no CoDi charging (no amounts/methods/QR) — voucher only.
       await page.fill("#input", "Explícame de forma sencilla, con un ejemplo, qué es la fotosíntesis");
       await page.click("#send");
-      if (width < 600) {
-        // On a phone you can't scan your own screen: the card opens on "A mi celular" (CoDi push), QR one tap away.
-        await page.waitForSelector(".msg.pay [data-method=push][aria-selected=true]");
-        assert.ok(await page.isVisible(".msg.pay input[type=tel]"));
-        await page.click(".msg.pay [data-method=qr]");
-      }
-      await page.waitForSelector(".msg.pay .qr[data-ready=true] img");
-      await page.waitForFunction(() => /Recarga de \$20\.00 MXN con CoDi/.test(document.querySelector(".msg.pay .steps")?.textContent ?? ""));
+      await page.waitForSelector(".msg.pay .pay-http-label");
       const payText = await page.textContent(".msg.pay");
       assert.match(payText!, /Se te acabó el saldo/);
-      assert.match(payText!, /Recarga de \$20\.00 MXN con CoDi/);
-      assert.match(payText!, /Esperando tu pago… \d:\d\d/);
-      assert.match(payText!, /HTTP 402 · PAYMENT REQUIRED/);
+      assert.match(payText!, /HTTP 402 · SALDO INSUFICIENTE/);
       assert.doesNotMatch(payText!, /token|llave|URL/i);
-      assert.deepEqual(await page.locator(".msg.pay .amounts:not(.amounts-more) button").allTextContents(), ["$10", "$20", "$50"]);
+      assert.ok(await page.locator(".msg.pay .amounts:not(.amounts-more)").isHidden());
+      assert.ok(await page.locator(".msg.pay .methods").isHidden());
+      assert.ok(await page.locator(".msg.pay .qr").isHidden());
+      assert.ok(await page.locator(".msg.pay .voucher-form input").isVisible());
       await page.locator(".msg.pay").scrollIntoViewIfNeeded();
       await shot(page, tag + "-2-hilo-qr-saldo-agotado");
-      assert.deepEqual(await page.locator(".msg.pay .amounts-more button").allTextContents(), ["$0.01 (prueba)"]);
       const key = await page.evaluate(() => localStorage.getItem("rfl.k"));
       assert.match(key!, /^sk-refill-/);
 
-      // Switching to $50 creates a new CoDi charge in place.
-      await page.click(".msg.pay [data-amount='50']");
-      await page.waitForFunction(() => /\$50\.00/.test(document.querySelector(".msg.pay .steps")?.textContent ?? ""));
-      const headers = { Authorization: "Bearer " + key };
-      const pending = chargeSchema.parse((await (await fetch(f.url + "/v1/account/balance", { headers })).json()).pending_charge);
-      assert.equal(pending.amount_mxn, "50.000000");
-
-      // 3. The bank pays (signed webhook) → card turns paid → the chat retries the message by itself.
-      const body = JSON.stringify(await f.makeCharge(pending));
-      assert.equal((await f.postWebhook(body)).status, 200);
+      // 3. Redeeming a voucher credits the balance → card turns paid → the chat retries the message by itself.
+      const voucher = newVoucherCode();
+      await f.store.createVouchers({ codes: [voucher.normalized], campaign: "chat-browser", amount: 50_000_000n,
+        maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
+      await page.fill(".msg.pay .voucher-form input", voucher.display);
+      await page.click(".msg.pay .voucher-form button[type=submit]");
       await page.waitForSelector(".pay-card[data-state=paid]", { timeout: 10_000 });
-      // Same lines as `clabe402 recargar` in the terminal: paid, GPU ready, and the thread goes on.
-      await page.waitForSelector(".msg.pay .steps li[data-key=go]", { timeout: 15_000 });
-      assert.match(await page.textContent(".msg.pay .steps") ?? "", /Pago recibido.*GPU lista.*Sigo con tu mensaje/s);
+      // Same lines as `clabe402 recargar` in the terminal: voucher credited, GPU ready, and the thread goes on.
+      await page.waitForSelector(".msg.pay .steps li[data-key=go]", { timeout: 45_000 });
+      assert.match(await page.textContent(".msg.pay .steps") ?? "", /Voucher canjeado.*GPU lista.*Sigo con tu mensaje/s);
       await page.waitForSelector(".msg.assistant .bubble:not(.typing)", { timeout: 10_000 });
       assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Listo desde el gateway/);
       assert.match(await page.textContent("#balance-pill") ?? "", /^\$(49\.\d\d|50\.00)$/);
@@ -154,7 +147,8 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       assert.match(wallet!, /Alcance estimado\s*~[\d,]+ msg/);
       assert.match(wallet!, /HOY LLEVAS/);
       assert.match(wallet!, /Mensajes\s*2/);
-      for (const label of ["Recargar con CoDi", "Voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
+      assert.match(wallet!, /Recargar \$\d+ con CoDi/);
+      for (const label of ["Canjear voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
       await shot(page, tag + "-4-panel-saldo");
 
       // Email save is a reserved gap: the UI explains it's coming.
@@ -164,14 +158,14 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       await page.waitForFunction(() => /Muy pronto/.test(document.querySelector("#view-email .status")?.textContent ?? ""));
       await page.click("#modal-close");
 
-      // Regalar mounts the shared golden ticket.
-      await page.click(".wallet-actions button:has-text('Regalar')");
-      await page.waitForSelector("#gift-checkout:not([hidden]) .gift-ticket");
-      await page.click("#modal-close");
+      // Recarga CoDi y regalar están desactivados de momento; el canje de voucher sigue activo.
+      assert.ok(await page.locator(".wallet-actions .btn-platinum").isDisabled());
+      assert.ok(await page.locator(".wallet-actions button:has-text('Regalar')").isDisabled());
+      assert.ok(await page.locator(".wallet-actions button:has-text('Canjear voucher')").isEnabled());
 
       // A voucher is refused while the account has balance (one voucher per account, vouchers are to start).
       await page.click(".wallet-actions button:has-text('Voucher')");
-      assert.match(await page.textContent("#view-voucher .error") ?? "", /ya tiene saldo/);
+      assert.match(await page.textContent("#view-voucher .error") ?? "", /(ya usó un voucher|ya tiene saldo)/);
       await page.click("#modal-close");
       assert.deepEqual(errors, []);
       await close();

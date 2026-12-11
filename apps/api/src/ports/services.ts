@@ -108,6 +108,16 @@ export type VoucherRedeemResult =
   | { ok: true; api_key: string; handle: string; balance: bigint; expires_at: Date | null; account: string; trial: boolean }
   | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" | "paused" | "budget" | "device_used" | "slot_taken" };
 
+/**
+ * Admin reset of a burned voucher: redemptions back to 0, per-network
+ * redemption rows cleared, status active, 14 more days to live. Gift
+ * vouchers are refused: their amount already left the sender's balance
+ * and an expiry refund is armed on redemptions = 0.
+ */
+export type VoucherResetResult =
+  | { ok: true; voucher: AdminVoucher; clearedRedemptions: number }
+  | { ok: false; reason: "not_found" | "gift_voucher" };
+
 import type {
   AdminAccount, AdminCharge, AdminLedgerEntry, AdminListResult, AdminVoucher, AdjustResult,
   CreateAccountInput, UpdateAccountInput, UpdateVoucherInput,
@@ -124,6 +134,7 @@ export interface AdminStore {
   adminAdjust(idOrHandle: string, amountMicros: bigint, reason?: string, idempotencyKey?: string): Promise<AdjustResult>;
   adminListVouchers(input: { search?: string; status?: string; campaign?: string; limit: number; offset: number }): Promise<AdminListResult<AdminVoucher>>;
   adminUpdateVoucher(id: string, patch: UpdateVoucherInput): Promise<AdminVoucher | null>;
+  adminResetVoucher(id: string): Promise<VoucherResetResult>;
   adminListCharges(input: { status?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminCharge>>;
   adminListLedger(input: { account?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminLedgerEntry>>;
 }

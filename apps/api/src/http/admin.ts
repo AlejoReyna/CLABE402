@@ -176,6 +176,17 @@ export function createAdminRouter(deps: AdminDeps) {
     return c.json(found);
   });
 
+  // Reset a burned operator voucher (free or CoDi-funded): usable again from any network.
+  // Gift vouchers are refused — their amount already left the sender and expiry would refund it.
+  app.post("/vouchers/:id/reset", async (c) => {
+    const id = idLike.safeParse(c.req.param("id"));
+    if (!id.success) return apiError(400, "invalid_request", "Revisa el identificador del voucher.");
+    const result = await store.adminResetVoucher(id.data);
+    if (!result.ok && result.reason === "not_found") return apiError(404, "not_found", "No se encontró este voucher.");
+    if (!result.ok) return apiError(409, "voucher_is_gift", "Un voucher de regalo no se puede resetear: el monto ya salió del remitente. Crea uno nuevo.");
+    return c.json({ ...result.voucher, cleared_redemptions: result.clearedRedemptions });
+  });
+
   // Legacy lookup used by paid-voucher batches: GET /v1/admin/vouchers/:chargeId -> {status}
   app.get("/vouchers/:chargeId", async (c) => {
     const id = z.string().uuid().safeParse(c.req.param("chargeId"));
