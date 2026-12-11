@@ -134,6 +134,7 @@ ul, ol { list-style: none; }
 .app { position: relative; display: flex; height: 100dvh; overflow: hidden; background: transparent; }
 .main { position: relative; flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; background: transparent; }
 .top, .conversation, .composer { position: relative; z-index: 1; }
+.top { z-index: 5; } /* the model menu opens over the conversation */
 
 /* Panels: overlay drawers below breakpoints; retractable side sheets at/above them.
  * M3 Standard Side Sheet choreography: content exits first (150ms accel), then the
