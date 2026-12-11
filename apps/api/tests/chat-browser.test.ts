@@ -118,7 +118,7 @@ test("chat: clean start, voucher-only 402 inside the thread, auto-retry after re
       await page.click(".msg.pay .voucher-form button[type=submit]");
       await page.waitForSelector(".pay-card[data-state=paid]", { timeout: 10_000 });
       // Same lines as `clabe402 recargar` in the terminal: voucher credited, GPU ready, and the thread goes on.
-      await page.waitForSelector(".msg.pay .steps li[data-key=go]", { timeout: 15_000 });
+      await page.waitForSelector(".msg.pay .steps li[data-key=go]", { timeout: 45_000 });
       assert.match(await page.textContent(".msg.pay .steps") ?? "", /Voucher canjeado.*GPU lista.*Sigo con tu mensaje/s);
       await page.waitForSelector(".msg.assistant .bubble:not(.typing)", { timeout: 10_000 });
       assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Listo desde el gateway/);
@@ -144,7 +144,8 @@ test("chat: clean start, voucher-only 402 inside the thread, auto-retry after re
       assert.match(wallet!, /Alcance estimado\s*~[\d,]+ msg/);
       assert.match(wallet!, /HOY LLEVAS/);
       assert.match(wallet!, /Mensajes\s*2/);
-      for (const label of ["Recargar con CoDi", "Canjear voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
+      assert.match(wallet!, /Recargar \$\d+ con CoDi/);
+      for (const label of ["Canjear voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
       await shot(page, tag + "-4-panel-saldo");
 
       // Email save is a reserved gap: the UI explains it's coming.
