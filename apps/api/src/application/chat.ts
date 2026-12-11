@@ -398,6 +398,7 @@ export class ChatGateway {
         let streamedChars = 0;
         let deliveredOutput = false;
         let done = false;
+        let finished = false;
         let interruption: unknown;
         try {
           for await (const frame of readSse(body)) {
@@ -418,6 +419,7 @@ export class ChatGateway {
             if (!send(JSON.stringify({ ...chunk, usage: chunk.usage ? null : chunk.usage, model }))) break;
             lastChunk = chunk;
             for (const choice of chunk.choices) {
+              if ((choice as { finish_reason?: string | null }).finish_reason) finished = true;
               const parsed = streamChoice.safeParse(choice);
               if (!parsed.success) continue;
               const { delta } = parsed.data;
@@ -425,6 +427,7 @@ export class ChatGateway {
               if (streamedChars > 0 || delta.refusal || delta.tool_calls?.length) deliveredOutput = true;
             }
           }
+          if (!done && !disconnected && finished && usage) done = true;
         } catch (error) {
           interruption = error;
         }
@@ -543,6 +546,7 @@ export class ChatGateway {
         let streamedChars = 0;
         let deliveredOutput = false;
         let done = false;
+        let finished = false;
         let interruption: unknown;
 
         if (emit("response.created", { response: shell("in_progress") }) &&
@@ -560,6 +564,7 @@ export class ChatGateway {
                 if (chunk.choices.length === 0) continue;
               }
               for (const choice of chunk.choices) {
+                if ((choice as { finish_reason?: string | null }).finish_reason) finished = true;
                 const parsed = streamChoice.safeParse(choice);
                 if (!parsed.success) continue;
                 const { delta } = parsed.data;
@@ -610,6 +615,7 @@ export class ChatGateway {
                 }
               }
             }
+            if (!done && !disconnected && finished && usage) done = true;
             if (done && !disconnected) {
               if (!textItem && toolItems.size === 0) openTextItem();
               closeTextItem();
@@ -781,6 +787,8 @@ export class ChatGateway {
                 }
               }
             }
+            // Bedrock Mantle cierra el stream sin "[DONE]": un cierre limpio tras finish_reason y usage cuenta como terminado.
+            if (!done && !disconnected && finish && usage) done = true;
             if (done && !disconnected) {
               if (textIndex === undefined && tools.size === 0) {
                 textIndex = nextIndex++;
