@@ -11,7 +11,7 @@ import {
   api, ApiError, clearKey, getKey, hasKey, setKey,
 } from "./api";
 import type {
-  AdminAccount, AdminCharge, AdminConfig, AdminLedger, AdminVoucher,
+  AdminAccount, AdminCharge, AdminConfig, AdminErrors, AdminLedger, AdminVoucher,
 } from "./api";
 
 type View = "accounts" | "vouchers" | "charges" | "ledger" | "config";
@@ -236,6 +236,7 @@ const state = {
   counts: { accounts: 0, vouchers: 0, charges: 0, ledger: 0 } as Record<string, number>,
   pinned: [] as AdminAccount[],
   config: null as AdminConfig | null,
+  errors: null as AdminErrors | null,
   selected: new Set<string>(),
   hidden: new Map<View, Set<string>>(),
   menuOpen: false,
@@ -329,7 +330,8 @@ async function loadData() {
   const seq = ++state.refreshSeq;
   try {
     if (state.view === "config") {
-      state.config = await api.config();
+      const [cfg, errors] = await Promise.all([api.config(), api.errors().catch(() => null)]);
+      state.config = cfg; state.errors = errors;
     } else if (state.view === "accounts") {
       const res = await api.accounts(state.search);
       if (seq !== state.refreshSeq) return;
@@ -581,7 +583,29 @@ function renderConfig() {
         <p class="mt-2 text-sm text-zinc-600">La clave queda guardada en este navegador (<span class="font-mono">localStorage</span>). Usa “Cerrar sesión” en el menú <span class="font-mono">…</span> para borrarla.</p>
       </article>
     </div>
+    ${renderErrors()}
   </section>`;
+}
+
+function renderErrors() {
+  const errors = state.errors;
+  const rows = errors?.rows ?? [];
+  const tone = (status: number) => status >= 500 ? "rose" : status === 402 ? "amber" : "zinc";
+  return `<article class="mt-3 rounded-2xl border border-zinc-200/80 p-4">
+    <p class="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-zinc-400">${ic("activity")} Errores de la API · últimas ${errors?.hours ?? 24} h</p>
+    <p class="mt-1 text-sm text-zinc-500">Solo ruta, código y hora. No se guarda texto, cuenta ni IP.</p>
+    ${!errors ? `<p class="mt-3 text-sm text-zinc-500">No se pudieron leer los errores.</p>`
+      : !rows.length ? `<p class="mt-3 text-sm text-zinc-600">Sin errores en este periodo.</p>`
+      : `<div class="mt-3 overflow-x-auto"><table class="w-full text-sm">
+          <thead><tr class="text-left text-xs text-zinc-400"><th class="py-1 pr-3 font-medium">Ruta</th><th class="py-1 pr-3 font-medium">HTTP</th><th class="py-1 pr-3 font-medium">Código</th><th class="py-1 pr-3 font-medium text-right">Veces</th><th class="py-1 font-medium">Último</th></tr></thead>
+          <tbody>${rows.map((r) => `<tr class="border-t border-zinc-100">
+            <td class="py-1.5 pr-3 font-mono text-xs text-zinc-700">${esc(r.route)}</td>
+            <td class="py-1.5 pr-3">${badge(tone(r.status), String(r.status))}</td>
+            <td class="py-1.5 pr-3 font-mono text-xs text-zinc-600">${esc(r.code ?? "—")}</td>
+            <td class="py-1.5 pr-3 text-right font-mono tnum">${r.count}</td>
+            <td class="py-1.5 text-zinc-500 whitespace-nowrap">${fmtDate(r.last_at)}</td></tr>`).join("")}</tbody>
+        </table></div>`}
+  </article>`;
 }
 
 function render() {

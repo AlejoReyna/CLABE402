@@ -841,4 +841,24 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       total: Number(count?.total ?? 0),
     };
   }
+  /** Una fila por respuesta de error de /v1/*. Nunca guarda texto, cuenta ni IP. */
+  async recordError(input: { route: string; status: number; code?: string; modelId?: string }) {
+    await this.db.execute(sql`
+      INSERT INTO request_errors (route, status, code, model_id)
+      VALUES (${input.route.slice(0, 120)}, ${input.status}, ${input.code?.slice(0, 80) ?? null}, ${input.modelId?.slice(0, 120) ?? null})`);
+  }
+
+  /** Errores agrupados por ruta, código HTTP y código de error en las últimas `hours` horas. */
+  async adminErrorSummary(hours: number) {
+    const { rows } = await this.db.execute<{
+      route: string; status: number; code: string | null; model_id: string | null; count: string; last_at: string;
+    }>(sql`
+      SELECT route, status, code, model_id, count(*) AS count, max(created_at) AS last_at
+      FROM request_errors
+      WHERE created_at > now() - make_interval(hours => ${hours})
+      GROUP BY route, status, code, model_id
+      ORDER BY count(*) DESC, max(created_at) DESC
+      LIMIT 200`);
+    return rows.map((r) => ({ ...r, status: Number(r.status), count: Number(r.count), last_at: new Date(r.last_at).toISOString() }));
+  }
 }
