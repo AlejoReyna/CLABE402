@@ -81,6 +81,8 @@ export const createVoucherInput = z.object({
   expires_at: z.string().datetime({ offset: true }).optional(),
   days: z.number().int().min(1).max(365).optional(),
   count: z.number().int().min(1).max(100).default(1),
+  /** Hours of access after redemption (0 = never expires). Omitted = VOUCHER_ACCESS_HOURS. */
+  access_hours: z.number().int().min(0).max(8760).optional(),
 }).strict();
 export type CreateVoucherInput = z.infer<typeof createVoucherInput>;
 
