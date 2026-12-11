@@ -227,3 +227,20 @@ test("native stream: the exact sequence bedrock-mantle sent on Dec 11 (no [DONE]
   assert.equal(settled.length, 3);
   assert.ok(settled.every((used) => used.prompt_tokens === 17 && used.completion_tokens === 4));
 });
+
+test("native stream: text but no usage and no [DONE] is still an error, and the delivered text is billed by estimate", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const upstream = await nativeStream(sse(
+    { id: "a", choices: [{ index: 0, delta: { content: "Hola mundo" }, finish_reason: "stop" }] },
+  ));
+  const { ledger, settled, released } = recordingLedger();
+  try {
+    const client = new UpstreamHttp(upstream.url, "k", undefined, { vllmExtras: false });
+    const out = await frames(await new ChatGateway(ledger, client, async () => null, fx, markup).run("acct", second, ask()));
+    assert.ok(out.some((frame) => frame.includes("Hola mundo")));
+    assert.ok(out.some((frame) => frame.includes("upstream_stream_error")));
+  } finally { upstream.close(); }
+  assert.equal(released(), 0);
+  assert.equal(settled.length, 1, "billing is never skipped once text went out");
+  assert.equal(settled[0]!.completion_tokens, Math.ceil("Hola mundo".length / 3));
+});
