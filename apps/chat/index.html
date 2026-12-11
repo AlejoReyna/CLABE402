@@ -5,75 +5,154 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="referrer" content="no-referrer">
   <meta http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
+    content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0b0b0c">
+  <meta name="theme-color" content="#000000">
   <meta name="description" content="Pregúntale a la IA y paga en pesos con CoDi, solo lo que usas.">
   <title>Clabe402 · Chat</title>
   <link rel="icon" type="image/png" href="/logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/chat.css">
 </head>
 <body>
   <div id="app" class="app">
     <aside id="threads" class="panel panel-left" aria-label="Tus hilos" data-open="false">
-      <div class="panel-head">
-        <h2>Tus hilos</h2>
+      <div class="panel-head brand-head">
+        <span class="brand"><span data-icon="zap" class="brand-zap"></span><span class="brand-name">Clabe<span class="font-digits brand-402">402</span></span></span>
         <button class="icon-btn panel-close" type="button" data-close="threads" aria-label="Cerrar hilos"></button>
       </div>
-      <button id="new-thread" class="new-thread" type="button"></button>
-      <ul id="thread-list" class="thread-list"></ul>
-      <p id="thread-empty" class="panel-note">Aquí aparecerán tus conversaciones.</p>
+      <div class="left-scroll">
+        <button id="new-thread" class="btn-ghost new-thread" type="button"></button>
+        <div class="threads-heading"><span>TUS HILOS</span><span id="thread-count" class="font-digits">0</span></div>
+        <ul id="thread-list" class="thread-list"></ul>
+        <p id="thread-empty" class="panel-note">Aquí aparecerán tus conversaciones.</p>
+      </div>
       <div class="panel-foot">
-        <p class="panel-note"><span data-icon="lock"></span> Tus hilos se guardan solo en este navegador. No los guardamos en ningún servidor.</p>
-        <p class="panel-links"><a href="./privacidad.html">Privacidad</a><button id="clear-threads" class="link-btn" type="button">Borrar todos</button></p>
+        <p class="panel-note"><span data-icon="lock"></span><span>Tus hilos viven solo en este navegador. No guardamos prompts en servidor.</span></p>
+        <p class="panel-links"><button id="open-privacy" class="link-btn" type="button">Privacidad</button><button id="clear-threads" class="link-btn" type="button">Borrar todos</button></p>
       </div>
     </aside>
 
     <main class="main">
+      <canvas id="stars" aria-hidden="true"></canvas>
       <header class="top">
-        <button id="open-threads" class="chip" type="button" aria-controls="threads" aria-expanded="false"><span data-icon="menu"></span><span>Hilos</span></button>
-        <a class="logo" href="./" aria-label="Clabe402, inicio"><img src="/logo.png" alt="" width="34" height="34"></a>
-        <button id="open-wallet" class="chip balance-pill" type="button" aria-controls="wallet" aria-expanded="false">
-          <span data-icon="wallet"></span><span id="balance-pill">$0.00</span><span class="sr-only"> de saldo, ver detalle</span>
-        </button>
+        <div class="top-left">
+          <button id="open-threads" class="btn-ghost chip" type="button" aria-controls="threads" aria-expanded="false"><span data-icon="menu"></span><span>Hilos</span></button>
+          <span class="model-pill"><span class="model-dot" aria-hidden="true"></span><span id="model-name" class="font-digits">qwen3.6-35b-a3b</span></span>
+          <span id="model-rates" class="model-rates font-digits" hidden></span>
+        </div>
+        <div class="top-right">
+          <button id="open-wallet" class="balance-pill font-digits" type="button" aria-controls="wallet" aria-expanded="false" aria-haspopup="dialog">
+            <span id="balance-pill">$0.00</span><span class="sr-only"> de saldo, recargar con CoDi</span>
+          </button>
+          <button id="open-wallet-panel" class="btn-ghost chip wallet-panel-btn" type="button" aria-controls="wallet" aria-expanded="false"><span data-icon="wallet"></span><span>Saldo</span></button>
+        </div>
       </header>
 
       <section id="conversation" class="conversation" aria-live="polite">
         <div id="home" class="home">
-          <h1 id="greeting">¿En qué te ayudo hoy?</h1>
-          <p class="home-sub">Pregunta lo que quieras. Pagas solo lo que usas, en pesos.</p>
-          <div class="shortcuts" role="group" aria-label="Atajos">
-            <button type="button" data-shortcut="study"><span data-icon="book"></span><strong>Estudiar</strong><small>Explícame un tema</small></button>
-            <button type="button" data-shortcut="write"><span data-icon="pen"></span><strong>Escribir</strong><small>Un correo o un texto</small></button>
-            <button type="button" data-shortcut="code"><span data-icon="code"></span><strong>Programar</strong><small>Revisa mi código</small></button>
-            <button type="button" data-shortcut="translate"><span data-icon="languages"></span><strong>Traducir</strong><small>Al inglés o al español</small></button>
+          <h1 id="greeting">¿En qué te ayudo?</h1>
+          <p class="home-sub">Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.</p>
+          <div class="shortcuts" role="group" aria-label="Tareas frecuentes">
+            <button type="button" class="prompt-card" data-task="contract">
+              <span class="prompt-icon" data-icon="fileText"></span>
+              <span class="prompt-text"><strong>Revisar contrato de renta</strong><small>Detecta cláusulas abusivas antes de firmar</small></span>
+              <span class="price-badge font-digits">~$0.08 MXN</span>
+            </button>
+            <button type="button" class="prompt-card" data-task="email">
+              <span class="prompt-icon" data-icon="mail"></span>
+              <span class="prompt-text"><strong>Correo formal o aclaración</strong><small>Factura CFDI, proveedor o seguimiento</small></span>
+              <span class="price-badge font-digits">~$0.02 MXN</span>
+            </button>
+            <button type="button" class="prompt-card" data-task="webhook">
+              <span class="prompt-icon" data-icon="code"></span>
+              <span class="prompt-text"><strong>Validar webhook HMAC</strong><small>Código listo para producción + cURL API</small></span>
+              <span class="price-badge font-digits">~$0.04 MXN</span>
+            </button>
+            <button type="button" class="prompt-card" data-task="study">
+              <span class="prompt-icon" data-icon="book"></span>
+              <span class="prompt-text"><strong>Resumir apuntes de examen</strong><small>Síntesis directa en puntos clave</small></span>
+              <span class="price-badge font-digits">~$0.05 MXN</span>
+            </button>
           </div>
         </div>
         <ol id="messages" class="messages"></ol>
       </section>
 
       <form id="composer" class="composer" autocomplete="off">
-        <div class="composer-pill">
-          <button id="model-pro" class="model-chip" type="button" aria-pressed="false" hidden
-            title="Pro: más capaz para tareas difíciles. Cuesta más por mensaje.">Pro</button>
-          <label class="sr-only" for="input">Escribe tu mensaje</label>
-          <textarea id="input" rows="1" maxlength="12000" placeholder="Escribe tu mensaje…" enterkeyhint="send"></textarea>
-          <button id="send" class="send" type="submit" aria-label="Enviar"></button>
+        <div class="composer-box">
+          <div class="composer-row">
+            <span class="composer-prefix" aria-hidden="true">&gt;</span>
+            <label class="sr-only" for="input">Escribe tu mensaje</label>
+            <textarea id="input" rows="1" maxlength="12000" placeholder="Pregunta lo que quieras…" enterkeyhint="send"></textarea>
+            <button id="model-pro" class="model-chip" type="button" aria-pressed="false" hidden
+              title="Pro: más capaz para tareas difíciles. Cuesta más por mensaje.">Pro</button>
+            <button id="send" class="btn-gold send-btn" type="submit" aria-label="Enviar"><span data-icon="send"></span><span class="send-label">Enviar</span></button>
+          </div>
+          <div class="composer-subbar">
+            <div class="depths" role="group" aria-label="Profundidad de respuesta">
+              <button type="button" data-depth="320" aria-pressed="false">Rápido <span class="font-digits">~$0.01</span></button>
+              <button type="button" data-depth="1024" aria-pressed="true">Normal <span class="font-digits">~$0.04</span></button>
+              <button type="button" data-depth="2048" aria-pressed="false">A fondo <span class="font-digits">~$0.12</span></button>
+            </div>
+            <span id="estimate" class="estimate font-digits" aria-live="polite"></span>
+          </div>
         </div>
-        <p class="composer-note">Puede equivocarse. No compartas datos sensibles.</p>
+        <p class="composer-note"><span>Puede equivocarse. No compartas datos sensibles.</span><span class="font-digits">HTTP 402 · OpenAI-compatible</span></p>
       </form>
     </main>
 
     <aside id="wallet" class="panel panel-right" aria-label="Tu saldo" data-open="false">
       <div class="panel-head">
-        <button id="wallet-back" class="icon-btn" type="button" aria-label="Volver" hidden></button>
-        <h2 id="wallet-title">Tu saldo</h2>
+        <h2>Tu saldo</h2>
         <button class="icon-btn panel-close" type="button" data-close="wallet" aria-label="Cerrar saldo"></button>
       </div>
       <div id="wallet-body" class="wallet-body"></div>
     </aside>
     <div id="scrim" class="scrim" hidden></div>
   </div>
+
+  <div id="modal" class="modal" hidden>
+    <div class="modal-backdrop" data-modal-close></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-head">
+        <h2 id="modal-title">Recargar</h2>
+        <button id="modal-close" class="icon-btn" type="button" aria-label="Cerrar"></button>
+      </div>
+      <div id="modal-body" class="modal-body">
+        <section id="view-recharge" class="modal-view" hidden></section>
+        <section id="view-voucher" class="modal-view" hidden></section>
+        <section id="view-gift" class="modal-view" hidden></section>
+        <section id="view-email" class="modal-view" hidden></section>
+        <section id="view-privacy" class="modal-view" hidden>
+          <p class="muted">En corto y sin letra chica. La versión completa vive en <a href="./privacidad.html">Privacidad</a>.</p>
+          <h3>Lo que NO guardamos</h3>
+          <ul class="prose-list">
+            <li><strong>Lo que escribes ni lo que responde el modelo.</strong> Tu mensaje pasa por nuestro servidor hacia el modelo y la respuesta regresa a ti, pero no guardamos el texto.</li>
+            <li><strong>Tus conversaciones.</strong> La lista de hilos vive solo en este navegador.</li>
+            <li>Tu nombre, correo o teléfono. Usar el chat no los pide.</li>
+            <li>Cookies, analítica ni rastreadores en esta página.</li>
+          </ul>
+          <h3>Lo que SÍ guardamos</h3>
+          <ul class="prose-list">
+            <li><strong>Una cuenta anónima</strong> con saldo. Su clave se queda en este navegador.</li>
+            <li><strong>Cada uso:</strong> modelo, tokens de entrada/salida, costo y hora — lo necesario para cobrarte exacto.</li>
+            <li><strong>Si pagas con CoDi:</strong> monto, estado del cobro y referencia. Tus datos bancarios los ven tu banco y el procesador, no nosotros.</li>
+          </ul>
+        </section>
+        <section id="view-clear" class="modal-view" hidden>
+          <p class="muted">Se borran todos los hilos guardados en este navegador. Tu saldo y tu cuenta no se tocan.</p>
+          <div class="modal-actions">
+            <button type="button" class="btn-ghost" data-modal-close>Cancelar</button>
+            <button type="button" class="btn-gold" id="confirm-clear">Borrar todos los hilos</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+  <div id="toasts" class="toasts" aria-live="polite"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>
 </html>
