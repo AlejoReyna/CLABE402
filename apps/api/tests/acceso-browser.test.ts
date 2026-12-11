@@ -67,8 +67,19 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       const context = await open(width, height);
       const page = await context.newPage();
       await page.goto(ORIGIN + "/");
-      await page.waitForFunction(() => document.querySelectorAll("[data-icon] svg").length > 10);
+      await page.waitForFunction(() => document.querySelectorAll("[data-icon] svg").length >= 5);
       assert.equal(await page.locator("#state-seg").count(), 0, "no preview switcher");
+      assert.equal(await page.getByText(/Riel Banxico|Face ID/).count(), 0, "no filler rows");
+      if (width >= 640) {
+        // Same room for the copy and for the CoDi area in all three cards.
+        const boxes = await page.evaluate(() => ["voucher", "qr", "push"].map((m) => {
+          const card = document.querySelector(`[data-card="${m}"]`)!;
+          const copy = card.querySelector(".card-copy")!.getBoundingClientRect();
+          const area = card.querySelector(".codi-stage")!.getBoundingClientRect();
+          return [Math.round(copy.height), Math.round(area.top), Math.round(area.height)];
+        }));
+        assert.ok(boxes.every((b) => JSON.stringify(b) === JSON.stringify(boxes[0])), JSON.stringify(boxes));
+      }
       await shot(page, `${width}-1-inicio`);
 
       const code = newVoucherCode();
@@ -88,19 +99,17 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       const qrPage = await qrContext.newPage();
       await qrPage.goto(ORIGIN + "/");
       if (width < 640) await qrPage.click('[data-tab="qr"]');
-      await qrPage.click('[data-open-modal="qr"]');
-      await qrPage.locator("#qr-img[src^='data:image/png']").waitFor();
+      await qrPage.click("#qr-start");
+      await qrPage.locator("[data-card='qr'] #qr-img[src^='data:image/png']").waitFor();
+      assert.equal(await qrPage.locator("#method-modal").count(), 0, "no popup");
       await shot(qrPage, `${width}-3-qr`);
       const key = await qrPage.evaluate(() => localStorage.getItem("rfl.k"));
       assert.ok(key);
       const state = await (await fetch(f.url + "/v1/early-access/status", { headers: { Authorization: "Bearer " + key } })).json() as {
         account: { charge: never } };
       assert.equal((await f.postWebhook(JSON.stringify(await f.makeCharge(state.account.charge)))).status, 200);
-      await qrPage.getByText("Acceso activado").waitFor();
-      await qrPage.waitForTimeout(400);
-      await shot(qrPage, `${width}-4-qr-pagado`);
-      await qrPage.keyboard.press("Escape");
       await qrPage.locator('[data-card="qr"].is-redeemed').waitFor();
+      assert.match(await qrPage.locator('[data-card="qr"] .redeemed-label').innerText(), /Redimido[\s\S]*Saldo \$20\.01/);
       await qrPage.waitForTimeout(400);
       await shot(qrPage, `${width}-5-qr-redimido`);
       await qrContext.close();
@@ -116,10 +125,9 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
         assert.match(await pushPage.locator('[data-tab="push"]').getAttribute("class") ?? "", /text-white/);
         await shot(pushPage, `${width}-0-pills-push`);
       }
-      await pushPage.click('[data-open-modal="push"]');
-      await pushPage.fill("#modal-phone", "55" + String(Math.floor(Math.random() * 9e7 + 1e7)));
-      await pushPage.click("#modal-push-go");
-      await pushPage.getByText("Aprueba el cobro en tu banco").waitFor();
+      await pushPage.fill("#push-phone", "55" + String(Math.floor(Math.random() * 9e7 + 1e7)));
+      await pushPage.click("#push-go");
+      await pushPage.locator("[data-card='push'] #stage-push[data-state='waiting']").getByText("Revisa tu celular").waitFor();
       await shot(pushPage, `${width}-6-push-esperando`);
       await pushContext.close();
     }
