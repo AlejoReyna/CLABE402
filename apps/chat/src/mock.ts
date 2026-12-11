@@ -100,6 +100,13 @@ export function install() {
     if (path === "/v1/charges/codi" || path === "/v1/charges/codi/fund") {
       return json(newCharge(Number(body.amount_mxn ?? 20), body.method === "push"), 201);
     }
+    if (path === "/v1/gpu/status") {
+      const now = Date.now();
+      const since = state.gpuReadyAt === Infinity ? null : new Date(state.gpuReadyAt - GPU_BOOT_MS).toISOString();
+      const gpu = state.gpuReadyAt === Infinity ? "off" : now >= state.gpuReadyAt ? "ready"
+        : now >= state.gpuReadyAt - GPU_BOOT_MS / 2 ? "loading" : "starting";
+      return json({ state: gpu, since, normal_seconds: GPU_BOOT_MS / 1000, checked_at: new Date(now).toISOString() });
+    }
     if (path === "/v1/warmup") {
       return json({ status: Date.now() >= state.gpuReadyAt ? "ready" : "warming", model: models[0]!.id,
         checked_at: new Date().toISOString() }, 202);

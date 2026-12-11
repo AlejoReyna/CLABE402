@@ -1,9 +1,12 @@
-import { EC2Client, StartInstancesCommand } from "@aws-sdk/client-ec2";
+import { DescribeInstancesCommand, EC2Client, StartInstancesCommand } from "@aws-sdk/client-ec2";
+import type { InstanceState } from "../domain/gpu-status.js";
 import type { ChatRequest, LlmProvider } from "../ports/services.js";
 
 export interface Ec2Starter {
-  send(command: StartInstancesCommand): Promise<unknown>;
+  send(command: StartInstancesCommand | DescribeInstancesCommand): Promise<unknown>;
 }
+
+export type InstanceSnapshot = { state: InstanceState; launchedAt?: Date };
 
 /**
  * Prende la EC2 de la GPU propia cuando el gateway la necesita (bajo demanda).
@@ -13,6 +16,9 @@ export interface Ec2Starter {
 export class Ec2GpuWaker {
   private lastCall = 0;
   private readonly client: Ec2Starter;
+  /** Último StartInstances, con el nombre del error de AWS si falló (para el estado público de la GPU). */
+  lastStart?: { at: Date; error?: string };
+  private described?: { at: number; value: Promise<InstanceSnapshot | undefined> };
 
   constructor(
     private readonly instanceId: string,
@@ -29,11 +35,39 @@ export class Ec2GpuWaker {
     const now = this.now();
     if (now - this.lastCall < this.throttleMs) return;
     this.lastCall = now;
+    const attempt: { at: Date; error?: string } = { at: new Date(now) };
+    this.lastStart = attempt;
+    this.described = undefined;
     this.client.send(new StartInstancesCommand({ InstanceIds: [this.instanceId] })).then(
       () => console.log("GPU: StartInstances enviado a", this.instanceId),
-      (error: unknown) => console.warn("GPU: StartInstances falló:",
-        error instanceof Error ? error.name : "error desconocido"),
+      (error: unknown) => {
+        attempt.error = error instanceof Error ? error.name : "UnknownError";
+        console.warn("GPU: StartInstances falló:", attempt.error);
+      },
     );
+  }
+
+  /**
+   * Estado de la instancia según EC2 (necesita ec2:DescribeInstances). Se guarda `cacheMs` para que
+   * muchos chats abiertos no multipliquen las llamadas a AWS. undefined si no se pudo consultar.
+   */
+  describe(cacheMs = 10_000): Promise<InstanceSnapshot | undefined> {
+    const now = this.now();
+    if (this.described && now - this.described.at < cacheMs) return this.described.value;
+    const value = this.client.send(new DescribeInstancesCommand({ InstanceIds: [this.instanceId] })).then(
+      (output) => {
+        const instance = (output as { Reservations?: { Instances?: { State?: { Name?: string }; LaunchTime?: Date }[] }[] })
+          .Reservations?.[0]?.Instances?.[0];
+        const state = instance?.State?.Name as InstanceState | undefined;
+        return state ? { state, launchedAt: instance?.LaunchTime } : undefined;
+      },
+      (error: unknown) => {
+        console.warn("GPU: DescribeInstances falló:", error instanceof Error ? error.name : "error desconocido");
+        return undefined;
+      },
+    );
+    this.described = { at: now, value };
+    return value;
   }
 }
 

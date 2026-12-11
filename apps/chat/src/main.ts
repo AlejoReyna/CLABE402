@@ -4,10 +4,10 @@ import { createGiftCheckout, renderGiftCheckout } from "../../ui/src/gift";
 import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
 import {
-  GATEWAY, account, authHeaders, balance, config, endpoint, ensureAccount, models, redeemVoucher, reply, saveWithEmail,
-  streamChat, usageToday,
+  GATEWAY, account, authHeaders, balance, config, endpoint, ensureAccount, gpuStatus, models, redeemVoucher, reply, saveWithEmail,
+  streamChat, usageToday, warmup,
 } from "./api";
-import type { ChatMessage, ContentPart, Model } from "./api";
+import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
@@ -39,7 +39,10 @@ const list = $("messages");
 const form = $<HTMLFormElement>("composer");
 const input = $<HTMLTextAreaElement>("input");
 const sendButton = $<HTMLButtonElement>("send");
-const proButton = $<HTMLButtonElement>("model-pro");
+const modelButton = $<HTMLButtonElement>("model-button");
+const modelMenu = $("model-menu");
+const gpuPill = $<HTMLButtonElement>("gpu-pill");
+const gpuPanel = $("gpu-panel");
 const threadsPanel = $("threads");
 const walletPanel = $("wallet");
 const scrim = $("scrim");
@@ -54,6 +57,10 @@ let allowCent = false;
 let gift: GiftCheckoutController | undefined;
 let pendingPayment: { stop(): void } | undefined;
 let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
+/** Model picked in the header selector: Qwen3.6 on our GPU ("normal") or the always-on second model ("pro"). */
+let selectedTier: Model["tier"] = localStorage.getItem(PRO_STORE) ? "pro" : "normal";
+/** Last GPU status from /v1/gpu/status, and when it arrived (to count elapsed time without trusting the local clock). */
+let gpu: { status: GpuStatus; receivedAt: number } | undefined;
 /** Downscaled image data URLs waiting in the composer (max 4 per message). */
 let pendingImages: string[] = [];
 const MAX_IMAGES = 4;
@@ -513,16 +520,18 @@ function scrollDown(smooth = true) {
 }
 
 function currentModel(): Model | undefined {
-  const pro = proButton.getAttribute("aria-pressed") === "true";
-  return (pro ? catalog.find((m) => m.tier === "pro") : undefined) ?? catalog[0];
+  return (selectedTier === "pro" ? catalog.find((m) => m.tier === "pro") : undefined) ?? catalog[0];
 }
 
 function updateModelPill() {
   const m = displayModel();
-  $("model-name").textContent = m.id;
+  $("model-name").textContent = m.name;
+  modelButton.title = "Modelo: " + m.id + (catalog.length > 1 ? " · toca para cambiar" : "");
+  $("model-dot").dataset.gpu = m.tier === "pro" ? "ready" : gpu?.status.state ?? "unknown";
   const rates = $("model-rates");
   rates.hidden = false;
   rates.textContent = `$${m.input.toFixed(2)} / $${m.output.toFixed(2)} MXN · 1M tok`;
+  renderModelMenu();
 }
 
 async function submit(text: string) {
@@ -593,16 +602,29 @@ async function respond() {
       }
       return { role: m.role, content: m.role === "user" && m.images?.length ? m.text + "\n[imagen adjunta]" : m.text };
     });
+    // Taximeter: while it streams, the counter and the balance pill move with an estimate of what this
+    // message costs (≈4 characters per token); the exact charge replaces it when the reply ends.
+    const estIn = Math.ceil((SYSTEM_PROMPT.length + history.reduce((sum, m) =>
+      sum + (typeof m.content === "string" ? m.content.length : m.content.reduce((n, p) => n + (p.type === "text" ? p.text.length : 4096), 0)), 0)) / 4);
+    const startBalance = snapshot ? Number(snapshot.balance_mxn) : undefined;
+    setStatus("", "Respondiendo…", "busy");
     const result = await streamChat(model, [{ role: "system", content: SYSTEM_PROMPT }, ...history], (partial) => {
       text = partial;
       bubble.classList.remove("typing");
       bubble.innerHTML = "";
       renderReply(bubble, partial);
-      counter.textContent = "~" + Math.ceil(partial.length / 4).toLocaleString("es-MX") + " tok";
+      const outTok = Math.ceil(partial.length / 4);
+      const live = costOf(model, estIn, outTok);
+      counter.textContent = "~" + (estIn + outTok).toLocaleString("es-MX") + " tok · ~$" + live.toFixed(4) + " MXN";
+      if (startBalance !== undefined) {
+        $("balance-pill").textContent = peso(Math.max(0, startBalance - live));
+        $("open-wallet").dataset.live = "true";
+      }
       if (nearBottom()) scrollDown(false);
     }, controller.signal, usedDepth);
     if (result.kind === "payment") {
       li.remove();
+      setStatus("402", "Payment Required · recarga con CoDi", "pay");
       showPayment(result.charge);
       return;
     }
@@ -619,8 +641,14 @@ async function respond() {
     saveThreads(threads);
     li.replaceWith(messageNode(answer));
     renderThreadList();
+    setStatus("200", "OK" + (inTokens !== undefined && outTokens !== undefined
+      ? " · " + (inTokens + outTokens).toLocaleString("es-MX") + " tok" : "") +
+      (answer.costMxn !== undefined ? " · $" + answer.costMxn.toFixed(4) + " MXN" : ""), "ok");
     void afterSpend();
   } catch (error) {
+    const status = (error as { status?: number }).status;
+    if (controller.signal.aborted) setStatus("", "Respuesta detenida", "idle");
+    else setStatus(status ? String(status) : "ERR", (error as { code?: string }).code ?? "sin respuesta", status === 503 ? "warn" : "err");
     if (controller.signal.aborted && text) {
       const answer: Message = { id: uid(), role: "assistant", text: text + " …", at: Date.now(), prompt: promptText, maxTokens: usedDepth };
       thread.messages.push(answer);
@@ -648,6 +676,7 @@ async function respond() {
     void refreshBalance();
   } finally {
     if (busy === controller) busy = undefined;
+    delete $("open-wallet").dataset.live;
     setBusy(false);
     scrollDown();
   }
@@ -702,7 +731,7 @@ function alternativeModel(): Model | undefined {
 }
 
 function useModel(model: Model) {
-  proButton.setAttribute("aria-pressed", String(model.tier === "pro"));
+  selectedTier = model.tier;
   localStorage.setItem(PRO_STORE, model.tier === "pro" ? "1" : "");
   updateModelPill();
   updateEstimate();
@@ -723,6 +752,7 @@ function alternativeButton(model: Model, done: () => void) {
 }
 
 function showGpuWait() {
+  void pollGpu();
   const li = document.createElement("li");
   li.className = "msg pay";
   const threadId = activeId;
@@ -748,6 +778,277 @@ function showGpuWait() {
   list.append(li);
   scrollDown();
 }
+
+/* ─── Status bar: the last message's HTTP code, tokens and cost ───────────── */
+function setStatus(code: string, detail: string, tone: "ok" | "pay" | "warn" | "err" | "busy" | "idle") {
+  const bar = $("status-bar");
+  bar.dataset.tone = tone;
+  bar.textContent = code ? "HTTP " + code + " · " + detail : detail;
+}
+
+/* ─── Model selector (header) ─────────────────────────────────────────────── */
+function modelOption(m: Model) {
+  const option = document.createElement("button");
+  option.type = "button";
+  option.className = "model-option";
+  option.setAttribute("role", "option");
+  option.setAttribute("aria-selected", String(displayModel().id === m.id));
+  option.dataset.model = m.tier;
+  const ownGpu = m.tier === "normal";
+  const state = ownGpu ? gpu?.status.state ?? "unknown" : "ready";
+  const perMessage = costOf(m, 500, Math.min(depth, m.maxOutput));
+  const head = document.createElement("span");
+  head.className = "model-option-head";
+  head.innerHTML = `<span class="model-dot" data-gpu="${state}" aria-hidden="true"></span>`;
+  const name = document.createElement("strong");
+  name.textContent = m.name;
+  const price = document.createElement("span");
+  price.className = "font-digits model-option-price";
+  price.textContent = "~$" + perMessage.toFixed(2) + " por mensaje";
+  head.append(name, price);
+  const where = document.createElement("span");
+  where.className = "model-option-where";
+  where.textContent = ownGpu
+    ? "GPU propia en AWS · " + gpuWords(state)
+    : "Respaldo siempre listo · Amazon Bedrock · solo texto";
+  option.append(head, where);
+  option.addEventListener("click", () => {
+    useModel(m);
+    closeModelMenu();
+    modelButton.focus();
+  });
+  return option;
+}
+
+function renderModelMenu() {
+  modelMenu.replaceChildren(...catalog.map(modelOption));
+}
+
+function closeModelMenu() {
+  modelMenu.hidden = true;
+  modelButton.setAttribute("aria-expanded", "false");
+}
+
+modelButton.addEventListener("click", (event) => {
+  event.stopPropagation();
+  if (!catalog.length) return;
+  const open = modelMenu.hidden;
+  closeGpuPanel();
+  renderModelMenu();
+  modelMenu.hidden = !open;
+  modelButton.setAttribute("aria-expanded", String(open));
+  if (open) modelMenu.querySelector<HTMLButtonElement>("[aria-selected=true]")?.focus();
+});
+modelMenu.addEventListener("keydown", (event) => {
+  const options = [...modelMenu.querySelectorAll<HTMLButtonElement>(".model-option")];
+  const at = options.indexOf(document.activeElement as HTMLButtonElement);
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    event.preventDefault();
+    options[(at + (event.key === "ArrowDown" ? 1 : options.length - 1)) % options.length]?.focus();
+  } else if (event.key === "Escape") {
+    closeModelMenu();
+    modelButton.focus();
+  }
+});
+
+/* ─── GPU status (header pill + detail panel) ─────────────────────────────── */
+const GPU_REASONS: Record<NonNullable<GpuStatus["reason"]>, string> = {
+  aws_capacity: "AWS no tiene GPUs libres de este tipo ahora mismo.",
+  aws_permission: "El servidor no tiene permiso para prender la GPU.",
+  aws_error: "AWS rechazó el arranque de la máquina.",
+  machine_not_starting: "Se pidió prenderla, pero la máquina sigue apagada.",
+  machine_slow: "La máquina lleva demasiado tiempo arrancando.",
+  model_slow: "La máquina está prendida, pero el modelo no termina de cargar.",
+};
+
+const mmss = (seconds: number) => Math.floor(seconds / 60) + ":" + String(Math.floor(seconds % 60)).padStart(2, "0");
+
+/** Seconds in the current state, counted from the server's own clock. */
+function gpuElapsed() {
+  if (!gpu?.status.since) return undefined;
+  const server = Date.parse(gpu.status.checked_at) - Date.parse(gpu.status.since);
+  return Math.max(0, (server + Date.now() - gpu.receivedAt) / 1000);
+}
+
+function gpuWords(state: GpuStatus["state"]) {
+  const elapsed = gpuElapsed();
+  const clock = elapsed !== undefined ? " " + mmss(elapsed) : "";
+  switch (state) {
+    case "ready": return "lista";
+    case "off": return "apagada";
+    case "starting": return "prendiendo" + clock;
+    case "loading": return "cargando modelo" + clock;
+    case "stuck": return "no arranca";
+    case "stopping": return "apagándose";
+    default: return "sin datos";
+  }
+}
+
+function paintGpuPill() {
+  const state = gpu?.status.state ?? "unknown";
+  gpuPill.dataset.state = state;
+  $("gpu-label").textContent = "GPU " + gpuWords(state);
+  gpuPill.title = "GPU " + gpuWords(state) + " · toca para ver el detalle";
+  $("model-dot").dataset.gpu = displayModel().tier === "pro" ? "ready" : state;
+  if (gpuPanel.hidden) return;
+  // Same state: only the clock and the bar move, so a focused button in the panel keeps its focus.
+  if (gpuPanel.dataset.state !== state) return renderGpuPanel();
+  const elapsed = gpuElapsed();
+  const time = gpuPanel.querySelector(".gpu-panel-time");
+  if (time && elapsed !== undefined && gpu) {
+    time.textContent = "Lleva " + mmss(elapsed) + " · lo normal es ~" + mmss(gpu.status.normal_seconds);
+    gpuPanel.querySelector<HTMLElement>(".gpu-bar span")!.style.width =
+      Math.round(Math.min(0.96, Math.max(0.04, elapsed / gpu.status.normal_seconds)) * 100) + "%";
+  }
+  const title = gpuPanel.querySelector(".gpu-panel-title");
+  if (title) title.textContent = "GPU propia (Qwen3.6 en AWS): " + gpuWords(state);
+}
+
+function gpuStep(label: string, state: "done" | "wait" | "todo" | "fail", note: string) {
+  const li = document.createElement("li");
+  li.className = "gpu-step";
+  li.dataset.step = state;
+  const mark = document.createElement("span");
+  mark.className = "gpu-step-mark font-digits";
+  mark.textContent = state === "done" ? "✓" : state === "fail" ? "✗" : state === "wait" ? "…" : "·";
+  const text = document.createElement("span");
+  text.textContent = label;
+  const small = document.createElement("small");
+  small.className = "font-digits";
+  small.textContent = note;
+  li.append(mark, text, small);
+  return li;
+}
+
+function renderGpuPanel() {
+  const status = gpu?.status;
+  const state = status?.state ?? "unknown";
+  const elapsed = gpuElapsed();
+  gpuPanel.dataset.state = state;
+  const machineFailed = state === "stuck" && status?.reason !== "model_slow";
+  const title = document.createElement("p");
+  title.className = "gpu-panel-title";
+  title.textContent = "GPU propia (Qwen3.6 en AWS): " + gpuWords(state);
+  const steps = document.createElement("ol");
+  steps.className = "gpu-steps";
+  steps.append(
+    gpuStep("Máquina en AWS",
+      state === "ready" || state === "loading" || status?.reason === "model_slow" ? "done"
+        : machineFailed ? "fail" : state === "starting" ? "wait" : "todo",
+      state === "off" ? "apagada" : state === "stopping" ? "apagándose" : state === "starting" ? "prendiendo" : machineFailed ? "no arrancó" : state === "unknown" ? "?" : "prendida"),
+    gpuStep("Modelo cargado en la GPU",
+      state === "ready" ? "done" : state === "loading" ? "wait" : status?.reason === "model_slow" ? "fail" : "todo",
+      state === "ready" ? "listo" : state === "loading" ? "cargando" : status?.reason === "model_slow" ? "no termina" : "—"),
+    gpuStep("Lista para responder", state === "ready" ? "done" : "todo", state === "ready" ? "sí" : "aún no"),
+  );
+  const nodes: HTMLElement[] = [title, steps];
+  if ((state === "starting" || state === "loading") && elapsed !== undefined && status) {
+    const time = document.createElement("p");
+    time.className = "gpu-panel-time font-digits";
+    time.textContent = "Lleva " + mmss(elapsed) + " · lo normal es ~" + mmss(status.normal_seconds);
+    const bar = document.createElement("div");
+    bar.className = "gpu-bar";
+    const fill = document.createElement("span");
+    fill.style.width = Math.round(Math.min(0.96, Math.max(0.04, elapsed / status.normal_seconds)) * 100) + "%";
+    bar.append(fill);
+    nodes.push(time, bar);
+  }
+  const note = document.createElement("p");
+  note.className = "gpu-panel-note";
+  note.textContent = state === "stuck" ? GPU_REASONS[status?.reason ?? "aws_error"]
+    : state === "off" ? "Se prende sola cuando escribes y tienes saldo. Tarda unos 2 minutos y medio."
+    : state === "stopping" ? "Se apaga sola cuando nadie la usa. Si escribes, se vuelve a prender."
+    : state === "ready" ? "Responde al momento."
+    : state === "unknown" ? "No pudimos leer el estado de la GPU. Puedes escribir de todos modos."
+    : "Puedes escribir: tu mensaje sale en cuanto esté lista.";
+  nodes.push(note);
+  const actions = document.createElement("div");
+  actions.className = "gpu-panel-actions";
+  const pro = catalog.find((m) => m.tier === "pro");
+  if (pro && state !== "ready" && displayModel().id !== pro.id) {
+    const use = document.createElement("button");
+    use.type = "button";
+    use.className = "btn-gold";
+    use.textContent = "Responder con " + pro.name;
+    use.addEventListener("click", () => {
+      useModel(pro);
+      closeGpuPanel();
+      toast(pro.name + " responde mientras la GPU se prende.");
+    });
+    actions.append(use);
+  }
+  if (state === "stuck") {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn-ghost";
+    retry.textContent = "Reintentar";
+    retry.addEventListener("click", () => void retryGpu(retry));
+    actions.append(retry);
+  }
+  if (actions.childElementCount) nodes.push(actions);
+  gpuPanel.replaceChildren(...nodes);
+}
+
+async function retryGpu(button: HTMLButtonElement) {
+  if (!account.key) return toast("Escribe tu primer mensaje y la GPU se prende sola.");
+  button.disabled = true;
+  try {
+    const result = await warmup();
+    toast(result.needs_balance ? "Necesitas saldo para prender la GPU." : "Pedí prender la GPU otra vez.");
+  } catch (error) {
+    toast(error instanceof Error ? error.message : "No se pudo pedir el arranque.");
+  } finally {
+    button.disabled = false;
+    void pollGpu();
+  }
+}
+
+function closeGpuPanel() {
+  gpuPanel.hidden = true;
+  gpuPill.setAttribute("aria-expanded", "false");
+}
+
+gpuPill.addEventListener("click", (event) => {
+  event.stopPropagation();
+  const open = gpuPanel.hidden;
+  closeModelMenu();
+  if (open) renderGpuPanel();
+  gpuPanel.hidden = !open;
+  gpuPill.setAttribute("aria-expanded", String(open));
+});
+document.addEventListener("click", (event) => {
+  const target = event.target as Node;
+  if (!modelMenu.hidden && !modelMenu.contains(target)) closeModelMenu();
+  if (!gpuPanel.hidden && !gpuPanel.contains(target)) closeGpuPanel();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !gpuPanel.hidden) {
+    closeGpuPanel();
+    gpuPill.focus();
+  }
+});
+
+let gpuTimer: ReturnType<typeof setTimeout> | undefined;
+let gpuTick: ReturnType<typeof setInterval> | undefined;
+/** Reads /v1/gpu/status: every 5 s while it is starting, every 30 s otherwise, and not while the tab is hidden. */
+async function pollGpu() {
+  clearTimeout(gpuTimer);
+  if (document.hidden) return;
+  try {
+    gpu = { status: await gpuStatus(), receivedAt: Date.now() };
+  } catch {
+    gpu = gpu && Date.now() - gpu.receivedAt < 90_000 ? gpu : undefined;
+  }
+  const moving = gpu?.status.state === "starting" || gpu?.status.state === "loading" || gpu?.status.state === "stopping";
+  clearInterval(gpuTick);
+  if (moving) gpuTick = setInterval(paintGpuPill, 1000);
+  paintGpuPill();
+  if (modelMenu.hidden) renderModelMenu();
+  gpuTimer = setTimeout(() => void pollGpu(), moving || gpu?.status.state === "stuck" ? 5_000 : 30_000);
+}
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) void pollGpu();
+});
 
 function voucherBlocked() {
   if (account.usedVoucher) return "Esta cuenta ya usó un voucher. Para seguir, recarga con CoDi.";
@@ -865,11 +1166,6 @@ form.addEventListener("submit", (event) => {
   autosize();
   updateEstimate();
   void submit(text);
-});
-proButton.addEventListener("click", () => {
-  const next = proButton.getAttribute("aria-pressed") !== "true";
-  const model = next ? catalog.find((m) => m.tier === "pro") : catalog[0];
-  if (model) useModel(model);
 });
 
 const depthButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-depth]")];
@@ -1221,15 +1517,9 @@ async function boot() {
     refreshBalance()]);
   catalog = loaded;
   allowCent = settings.allow_test_cent;
-  const second = catalog.find((m) => m.tier === "pro");
-  proButton.hidden = !second;
-  if (second) {
-    // The chip names the second model (Qwen3 Next on Bedrock): always on, text only, same price as Qwen3.6.
-    proButton.textContent = second.name.replace(/^Qwen\d+(?:\.\d+)?\s*/, "") || second.name;
-    proButton.title = second.name + ": responde al instante, aunque la GPU esté apagada. Solo lee texto.";
-  }
-  if (!proButton.hidden && localStorage.getItem(PRO_STORE)) proButton.setAttribute("aria-pressed", "true");
+  modelButton.dataset.ready = "true";
   updateModelPill();
+  void pollGpu();
   updateEstimate();
   renderWalletMain();
   if (!busy && !pendingPayment) renderConversation();
