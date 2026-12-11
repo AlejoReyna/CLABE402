@@ -141,6 +141,8 @@ export function createApp({
   app.post("/v1/warmup", async (c) => {
     if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();
     const primary = models[0]!;
+    // No GPU to wake (a hosted upstream): it's always on, so clients waiting for "ready" don't wait for nothing.
+    if (!warmup) return c.json({ status: "ready", model: primary.public.id, checked_at: new Date().toISOString() }, 202);
     triggerWarmup("request");
     return c.json({ status: warmupStatus, model: primary.public.id, checked_at: warmupCheckedAt }, 202);
   });

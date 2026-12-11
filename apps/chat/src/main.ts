@@ -9,7 +9,7 @@ import {
 import type { ChatMessage, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
-import { paymentCard } from "./payment";
+import { gpuCard, paymentCard } from "./payment";
 import { renderReply } from "./render";
 import { clearThreads, loadThreads, saveThreads, titleFrom, uid, when } from "./threads";
 import type { Message, Thread } from "./threads";
@@ -330,6 +330,10 @@ async function respond() {
       thread.messages.push(answer);
       saveThreads(threads);
       li.replaceWith(messageNode(answer));
+    } else if ((error as { code?: string }).code === "gpu_warming_up" && activeId === thread.id) {
+      // Same as the terminal: "GPU arrancando… → GPU lista", then the message goes again by itself.
+      li.remove();
+      showGpuWait();
     } else {
       li.remove();
       if (activeId === thread.id) {
@@ -364,13 +368,16 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
   const card = paymentCard({
     charge, allowCent, peso,
     title: Number(snapshot?.balance_mxn ?? 0) > 0 ? "Tu saldo no alcanza para este mensaje" : "Se te acabó el saldo",
-    text: "Recarga con CoDi desde la app de tu banco. En cuanto llegue tu pago, sigo con tu mensaje solito.",
+    text: "Recarga con CoDi desde la app de tu banco. En cuanto llegue tu pago y la GPU esté lista, sigo con tu mensaje solito.",
     voucherBlocked,
+    readyText: "Sigo con tu mensaje.",
     onPaid: (balanceMxn) => {
       setBalance(balanceMxn);
       void afterSpend();
-      pendingPayment = undefined;
-      if (activeId === threadId) setTimeout(() => void respond(), 700);
+    },
+    onReady: () => {
+      if (pendingPayment === card) pendingPayment = undefined;
+      if (activeId === threadId) setTimeout(() => void respond(), 500);
     },
   });
   pendingPayment = card;
@@ -378,6 +385,20 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
   list.append(li);
   scrollDown();
   void refreshBalance();
+}
+
+function showGpuWait() {
+  const li = document.createElement("li");
+  li.className = "msg pay";
+  const threadId = activeId;
+  const card = gpuCard(() => {
+    if (pendingPayment === card) pendingPayment = undefined;
+    if (activeId === threadId) setTimeout(() => void respond(), 500);
+  });
+  pendingPayment = card;
+  li.append(card.el);
+  list.append(li);
+  scrollDown();
 }
 
 function voucherBlocked() {
@@ -610,11 +631,13 @@ async function openRecharge() {
   const card = paymentCard({
     charge: null, allowCent, peso,
     title: "Elige cuánto recargar",
-    text: "Escanea el código con la app de tu banco (CoDi). El saldo llega en segundos.",
+    text: "Te mandamos el cobro CoDi a tu celular o escaneas el código. El saldo llega en segundos.",
     voucherBlocked,
     onPaid: (balanceMxn) => {
       setBalance(balanceMxn);
       void refreshWallet();
+    },
+    onReady: () => {
       if (pendingPayment) {
         // A thread was waiting on this top-up: let it continue.
         pendingPayment.stop();
