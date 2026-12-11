@@ -231,6 +231,32 @@ test("V-14 upstream timeout leaves the wallet intact and missing SSE usage bills
   assert.equal((await user.snapshot()).recent.length, 2);
 });
 
+test("V-14b an upstream stream that ends without [DONE] after finish_reason and usage still completes and bills", opts, async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  const user = await f.session();
+  await f.seed(user.id, 1_000_000n);
+  const base = { id: "chatcmpl-mantle", object: "chat.completion.chunk", created: 0, model: "qwen" };
+  const frames = [
+    { ...base, choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] },
+    { ...base, choices: [{ index: 0, delta: { content: "Hola." }, finish_reason: "stop" }] },
+    { ...base, choices: [], usage: { prompt_tokens: 17, completion_tokens: 4, total_tokens: 21 } },
+  ];
+  f.state.onChatCompletion = () => new Response(frames.map((value) => "data: " + JSON.stringify(value) + "\n\n").join(""),
+    { status: 200, headers: { "Content-Type": "text/event-stream" } });
+  const response = await fetch(f.url + "/v1/chat/completions", {
+    method: "POST", headers: { ...user.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ ...chat, stream: true, stream_options: { include_usage: true } }),
+  });
+  assert.equal(response.status, 200);
+  const data: string[] = [];
+  for await (const frame of readSse(response.body!)) data.push(frame.data);
+  assert.ok(!data.some((value) => value.includes("upstream_stream_error")), "no debe emitir error");
+  assert.deepEqual(JSON.parse(data.at(-2)!).usage, { prompt_tokens: 17, completion_tokens: 4, total_tokens: 21 });
+  assert.equal(data.at(-1), "[DONE]");
+  assert.equal((await user.snapshot()).recent.length, 2);
+});
+
 test("V-09 sends a heartbeat on an idle SSE connection", { ...opts, timeout: 32_000 }, async (t) => {
   const f = await fixture();
   t.after(f.close);
