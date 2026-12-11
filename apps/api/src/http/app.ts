@@ -28,6 +28,7 @@ import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
 import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
 import type { catalog } from "../domain/catalog.js";
+import type { TrialInfo } from "../domain/promo.js";
 
 type Model = ReturnType<typeof catalog>[number];
 import type { ChatRequest } from "../ports/services.js";
@@ -70,7 +71,17 @@ type Deps = {
   /** Requests per minute for one priority account. */
   priorityRatePerMinute?: number;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
+  /**
+   * Cuentas de prueba (voucher de acceso anticipado o bono de $0.01): solicitudes a la vez y por minuto, tokens de
+   * salida por respuesta y si pueden prender la GPU dormida. Sin prender: con la GPU apagada contesta el modelo
+   * secundario administrado (si hay) y nunca se prenden las GPUs extra (Google).
+   */
+  trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
+  /** Cuentas de acceso anticipado por CoDi que puede abrir una red al día. */
+  earlyAccessPerIpDaily?: number;
 };
+
+const defaultTrial = { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: false };
 
 const chargeId = z.string().uuid();
 const cursorSchema = z.string().regex(/^\d{1,19}$/).refine((v) => BigInt(v) <= 9_223_372_036_854_775_807n);
@@ -89,7 +100,8 @@ function clientIp(c: Context) {
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOrigins = [], minChatReserveMxn,
-  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus,
+  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
+  earlyAccessPerIpDaily = 3,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -153,6 +165,7 @@ export function createApp({
     (c.req.path.endsWith("/chat/completions") || c.req.path.endsWith("/responses") || c.req.path.endsWith("/messages")
       ? chatBody : smallBody)(c, next));
   app.onError((_error, c) => {
+    if (process.env.DEBUG_ERRORS) console.error(_error);
     console.error("Error interno", c.req.method, c.req.routePath);
     return apiError(500, "internal_error", "El servicio no pudo completar la solicitud.");
   });
@@ -210,6 +223,7 @@ export function createApp({
     ip_limit: [429, "voucher_ip_limit", "Esta red ya canjeó suficientes códigos hoy."],
     pending_payment: [409, "voucher_pending_payment", "Ese código aún no está activo: falta confirmar su pago."],
     paused: [403, "voucher_paused", "Este voucher está pausado."],
+    budget: [503, "promo_sold_out", "Se acabó el cupo de vouchers de hoy. Vuelve mañana."],
   } as const;
   app.post("/v1/vouchers/redeem", async (c) => {
     const ip = clientIp(c);
@@ -226,7 +240,68 @@ export function createApp({
         httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400,
       });
     }
-    return c.json({ api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance) }, 201);
+    return c.json({
+      api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance),
+      expires_at: outcome.expires_at?.toISOString() ?? null,
+    }, 201);
+  });
+
+  // Acceso anticipado (portada /). GET status: cupo del día y, con la llave del navegador, qué método ya se usó
+  // (la portada pinta esa tarjeta como "Redimido"). POST codi: cuenta nueva + cobro de $0.01 por QR o push; el
+  // webhook del pago acredita el bono si aún hay cupo y ese teléfono no lo ganó antes.
+  const bearerKey = (c: Context) => /^Bearer (sk-refill-[\w-]{43})$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+  app.get("/v1/early-access/status", async (c) => {
+    if (!await store.rate("early-status:ip:" + clientIp(c), 120, 60)) return limit();
+    const key = bearerKey(c);
+    const account = key ? await store.authenticate(key) : undefined;
+    return c.json({
+      codi_open: await store.earlyAccessOpen(),
+      bonus_mxn: money(store.promo.earlyAccess.bonusMicros),
+      price_mxn: money(store.promo.earlyAccess.priceMicros),
+      access_hours: store.promo.earlyAccess.accessHours,
+      account: account ? await store.earlyAccessState(account) : null,
+    });
+  });
+  const earlyInput = z.object({
+    method: z.enum(["qr", "push"]),
+    phone_mx: z.string().regex(/^\d{10}$/).optional(),
+  }).strict().refine((value) => (value.method === "push") === Boolean(value.phone_mx));
+  app.post("/v1/early-access/codi", async (c) => {
+    const ip = clientIp(c);
+    const input = earlyInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_request", "Elige QR o push; para push escribe un celular de 10 dígitos.");
+    if (!await store.earlyAccessOpen()) {
+      return apiError(503, "promo_sold_out", "Se acabó el cupo de hoy para el voucher de $0.01. Vuelve mañana.");
+    }
+    if (input.data.phone_mx && await store.earlyAccessPhoneUsed(charges.recipientKey(input.data.phone_mx))) {
+      return apiError(409, "promo_phone_used", "Ese celular ya recibió su voucher de acceso anticipado.");
+    }
+    // Reuse the browser's own early-access account while it has no bonus yet (a new QR after one expired).
+    const key = bearerKey(c);
+    const known = key ? await store.authenticate(key) : undefined;
+    const state = known ? await store.earlyAccessState(known) : null;
+    if (state?.method) return apiError(409, "promo_already_redeemed", "Este navegador ya tiene su acceso anticipado.");
+    const reuse = known && state && state.charge ? { id: known, api_key: key! } : undefined;
+    if (!reuse && (!await store.rate("early:ip:" + ip, earlyAccessPerIpDaily, 86_400) || !await store.rate("early:global", 30, 3600))) {
+      return limit();
+    }
+    if (input.data.phone_mx && (
+      !await store.rate("push:global", 12) ||
+      !await store.rate("push:recipient:" + charges.recipientKey(input.data.phone_mx), 2, 600)
+    )) return limit();
+    const account = reuse ?? await store.createEarlyAccessAccount(ip);
+    try {
+      const charge = await charges.create(account.id, {
+        method: input.data.method, amount_mxn: Number(money(store.promo.earlyAccess.priceMicros)),
+        ...(input.data.phone_mx ? { phone_mx: input.data.phone_mx } : {}),
+      }, undefined, false, true);
+      if (inviteRequired) {
+        setCookie(c, gateCookie, account.api_key, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400 });
+      }
+      return c.json({ api_key: account.api_key, charge }, 201);
+    } catch {
+      return apiError(502, "pey_unavailable", "No se pudo crear el cobro CoDi. Intenta nuevamente.");
+    }
   });
 
   // Sign in with an existing account key (e.g. a test account made in /admin/): the gate already checked the
@@ -320,7 +395,9 @@ export function createApp({
     const primary = models[0]!;
     // No GPU to wake (a hosted upstream): it's always on, so clients waiting for "ready" don't wait for nothing.
     if (!warmup) return c.json({ status: "ready", model: primary.public.id, checked_at: new Date().toISOString() }, 202);
-    const canPay = await store.spendableMicros(account) >= minSpendToWake;
+    const info = await trialFor(account);
+    const trialBlocked = info !== null && (!trial.wakesGpu || (info.expiresAt !== null && info.expiresAt.getTime() <= Date.now()));
+    const canPay = !trialBlocked && await store.spendableMicros(account) >= minSpendToWake;
     if (canPay) triggerWarmup("request");
     // needs_balance tells a waiting client (CLI `clabe402 gpu`, the chat) to stop polling: nothing will wake the GPU.
     return c.json({
@@ -378,6 +455,65 @@ export function createApp({
     return value;
   }
 
+  // Trial accounts (early access): looked up briefly cached per account.
+  const trialCache = new Map<string, { value: TrialInfo | null; until: number }>();
+  async function trialFor(account: string) {
+    const cached = trialCache.get(account);
+    if (cached && cached.until > Date.now()) return cached.value;
+    const value = await store.trialInfo(account);
+    if (trialCache.size > 10_000) trialCache.clear();
+    trialCache.set(account, { value, until: Date.now() + 30_000 });
+    return value;
+  }
+  const trialGate = new InflightGate(10_000, trial.maxInflight);
+  const trialExpired = () => apiError(403, "trial_expired",
+    "Tu acceso anticipado de 24 h terminó. Recarga $10 MXN o más con CoDi para seguir usando Clabe402.");
+  /** Caps max tokens for a trial account's request. */
+  function capTrialTokens(request: { max_tokens?: number | null; max_completion_tokens?: number | null }) {
+    const cap = trial.maxCompletionTokens;
+    request.max_tokens = Math.min(request.max_tokens ?? cap, cap);
+    if (request.max_completion_tokens != null) request.max_completion_tokens = Math.min(request.max_completion_tokens, cap);
+  }
+  /**
+   * Picks the model a trial account may use: the primary (Qwen3.6 on the AWS GPU) or a managed secondary, never
+   * an extra model (Google GPUs). With the GPU asleep it does not wake it: the managed secondary answers, or 503.
+   */
+  async function trialModel(model: Model): Promise<Model | Response> {
+    const primary = models[0]!;
+    const managed = secondaryModel?.runtime?.hosting === "managed" ? secondaryModel : undefined;
+    let chosen = model === primary || model === managed ? model : primary;
+    if (chosen === primary && !trial.wakesGpu && gpuStatus) {
+      const status = await gpuStatus().catch(() => undefined);
+      if (status?.state !== "ready") {
+        if (managed) chosen = managed;
+        else return apiError(503, "gpu_paused",
+          "La GPU está en pausa. El acceso anticipado la usa cuando ya está encendida; intenta más tarde.");
+      }
+    }
+    return chosen;
+  }
+  /** Trial checks before an inference: expiry, own rate, token cap, allowed model and one request at a time. */
+  async function trialLane(c: Context, account: string, request: { max_tokens?: number | null; max_completion_tokens?: number | null },
+    model: Model, run: (model: Model) => Promise<Response>) {
+    const info = await trialFor(account);
+    if (!info) return run(model);
+    if (info.expiresAt && info.expiresAt.getTime() <= Date.now()) return trialExpired();
+    if (!await store.rate("chat:trial:" + account, trial.ratePerMinute, 60) || !await store.rate("chat:ip:" + clientIp(c), 30, 60)) {
+      return limit();
+    }
+    capTrialTokens(request);
+    const chosen = await trialModel(model);
+    if (!("public" in chosen)) return chosen;
+    const release = trialGate.tryAcquire(account);
+    if (!release) return apiError(429, "trial_busy", "El acceso anticipado atiende una solicitud a la vez. Espera a que termine la anterior.");
+    try {
+      return releaseWhenDone(await run(chosen), release);
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
   // The public shares one global bucket; a priority account has its own, so nobody can crowd it out.
   async function checkChatRateLimit(c: Context, account: string, priority = false) {
     if (priority) return store.rate("chat:priority:" + account, priorityRatePerMinute, 60);
@@ -426,10 +562,10 @@ export function createApp({
     });
     const resolved = await prepareInference(c, account, input.data);
     if ("error" in resolved) return resolved.error;
-    return inLane(account, priority, resolved.model, (lane) => chat.run(account, resolved.model, input.data, {
+    return trialLane(c, account, input.data, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
       sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
-    }));
+    })));
   });
 
   authenticated.post("/responses", async (c) => {
@@ -443,7 +579,7 @@ export function createApp({
     const chatRequest = toChatRequest(input.data);
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return resolved.error;
-    return inLane(account, priority, resolved.model, (lane) => chat.runResponses(account, resolved.model, chatRequest, {
+    return trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
@@ -455,7 +591,7 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    }));
+    })));
   });
   // Anthropic Messages for Claude Code (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN). Claude Code also sends
   // background requests for Claude model ids (Haiku) unless ANTHROPIC_DEFAULT_HAIKU_MODEL is set; those, and any
@@ -474,7 +610,7 @@ export function createApp({
     if (!models.some((m) => m.public.id === chatRequest.model)) chatRequest.model = models[0]!.public.id;
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return toAnthropicError(resolved.error!);
-    const response = await inLane(account, priority, resolved.model, (lane) => chat.runMessages(account, resolved.model, chatRequest, {
+    const response = await trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
@@ -486,7 +622,7 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    }));
+    })));
     return response.ok ? response : toAnthropicError(response);
   });
   // Optional for Claude Code (it falls back to its own estimate); a rough count is enough for /context.
@@ -572,6 +708,7 @@ export function createApp({
     if (result === "invalid") return c.json({ error: "invalid_event" }, 400);
     if (result === "mismatch") return c.json({ error: "charge_mismatch" }, 422);
     // Someone just paid to use the model: start the GPU now so the ~2.5 min cold start overlaps the wait.
+    // A $0.01 early-access payment does not: trial accounts use the GPU only while it is already on.
     if (result === "credited") triggerWarmup("payment");
     return c.json({ ok: true });
   });

@@ -33,7 +33,7 @@ export interface UsageLedger {
 
 export interface ChargeStore {
   prepare(account: string, amount: bigint, method: Charge["method"],
-    phoneDigest?: string, fund?: FundDetails, voucherFund?: boolean): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
+    phoneDigest?: string, fund?: FundDetails, voucherFund?: boolean, earlyAccess?: boolean): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
   getCharge(id: string): Promise<Charge | null>;
   completeCharge(charge: Charge, provider: Awaited<ReturnType<PaymentProvider["create"]>>): Promise<Charge>;
   markChargeFailed(id: string): Promise<void>;
@@ -50,7 +50,9 @@ export interface PaymentLedger {
     chargeId?: string;
     concept?: string;
     reference?: string;
-  }): Promise<"credited" | "duplicate" | "unmatched" | "mismatch">;
+    /** HMAC of the payer's account when Pey sends it: one early-access bonus per paying account. */
+    payerDigest?: string;
+  }): Promise<"credited" | "credited_promo" | "duplicate" | "unmatched" | "mismatch">;
 }
 
 export interface GiftEmailPayload {
@@ -103,8 +105,8 @@ export interface GiftLedger {
 }
 
 export type VoucherRedeemResult =
-  | { ok: true; api_key: string; handle: string; balance: bigint }
-  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" | "paused" };
+  | { ok: true; api_key: string; handle: string; balance: bigint; expires_at: Date | null }
+  | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" | "paused" | "budget" };
 
 import type {
   AdminAccount, AdminCharge, AdminLedgerEntry, AdminListResult, AdminVoucher, AdjustResult,
