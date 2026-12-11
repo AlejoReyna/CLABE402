@@ -115,6 +115,8 @@ jobs:
           UPSTREAM_SECONDARY_REGION: ${{ vars.UPSTREAM_SECONDARY_REGION }}
           UPSTREAM_SECONDARY_VISION: ${{ vars.UPSTREAM_SECONDARY_VISION }}
           UPSTREAM_SECONDARY_STREAM: ${{ vars.UPSTREAM_SECONDARY_STREAM }}
+          # Más modelos en GPUs propias de Google Cloud Run (JSON con URL y llave de cada uno): secreto.
+          UPSTREAM_EXTRA_MODELS: ${{ secrets.UPSTREAM_EXTRA_MODELS }}
           # Carril del jurado y tope para el público en la GPU.
           PRIORITY_CAMPAIGNS: ${{ vars.PRIORITY_CAMPAIGNS }}
           PRIORITY_RATE_PER_MINUTE: ${{ vars.PRIORITY_RATE_PER_MINUTE }}
