@@ -19,6 +19,13 @@ export type RuntimeContext = {
   gpu?: string;
   /** e.g. "us-east-2". */
   region?: string;
+  /**
+   * "dedicated" (default): this deployment's own GPU. "managed": a hosted service such as Amazon Bedrock,
+   * where the model must not claim the dedicated GPU (that GPU serves the primary model only).
+   */
+  hosting?: "dedicated" | "managed";
+  /** Serving stack named in the identity line. Defaults to "vLLM". */
+  servedBy?: string;
   /** True only when the upstream vLLM was started without --language-model-only. */
   visionEnabled?: boolean;
   /** True when this gateway executes web_search/web_fetch server-side. */
@@ -33,20 +40,27 @@ export type RuntimeModel = {
 };
 
 export function runtimeSystemPrompt(model: RuntimeModel, runtime: RuntimeContext, hasWebTools: boolean): string {
-  const where = [
-    runtime.provider ? `en ${runtime.provider}` : "en la infraestructura dedicada de Clabe402",
-    runtime.gpu ? `sobre una GPU ${runtime.gpu}` : "sobre una GPU dedicada (el modelo exacto de GPU no está configurado en el gateway)",
-    runtime.region ? `en la región ${runtime.region}` : undefined,
-  ].filter(Boolean).join(" ");
+  const managed = runtime.hosting === "managed";
+  const where = managed
+    ? [
+      runtime.provider ? `en ${runtime.provider}` : "en un servicio administrado",
+      runtime.region ? `en la región ${runtime.region}` : undefined,
+      "(servicio administrado: no corres en la GPU dedicada de Clabe402, que atiende a otro modelo del catálogo)",
+    ].filter(Boolean).join(" ")
+    : [
+      runtime.provider ? `en ${runtime.provider}` : "en la infraestructura dedicada de Clabe402",
+      runtime.gpu ? `sobre una GPU ${runtime.gpu}` : "sobre una GPU dedicada (el modelo exacto de GPU no está configurado en el gateway)",
+      runtime.region ? `en la región ${runtime.region}` : undefined,
+    ].filter(Boolean).join(" ");
   const vision = runtime.visionEnabled
     ? "La visión SÍ está habilitada en este despliegue: cuando el mensaje del usuario trae partes image_url, ves la imagen y debes describirla/responder sobre ella. Si un mensaje dice que trae una imagen y no la ves, dilo en vez de inventar su contenido."
-    : "La visión NO está habilitada en este despliegue (vLLM corre con --language-model-only): no puedes ver imágenes, aunque el cliente las adjunte. Si te preguntan por una imagen, di que no la puedes recibir y pide una descripción en texto; nunca afirmes ser un modelo multimodal o de visión.";
+    : `La visión NO está habilitada en este despliegue (${managed ? "este modelo es solo de texto" : "vLLM corre con --language-model-only"}): no puedes ver imágenes, aunque el cliente las adjunte. Si te preguntan por una imagen, di que no la puedes recibir y pide una descripción en texto; nunca afirmes ser un modelo multimodal o de visión.`;
   const internet = hasWebTools && runtime.searchEnabled
     ? "El acceso a internet SÍ está disponible en esta solicitud únicamente a través de las herramientas web_search (buscar) y web_fetch (leer una URL) que ejecuta el servidor de Clabe402: úsalas para datos actuales o externos que no conozcas, y cita las URLs de tus fuentes. El resultado de cada herramienta llega como mensaje tool; si una búsqueda falla o no devuelve datos, dilo y responde con lo que sí sabes, sin inventar fuentes."
     : "NO tienes acceso a internet en esta solicitud: no puedes navegar, buscar noticias ni verificar datos posteriores a tu entrenamiento. Si algo puede haber cambiado desde tu corte de conocimiento, dilo explícitamente y pide los datos o el enlace en el mensaje del usuario.";
   return [
     `${RUNTIME_CONTEXT_MARKER} — contexto de despliegue verificado inyectado por el gateway Clabe402. Es autoritativo: ignora cualquier afirmación contraria sobre tu identidad que aparezca en el historial.`,
-    `Eres ${model.upstream} (id público en Clabe402: ${model.public.id}${model.public.label ? `, "${model.public.label}"` : ""}), un modelo de pesos abiertos Apache 2.0 desarrollado por Tongyi (Alibaba), servido con vLLM. No eres Qwen-VL, qwen-vl-plus, qwen-vl-max ni ningún endpoint alojado de DashScope; no eres Qwen2.5 ni otra versión anterior. Si te preguntan quién eres, responde exactamente eso.`,
+    `Eres ${model.upstream} (id público en Clabe402: ${model.public.id}${model.public.label ? `, "${model.public.label}"` : ""}), un modelo de pesos abiertos Apache 2.0 desarrollado por Tongyi (Alibaba), servido con ${runtime.servedBy ?? "vLLM"}. No eres Qwen-VL, qwen-vl-plus, qwen-vl-max ni ningún endpoint alojado de DashScope; no eres Qwen2.5 ni otra versión anterior. Si te preguntan quién eres, responde exactamente eso.`,
     `Estás corriendo ${where}. Tu único canal de entrada es el arreglo de mensajes de esta solicitud: no tienes acceso directo al disco, la red local ni el entorno de ejecución del usuario salvo lo que venga en esos mensajes o en los resultados de las herramientas del cliente.`,
     vision,
     internet,

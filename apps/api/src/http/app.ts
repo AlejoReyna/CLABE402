@@ -25,7 +25,11 @@ import { redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
 import { createAdminRouter } from "./admin.js";
 import { money } from "../domain/money.js";
+import { decimal } from "../domain/money.js";
+import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
 import type { catalog } from "../domain/catalog.js";
+
+type Model = ReturnType<typeof catalog>[number];
 import type { ChatRequest } from "../ports/services.js";
 
 type Deps = {
@@ -53,6 +57,15 @@ type Deps = {
   /** Extra browser origins allowed by CORS on /v1/admin/* (standalone admin build). */
   adminOrigins?: string[];
   minChatReserveMxn?: string;
+  /**
+   * Voucher campaigns whose accounts get the priority lane (the judges): their own rate limit, no
+   * public in-flight cap on the GPU, and an automatic answer from the secondary model while the GPU starts.
+   */
+  priorityCampaigns?: string[];
+  /** Public in-flight requests on the GPU model, in total and per account. Undefined = no cap. */
+  publicGpuInflight?: { total: number; perAccount: number };
+  /** Requests per minute for one priority account. */
+  priorityRatePerMinute?: number;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
 };
 
@@ -68,6 +81,7 @@ function clientIp(c: Context) {
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOrigins = [], minChatReserveMxn,
+  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -146,14 +160,6 @@ export function createApp({
       warmupCheckedAt = new Date().toISOString();
     });
   }
-  app.post("/v1/warmup", async (c) => {
-    if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60)) return limit();
-    const primary = models[0]!;
-    // No GPU to wake (a hosted upstream): it's always on, so clients waiting for "ready" don't wait for nothing.
-    if (!warmup) return c.json({ status: "ready", model: primary.public.id, checked_at: new Date().toISOString() }, 202);
-    triggerWarmup("request");
-    return c.json({ status: warmupStatus, model: primary.public.id, checked_at: warmupCheckedAt }, 202);
-  });
   app.post("/v1/demo/session", async (c) => {
     if (!await store.rate("demo:ip:" + clientIp(c), 10, 60) || !await store.rate("demo:global", 80)) return limit();
     return c.json(await store.createSession(), 201);
@@ -269,6 +275,23 @@ export function createApp({
     await next();
   });
 
+  // Probes the GPU and reports whether it is ready. Only an account that can pay for an answer turns it on:
+  // an anonymous visit or an empty demo session never starts the EC2 instance (each start costs ~10 min of GPU).
+  const minSpendToWake = decimal(minChatReserveMxn ?? "0.10");
+  authenticated.post("/warmup", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60) || !await store.rate("warmup:" + account, 10, 60)) return limit();
+    const primary = models[0]!;
+    // No GPU to wake (a hosted upstream): it's always on, so clients waiting for "ready" don't wait for nothing.
+    if (!warmup) return c.json({ status: "ready", model: primary.public.id, checked_at: new Date().toISOString() }, 202);
+    const canPay = await store.spendableMicros(account) >= minSpendToWake;
+    if (canPay) triggerWarmup("request");
+    // needs_balance tells a waiting client (CLI `clabe402 gpu`, the chat) to stop polling: nothing will wake the GPU.
+    return c.json({
+      status: warmupStatus, model: primary.public.id, checked_at: warmupCheckedAt,
+      ...(warmupStatus !== "ready" && !canPay ? { needs_balance: true } : {}),
+    }, 202);
+  });
   authenticated.get("/account/balance", async (c) => c.json(await store.snapshot(c.get("account"))));
   authenticated.get("/account/usage/today", async (c) => {
     const account = c.get("account");
@@ -301,30 +324,76 @@ export function createApp({
     return { model, sessionId: session.data, fallbackModel };
   }
 
-  async function checkChatRateLimit(c: Context, account: string) {
+  // Priority lane (judges): accounts created from a voucher of PRIORITY_CAMPAIGNS. Cached briefly per account.
+  const priorityCache = new Map<string, { value: boolean; until: number }>();
+  async function isPriority(account: string) {
+    if (!priorityCampaigns.length) return false;
+    const cached = priorityCache.get(account);
+    if (cached && cached.until > Date.now()) return cached.value;
+    const value = await store.redeemedCampaign(account, priorityCampaigns);
+    if (priorityCache.size > 10_000) priorityCache.clear();
+    priorityCache.set(account, { value, until: Date.now() + 5 * 60_000 });
+    return value;
+  }
+
+  // The public shares one global bucket; a priority account has its own, so nobody can crowd it out.
+  async function checkChatRateLimit(c: Context, account: string, priority = false) {
+    if (priority) return store.rate("chat:priority:" + account, priorityRatePerMinute, 60);
     return await store.rate("chat:ip:" + clientIp(c), 30, 60) &&
       await store.rate("chat:" + account, 60) &&
       await store.rate("chat:global", 120, 60);
   }
 
+  const publicGate = publicGpuInflight ? new InflightGate(publicGpuInflight.total, publicGpuInflight.perAccount) : undefined;
+  const gpuModelId = models[0]!.public.id;
+  const secondaryModel = models[1];
+  /**
+   * Runs one inference with the lane rules: the public holds at most part of the GPU's slots; a judge
+   * skips that cap and, when the GPU is cold, gets the answer from the secondary model right away.
+   */
+  async function inLane(account: string, priority: boolean, model: Model, run: (lane: {
+    coldFallbackModel?: Model; alternativeModelId?: string;
+  }) => Promise<Response>) {
+    const onGpu = model.public.id === gpuModelId;
+    const lane = onGpu && secondaryModel
+      ? priority ? { coldFallbackModel: secondaryModel } : { alternativeModelId: secondaryModel.public.id }
+      : {};
+    if (!onGpu || priority || !publicGate) return run(lane);
+    const release = publicGate.tryAcquire(account);
+    if (!release) {
+      return apiError(429, "gpu_busy", secondaryModel
+        ? `La GPU está atendiendo a muchas personas. Reintenta en un momento o usa el modelo ${secondaryModel.public.id}.`
+        : "La GPU está atendiendo a muchas personas. Reintenta en un momento.",
+        secondaryModel ? { alternative_model: secondaryModel.public.id } : {});
+    }
+    try {
+      return releaseWhenDone(await run(lane), release);
+    } catch (error) {
+      release();
+      throw error;
+    }
+  }
+
   authenticated.post("/chat/completions", async (c) => {
     const account = c.get("account");
-    if (!await checkChatRateLimit(c, account)) return limit();
+    const priority = await isPriority(account);
+    if (!await checkChatRateLimit(c, account, priority)) return limit();
     const input = chatInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, mensajes y opciones.", {
       fields: input.error.issues.map((issue) => issue.path.join(".")),
     });
     const resolved = await prepareInference(c, account, input.data);
     if ("error" in resolved) return resolved.error;
-    return chat.run(account, resolved.model, input.data, {
-      sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel,
+    return inLane(account, priority, resolved.model, (lane) => chat.run(account, resolved.model, input.data, {
+      sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
-    });
+    }));
   });
 
   authenticated.post("/responses", async (c) => {
     const account = c.get("account");
-    if (!await checkChatRateLimit(c, account)) return limit();
+    const priority = await isPriority(account);
+    if (!await checkChatRateLimit(c, account, priority)) return limit();
     const input = responsesInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_request", "Revisa el formato del modelo, input y opciones.", {
       fields: input.error.issues.map((issue) => issue.path.join(".")),
@@ -332,9 +401,10 @@ export function createApp({
     const chatRequest = toChatRequest(input.data);
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return resolved.error;
-    return chat.runResponses(account, resolved.model, chatRequest, {
+    return inLane(account, priority, resolved.model, (lane) => chat.runResponses(account, resolved.model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
+      ...lane,
       signal: c.req.raw.signal,
       maxCompletionTokens,
       suggestCharge: publicOrigin ? async (targetAccount: string) => {
@@ -343,14 +413,15 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    });
+    }));
   });
   // Anthropic Messages for Claude Code (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN). Claude Code also sends
   // background requests for Claude model ids (Haiku) unless ANTHROPIC_DEFAULT_HAIKU_MODEL is set; those, and any
   // id outside the catalog, run on the primary open model so a missing setting does not break the session.
   authenticated.post("/messages", async (c) => {
     const account = c.get("account");
-    if (!await checkChatRateLimit(c, account)) return toAnthropicError(limit());
+    const priority = await isPriority(account);
+    if (!await checkChatRateLimit(c, account, priority)) return toAnthropicError(limit());
     const input = messagesInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) {
       return toAnthropicError(apiError(400, "invalid_request", "Revisa el formato de model, messages y max_tokens.", {
@@ -361,9 +432,10 @@ export function createApp({
     if (!models.some((m) => m.public.id === chatRequest.model)) chatRequest.model = models[0]!.public.id;
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return toAnthropicError(resolved.error!);
-    const response = await chat.runMessages(account, resolved.model, chatRequest, {
+    const response = await inLane(account, priority, resolved.model, (lane) => chat.runMessages(account, resolved.model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
+      ...lane,
       signal: c.req.raw.signal,
       maxCompletionTokens,
       suggestCharge: publicOrigin ? async (targetAccount: string) => {
@@ -372,7 +444,7 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    });
+    }));
     return response.ok ? response : toAnthropicError(response);
   });
   // Optional for Claude Code (it falls back to its own estimate); a rough count is enough for /context.

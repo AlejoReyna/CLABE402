@@ -6,6 +6,7 @@ import { PostgresStore } from "./adapters/postgres.js";
 import { PeyHttp } from "./adapters/pey.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
+import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
 import { Ec2GpuWaker, WakingProvider } from "./adapters/gpu-waker.js";
 import { catalog } from "./domain/catalog.js";
@@ -24,7 +25,7 @@ const vllm = new UpstreamHttp(
   settings.UPSTREAM_LLM_API_KEY,
   settings.UPSTREAM_TIMEOUT_MS,
 );
-const upstream = settings.GPU_INSTANCE_ID
+const gpu = settings.GPU_INSTANCE_ID
   ? new WakingProvider(vllm, new Ec2GpuWaker(
     settings.GPU_INSTANCE_ID,
     settings.GPU_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
@@ -33,6 +34,22 @@ const upstream = settings.GPU_INSTANCE_ID
       : undefined,
   ))
   : vllm;
+// A secondary model with its own base URL (Amazon Bedrock) gets its own client and identity; it never wakes the GPU.
+const secondaryHost = settings.UPSTREAM_SECONDARY_BASE_URL ? new URL(settings.UPSTREAM_SECONDARY_BASE_URL).hostname : undefined;
+const secondaryOwn = Boolean(settings.UPSTREAM_SECONDARY_MODEL_ID && settings.UPSTREAM_SECONDARY_BASE_URL);
+if (settings.UPSTREAM_SECONDARY_BASE_URL && !settings.UPSTREAM_SECONDARY_API_KEY) {
+  throw new Error("Configuración inválida: UPSTREAM_SECONDARY_API_KEY");
+}
+const secondaryProvider = secondaryOwn
+  ? settings.UPSTREAM_SECONDARY_PROVIDER ?? (/(^|\.)bedrock[\w-]*\./.test(secondaryHost ?? "") ? "Amazon Bedrock" : "un servicio administrado")
+  : undefined;
+const secondaryRegion = settings.UPSTREAM_SECONDARY_REGION ?? /\.([a-z]{2}-[a-z]+-\d)\./.exec(secondaryHost ?? "")?.[1];
+const upstream = secondaryOwn
+  ? new RoutedProvider(gpu, new Map([[settings.UPSTREAM_SECONDARY_MODEL_ID!, new UpstreamHttp(
+    settings.UPSTREAM_SECONDARY_BASE_URL!, settings.UPSTREAM_SECONDARY_API_KEY!, settings.UPSTREAM_TIMEOUT_MS,
+    { vllmExtras: false },
+  )]]))
+  : gpu;
 const models = catalog(settings.fx, settings.markup, {
   upstreamModelId: settings.UPSTREAM_MODEL_ID,
   inputUsd: settings.UPSTREAM_MODEL_INPUT_USD,
@@ -43,6 +60,18 @@ const models = catalog(settings.fx, settings.markup, {
       upstream: settings.UPSTREAM_SECONDARY_MODEL_ID,
       inputUsd: settings.UPSTREAM_SECONDARY_INPUT_USD,
       outputUsd: settings.UPSTREAM_SECONDARY_OUTPUT_USD,
+      ...(settings.UPSTREAM_SECONDARY_LABEL ? { label: settings.UPSTREAM_SECONDARY_LABEL } : {}),
+      ...(secondaryOwn ? {
+        runtime: {
+          hosting: "managed" as const,
+          provider: secondaryProvider,
+          region: secondaryRegion,
+          gpu: undefined,
+          servedBy: secondaryProvider,
+          visionEnabled: settings.UPSTREAM_SECONDARY_VISION,
+        },
+        textOnly: !settings.UPSTREAM_SECONDARY_VISION,
+      } : {}),
     },
   } : {}),
 });
@@ -76,11 +105,15 @@ const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
-  store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => upstream.warmup(),
+  store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => gpu.warmup(),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
   adminApiKey: settings.ADMIN_API_KEY, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
+  priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
+  ...(settings.PUBLIC_GPU_MAX_INFLIGHT > 0 ? {
+    publicGpuInflight: { total: settings.PUBLIC_GPU_MAX_INFLIGHT, perAccount: settings.PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT },
+  } : {}),
 });
 app.get("/assets/*", serveStatic({ root: ui }));
 app.get("/kubo.svg", serveStatic({ root: ui }));

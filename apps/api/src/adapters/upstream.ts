@@ -5,11 +5,20 @@ import type { ChatRequest, LlmProvider } from "../ports/services.js";
 // parser then keeps the chain of thought in `reasoning_content`, out of `content`.
 const thinkingEfforts = new Set(["medium", "high", "xhigh"]);
 
+export type UpstreamOptions = {
+  /**
+   * vLLM-only request fields (chat_template_kwargs). On by default; off for OpenAI-compatible
+   * services that are not vLLM, such as Amazon Bedrock, which may reject unknown fields.
+   */
+  vllmExtras?: boolean;
+};
+
 export class UpstreamHttp implements LlmProvider {
   constructor(
     private readonly url: string,
     private readonly key: string,
     private readonly timeoutMs = 180_000,
+    private readonly options: UpstreamOptions = {},
   ) {}
 
   complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
@@ -27,7 +36,9 @@ export class UpstreamHttp implements LlmProvider {
         model: upstreamModel,
         max_tokens: maxTokens,
         ...(request.stream ? { stream_options: { include_usage: true } } : {}),
-        chat_template_kwargs: { enable_thinking: thinkingEfforts.has(effort ?? "") },
+        ...(this.options.vllmExtras === false ? {} : {
+          chat_template_kwargs: { enable_thinking: thinkingEfforts.has(effort ?? "") },
+        }),
       }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });

@@ -168,6 +168,24 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return Boolean(row);
   }
 
+  /** Balance minus live reservations, in micro-pesos. Read-only: no row lock. */
+  async spendableMicros(account: string) {
+    const { rows: [row] } = await this.db.execute<{ spendable: string }>(sql`
+      SELECT a.balance_micros - COALESCE((SELECT sum(r.amount_micros) FROM reservations r
+        WHERE r.account_id = a.id AND r.expires_at > now()), 0) AS spendable
+      FROM accounts a WHERE a.id = ${account}`);
+    return BigInt(row?.spendable ?? 0);
+  }
+
+  /** True when the account was created by redeeming a voucher of one of these campaigns. */
+  async redeemedCampaign(account: string, campaigns: readonly string[]) {
+    if (!campaigns.length) return false;
+    const { rows: [row] } = await this.db.execute<{ found: boolean }>(sql`
+      SELECT EXISTS (SELECT 1 FROM voucher_redemptions r JOIN vouchers v ON v.code_hash = r.code_hash
+        WHERE r.account_id = ${account} AND v.campaign IN (${sql.join(campaigns.map((c) => sql`${c}`), sql`, `)})) AS found`);
+    return Boolean(row?.found);
+  }
+
   async routingMode(account: string) {
     const { rows: [row] } = await this.db.execute<Pick<AccountRow, "routing_mode">>(sql`
       SELECT routing_mode FROM accounts WHERE id = ${account}`);
