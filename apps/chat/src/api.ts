@@ -98,6 +98,20 @@ export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: 
 /** Probes the GPU (and turns it on when it's off). `checked_at` says how fresh `status` is. */
 export const warmup = async () => await call("/warmup", { method: "POST" }) as Warmup;
 
+export type GpuState = "off" | "starting" | "loading" | "ready" | "stuck" | "stopping" | "unknown";
+export type GpuStatus = {
+  state: GpuState;
+  since: string | null;
+  normal_seconds: number;
+  reason?: "aws_capacity" | "aws_permission" | "aws_error" | "machine_not_starting" | "machine_slow" | "model_slow";
+  checked_at: string;
+};
+/** Public GPU state (off, starting, loading the model, ready, stuck). Never turns the GPU on and needs no account. */
+export async function gpuStatus(): Promise<GpuStatus> {
+  const response = await fetch(endpoint("/v1/gpu/status"), { referrerPolicy: "no-referrer", credentials: "omit" });
+  return await reply(response) as GpuStatus;
+}
+
 /** Gap for "guarda tu saldo con tu correo": the gateway answers 501 until magic links exist. */
 export async function saveWithEmail(email: string) {
   return call("/account/email", { method: "POST", body: JSON.stringify({ email }) });

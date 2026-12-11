@@ -27,6 +27,13 @@ export type AdminLedger = {
   amount_micros: string; amount_mxn: string; balance_after_micros: string; balance_after_mxn: string;
   idempotency_key: string; metadata: unknown; created_at: string;
 };
+/** Errores de la API agrupados (sin texto, cuentas ni IP). */
+export type AdminErrors = {
+  hours: number;
+  total: number;
+  rows: { route: string; status: number; code: string | null; model_id: string | null; count: number; last_at: string }[];
+};
+
 export type AdminConfig = {
   health: string; status: string; model: string; active_model: string;
   allow_test_cent: boolean; min_chat_reserve_mxn: string;
@@ -75,6 +82,7 @@ export const api = {
   ledger: (type?: string, limit = 100, offset = 0) =>
     request<List<AdminLedger>>(`/v1/admin/ledger${qs({ type, limit, offset })}`),
   config: () => request<AdminConfig>("/v1/admin/config"),
+  errors: (hours = 24) => request<AdminErrors>(`/v1/admin/errors${qs({ hours })}`),
   warmup: () => request<{ status: string; model: string }>("/v1/admin/config/warmup", { method: "POST" }),
   validateKey: () => request<unknown>("/v1/admin/config"),
 };

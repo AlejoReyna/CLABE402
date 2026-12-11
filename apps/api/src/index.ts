@@ -9,6 +9,7 @@ import { UpstreamHttp } from "./adapters/upstream.js";
 import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
 import { Ec2GpuWaker, WakingProvider } from "./adapters/gpu-waker.js";
+import { gpuStatus } from "./domain/gpu-status.js";
 import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
 import { ChatGateway } from "./application/chat.js";
@@ -25,15 +26,26 @@ const vllm = new UpstreamHttp(
   settings.UPSTREAM_LLM_API_KEY,
   settings.UPSTREAM_TIMEOUT_MS,
 );
-const gpu = settings.GPU_INSTANCE_ID
-  ? new WakingProvider(vllm, new Ec2GpuWaker(
+const gpuWaker = settings.GPU_INSTANCE_ID
+  ? new Ec2GpuWaker(
     settings.GPU_INSTANCE_ID,
     settings.GPU_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
     settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_SECRET_ACCESS_KEY
       ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
       : undefined,
-  ))
-  : vllm;
+  )
+  : undefined;
+const gpu = gpuWaker ? new WakingProvider(vllm, gpuWaker) : vllm;
+// Estado público de la GPU: pregunta a EC2 y sondea vLLM directo (sin WakingProvider, para no prenderla).
+// Se guarda 5 s para que muchos chats abiertos hagan una sola consulta.
+let gpuStatusCache: { at: number; value: ReturnType<typeof gpuStatus> } | undefined;
+const readGpuStatus = gpuWaker ? async () => {
+  if (gpuStatusCache && Date.now() - gpuStatusCache.at < 5_000) return gpuStatusCache.value;
+  const [instance, modelReady] = await Promise.all([gpuWaker.describe(), vllm.warmup(2_000).catch(() => false)]);
+  const value = gpuStatus({ instance, modelReady, lastStart: gpuWaker.lastStart, now: new Date() });
+  gpuStatusCache = { at: Date.now(), value };
+  return value;
+} : undefined;
 // A secondary model with its own base URL (Amazon Bedrock) gets its own client and identity; it never wakes the GPU.
 const secondaryHost = settings.UPSTREAM_SECONDARY_BASE_URL ? new URL(settings.UPSTREAM_SECONDARY_BASE_URL).hostname : undefined;
 const secondaryOwn = Boolean(settings.UPSTREAM_SECONDARY_MODEL_ID && settings.UPSTREAM_SECONDARY_BASE_URL);
@@ -106,6 +118,7 @@ const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => gpu.warmup(),
+  ...(readGpuStatus ? { gpuStatus: readGpuStatus } : {}),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,

@@ -9,7 +9,7 @@
   <meta name="color-scheme" content="dark">
   <meta name="theme-color" content="#000000">
   <meta name="description" content="Pregúntale a la IA y paga en pesos con CoDi, solo lo que usas.">
-  <title>Clabe402 · Chat</title>
+  <title>CLABE402 · Chat</title>
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,7 +20,7 @@
   <div id="app" class="app">
     <aside id="threads" class="panel panel-left" aria-label="Tus hilos" data-open="false">
       <div class="panel-head brand-head">
-        <span class="brand"><span data-icon="zap" class="brand-zap"></span><span class="brand-name">Clabe<span class="font-digits brand-402">402</span></span></span>
+        <span class="brand"><img class="brand-logo" src="/logo.png" alt="" width="22" height="22"><span class="brand-name">CLABE<span class="font-digits brand-402">402</span></span></span>
         <button class="icon-btn panel-close" type="button" data-close="threads" aria-label="Cerrar hilos"></button>
       </div>
       <div class="left-scroll">
@@ -40,10 +40,20 @@
       <header class="top">
         <div class="top-left">
           <button id="open-threads" class="btn-ghost chip" type="button" aria-controls="threads" aria-expanded="false"><span data-icon="menu"></span><span>Hilos</span></button>
-          <span class="model-pill"><span class="model-dot" aria-hidden="true"></span><span id="model-name" class="font-digits">qwen3.6-35b-a3b</span></span>
+          <span class="brand top-brand" aria-label="CLABE402"><img class="brand-logo" src="/logo.png" alt="" width="22" height="22"><span class="brand-name">CLABE<span class="font-digits brand-402">402</span></span></span>
+          <div class="model-select">
+            <button id="model-button" class="model-pill" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"
+              title="Elegir modelo"><span id="model-dot" class="model-dot" data-gpu="unknown" aria-hidden="true"></span><span id="model-name" class="font-digits">Qwen3.6</span><span class="model-caret" aria-hidden="true">▾</span></button>
+            <div id="model-menu" class="model-menu" role="listbox" aria-label="Modelo" hidden></div>
+          </div>
           <span id="model-rates" class="model-rates font-digits" hidden></span>
         </div>
         <div class="top-right">
+          <div class="gpu-status">
+            <button id="gpu-pill" class="gpu-pill font-digits" type="button" data-state="unknown" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpu-panel"
+              title="Estado de la GPU"><span class="gpu-dot" aria-hidden="true"></span><span id="gpu-label" class="gpu-label">GPU</span></button>
+            <div id="gpu-panel" class="gpu-panel" role="dialog" aria-label="Estado de la GPU" hidden></div>
+          </div>
           <button id="open-wallet" class="balance-pill font-digits" type="button" aria-controls="wallet" aria-expanded="false" aria-haspopup="dialog">
             <span id="balance-pill">$0.00</span><span class="sr-only"> de saldo, recargar con CoDi</span>
           </button>
@@ -53,6 +63,7 @@
 
       <section id="conversation" class="conversation" aria-live="polite">
         <div id="home" class="home">
+          <img class="home-logo" src="/logo.png" alt="Águila de CLABE402" width="56" height="56">
           <h1 id="greeting">¿En qué te ayudo?</h1>
           <p class="home-sub">Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.</p>
           <div class="shortcuts" role="group" aria-label="Tareas frecuentes">
@@ -90,8 +101,6 @@
             <input id="image-input" type="file" accept="image/*" multiple hidden>
             <label class="sr-only" for="input">Escribe tu mensaje</label>
             <textarea id="input" rows="1" maxlength="12000" placeholder="Pregunta lo que quieras…" enterkeyhint="send"></textarea>
-            <button id="model-pro" class="model-chip" type="button" aria-pressed="false" hidden
-              title="Segundo modelo: responde aunque la GPU esté apagada.">Pro</button>
             <button id="send" class="btn-gold send-btn" type="submit" aria-label="Enviar"><span data-icon="send"></span><span class="send-label">Enviar</span></button>
           </div>
           <div class="composer-subbar">
@@ -103,7 +112,7 @@
             <span id="estimate" class="estimate font-digits" aria-live="polite"></span>
           </div>
         </div>
-        <p class="composer-note"><span>Puede equivocarse. No compartas datos sensibles.</span><span class="font-digits">HTTP 402 · OpenAI-compatible</span></p>
+        <p class="composer-note"><span>Puede equivocarse. No compartas datos sensibles.</span><span id="status-bar" class="status-bar font-digits" data-tone="idle" aria-live="polite">HTTP 402 · OpenAI-compatible</span></p>
       </form>
     </main>
 
@@ -143,6 +152,7 @@
             <li><strong>Una cuenta anónima</strong> con saldo. Su clave se queda en este navegador.</li>
             <li><strong>Cada uso:</strong> modelo, tokens de entrada/salida, costo y hora — lo necesario para cobrarte exacto.</li>
             <li><strong>Si pagas con CoDi:</strong> monto, estado del cobro y referencia. Tus datos bancarios los ven tu banco y el procesador, no nosotros.</li>
+            <li><strong>Errores del servicio:</strong> qué ruta falló, el código de error y la hora, para arreglarlo. Sin tu texto ni tu cuenta.</li>
           </ul>
         </section>
         <section id="view-clear" class="modal-view" hidden>
