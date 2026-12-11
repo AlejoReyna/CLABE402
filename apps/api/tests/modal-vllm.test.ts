@@ -12,17 +12,35 @@ const integration = { skip: !process.env.TEST_DATABASE_URL, timeout: 12_000 };
 const fx = 19_770_000n;
 const markup = 1_200_000n;
 
+test("POST /v1/warmup needs an API key, and an account with no balance never wakes the GPU", integration, async (t) => {
+  const f = await fixture();
+  t.after(f.close);
+  assert.equal((await fetch(f.url + "/v1/warmup", { method: "POST" })).status, 401);
+  const empty = await f.session();
+  const response = await fetch(f.url + "/v1/warmup", { method: "POST", headers: empty.headers });
+  assert.equal(response.status, 202);
+  const body = await response.json() as { status: string; needs_balance?: boolean };
+  assert.equal(body.status, "warming");
+  assert.equal(body.needs_balance, true);
+  await delay(100);
+  assert.equal(f.state.modelProbes, 0, "an empty demo session (or a page load) does not start the GPU");
+});
+
 test("POST /v1/warmup returns 202, debounces for 30s and enforces per-IP rate limit", integration, async (t) => {
   const f = await fixture();
   t.after(f.close);
+  const user = await f.session();
+  await f.seed(user.id, 1_000_000n);
+  const other = await f.session();
+  await f.seed(other.id, 1_000_000n);
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
 
   const ipA = "198.51.100." + (Math.floor(Math.random() * 250) + 1);
   const ipB = "198.51.100." + ((Number(ipA.split(".").at(-1)) % 250) + 2);
-  const callWarmup = (ip: string) => fetch(f.url + "/v1/warmup", {
+  const callWarmup = (ip: string, account = user) => fetch(f.url + "/v1/warmup", {
     method: "POST",
-    headers: { "X-Forwarded-For": ip },
+    headers: { ...account.headers, "X-Forwarded-For": ip },
   });
 
   // First call returns 202 warming and triggers background GET /models probe with Bearer auth.
@@ -56,9 +74,9 @@ test("POST /v1/warmup returns 202, debounces for 30s and enforces per-IP rate li
   // Use remaining rate limit quota for ipA within the same minute bucket (reset clock to same bucket for deterministic count).
   const ipRate = "203.0.113." + (Math.floor(Math.random() * 250) + 1);
   for (let i = 0; i < 10; i++) {
-    assert.equal((await callWarmup(ipRate)).status, 202);
+    assert.equal((await callWarmup(ipRate, other)).status, 202);
   }
-  assert.equal((await callWarmup(ipRate)).status, 429);
+  assert.equal((await callWarmup(ipRate, other)).status, 429);
   assert.equal((await callWarmup(ipB)).status, 202);
 
   const scope = "warmup:ip:" + createHash("sha256").update(ipRate).digest("hex").slice(0, 16);

@@ -59,6 +59,13 @@ const streamChoice = z.object({
 type ChatOptions = {
   sessionId?: string;
   fallbackModel?: Model;
+  /**
+   * Answers with this model when the chosen one is cold or unavailable (502/503/504/408). Used for
+   * the judging lane, so a judge gets an answer while the GPU starts. The response names the model used.
+   */
+  coldFallbackModel?: Model;
+  /** Model id offered in the 503 gpu_warming_up error, so a client can choose to answer with it now. */
+  alternativeModelId?: string;
   signal?: AbortSignal;
   maxCompletionTokens?: number;
 };
@@ -215,7 +222,7 @@ export class ChatGateway {
    */
   private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal): Promise<Response> {
     const searchEnabled = this.webSearch ? this.runtime.searchEnabled ?? true : this.runtime.searchEnabled;
-    const contextual = withRuntimeContext(input, model, { ...this.runtime, searchEnabled });
+    const contextual = withRuntimeContext(input, model, { ...this.runtime, ...model.runtime, searchEnabled });
     if (!this.wantsServerTools(contextual) || !this.webSearch) {
       return this.provider.complete(contextual, model.upstream, maxTokens, signal);
     }
@@ -295,6 +302,10 @@ export class ChatGateway {
     // on everything else and add a flat per-image allowance (settlement still bills the real usage).
     const imageParts = input.messages.reduce((n, m) =>
       n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === "image_url").length : 0), 0);
+    if (model.textOnly && imageParts > 0) {
+      return apiError(400, "model_text_only",
+        `${model.public.label} solo lee texto. Quita la imagen o usa un modelo con visión.`, { model: model.public.id });
+    }
     const sized = JSON.stringify(input).replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]*/g, "data:,");
     const promptBudget = Buffer.byteLength(sized) * 2 + 512 + imageParts * 1024;
     const predicted = quote(model.price, promptBudget, maxTokens, this.exchange, this.markup).mxn;
@@ -325,20 +336,40 @@ export class ChatGateway {
         model = options.fallbackModel;
         response = await this.callUpstream(model, input, maxTokens, signal);
       }
+      const cold = options.coldFallbackModel;
+      if (cold && cold !== model && [502, 503, 504, 408].includes(response.status)
+        && !(cold.textOnly && imageParts > 0)) {
+        await response.body?.cancel().catch(() => undefined);
+        signal.throwIfAborted();
+        model = cold;
+        response = await this.callUpstream(model, input, maxTokens, signal);
+      }
       if (!response.ok) {
         await response.body?.cancel();
         await release();
         return [502, 503, 504, 408].includes(response.status)
-          ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en 1-3 minutos.")
+          ? this.warmingUp(model, options.alternativeModelId)
           : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
       }
       return await render({ response, model, promptBudget, upstreamAbort, settle, release });
     } catch (error) {
       await release();
       return timeout(error)
-        ? apiError(503, "gpu_warming_up", "La GPU dedicada está arrancando. Reintenta en 1-3 minutos.")
+        ? this.warmingUp(model, options.alternativeModelId)
         : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
     }
+  }
+
+  /** 503 for a cold GPU. When another catalog model can answer now, the error names it. */
+  private warmingUp(model: Model, alternativeModelId?: string) {
+    if (model.runtime?.hosting === "managed") {
+      return apiError(503, "upstream_unavailable", `${model.public.label} no respondió. Reintenta en un momento.`);
+    }
+    const alternative = alternativeModelId && alternativeModelId !== model.public.id ? alternativeModelId : undefined;
+    return apiError(503, "gpu_warming_up", alternative
+      ? `La GPU dedicada está arrancando. Reintenta en 1-3 minutos o usa el modelo ${alternative}, que responde ya.`
+      : "La GPU dedicada está arrancando. Reintenta en 1-3 minutos.",
+    alternative ? { alternative_model: alternative } : {});
   }
 
   private stream(body: ReadableStream<Uint8Array>, model: string, promptBudget: number, upstreamAbort: AbortController,

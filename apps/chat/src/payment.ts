@@ -130,12 +130,23 @@ export async function waitForGpu(log: ReturnType<typeof processLog>, alive: () =
 }
 
 /** A message with no payment hit a cold GPU (503 gpu_warming_up): show the GPU line and go on when it answers. */
-export function gpuCard(onReady: () => void) {
+export function gpuCard(onReady: () => void, alternative?: { name: string; use: () => void }) {
   const card = h("div", "pay-card gpu-card");
   const log = processLog();
   card.append(log.el);
   let stopped = false;
   log.line("gpu", "wait", "GPU arrancando… 0:00", "normal: ~2:30");
+  if (alternative) {
+    // The second model runs on a managed service that is always on, so it can answer while the GPU wakes up.
+    const button = h("button", "ghost-btn", "Responder ya con " + alternative.name);
+    button.type = "button";
+    button.addEventListener("click", () => {
+      stopped = true;
+      card.dataset.state = "paid";
+      alternative.use();
+    });
+    card.append(button);
+  }
   void waitForGpu(log, () => !stopped && card.isConnected).then(() => {
     if (stopped || !card.isConnected) return;
     log.line("go", "ok", "Sigo con tu mensaje.");
