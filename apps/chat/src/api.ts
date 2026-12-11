@@ -6,7 +6,12 @@ export const GATEWAY = String(import.meta.env.VITE_GATEWAY_URL ?? "").replace(/\
 const KEY_STORE = "rfl.k";
 const VOUCHER_STORE = "rfl.voucher";
 
-export type Model = { id: string; tier: "normal" | "pro"; name: string; input: number; output: number; maxOutput: number };
+/** normal = Qwen3.6 on our AWS GPU; pro = an always-on managed model (Bedrock); extra = another own GPU that
+ *  starts on demand (Google Cloud Run). */
+export type Model = {
+  id: string; tier: "normal" | "pro" | "extra"; name: string; input: number; output: number; maxOutput: number;
+  servedOn?: string; textOnly?: boolean;
+};
 export type ApiError = Error & { status: number; code?: string };
 
 export const account = {
@@ -118,14 +123,16 @@ export async function saveWithEmail(email: string) {
 }
 
 let modelCache: Promise<Model[]> | undefined;
-/** Only the first two catalog models are shown: Normal (Qwen3.6 on the GPU) and the second model (Qwen3 Next on Bedrock). */
+/** Every catalog model: Qwen3.6 on the AWS GPU first, then the always-on managed model and the other GPUs. */
 export function models(): Promise<Model[]> {
   modelCache ??= (async () => {
     const body = await call("/models") as { data: any[] };
-    return body.data.slice(0, 2).map((m, index) => ({
+    return body.data.slice(0, 6).map((m, index) => ({
       id: m.id,
-      tier: index === 0 ? "normal" : "pro",
-      name: modelName(m.id),
+      tier: index === 0 ? "normal" : m.always_on === false ? "extra" : "pro",
+      name: m.label && m.always_on === false ? String(m.label) : modelName(m.id),
+      ...(m.served_on ? { servedOn: String(m.served_on) } : {}),
+      ...(m.vision === false ? { textOnly: true } : {}),
       input: Number(m.pricing_mxn_per_million?.input ?? 0),
       output: Number(m.pricing_mxn_per_million?.output ?? 0),
       maxOutput: Number(m.max_output_tokens ?? 2048),

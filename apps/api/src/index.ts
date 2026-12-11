@@ -56,12 +56,20 @@ const secondaryProvider = secondaryOwn
   ? settings.UPSTREAM_SECONDARY_PROVIDER ?? (/(^|\.)bedrock[\w-]*\./.test(secondaryHost ?? "") ? "Amazon Bedrock" : "un servicio administrado")
   : undefined;
 const secondaryRegion = settings.UPSTREAM_SECONDARY_REGION ?? /\.([a-z]{2}-[a-z]+-\d)\./.exec(secondaryHost ?? "")?.[1];
-const upstream = secondaryOwn
-  ? new RoutedProvider(gpu, new Map([[settings.UPSTREAM_SECONDARY_MODEL_ID!, new UpstreamHttp(
+// Extra models (e.g. Google Cloud Run): each is its own vLLM with its own URL and key. Cloud Run scales to
+// zero, so the first request (or /v1/warmup) starts it; nothing here keeps it on.
+const extraClients = settings.UPSTREAM_EXTRA_MODELS.map((extra) => ({
+  extra,
+  client: new UpstreamHttp(extra.baseUrl, extra.apiKey, settings.UPSTREAM_TIMEOUT_MS),
+}));
+const routes = new Map<string, UpstreamHttp>([
+  ...(secondaryOwn ? [[settings.UPSTREAM_SECONDARY_MODEL_ID!, new UpstreamHttp(
     settings.UPSTREAM_SECONDARY_BASE_URL!, settings.UPSTREAM_SECONDARY_API_KEY!, settings.UPSTREAM_TIMEOUT_MS,
     { vllmExtras: false, emulateStream: settings.UPSTREAM_SECONDARY_STREAM === "emulate" },
-  )]]))
-  : gpu;
+  )] as const] : []),
+  ...extraClients.map(({ extra, client }) => [extra.upstream, client] as const),
+]);
+const upstream = routes.size ? new RoutedProvider(gpu, routes) : gpu;
 const models = catalog(settings.fx, settings.markup, {
   upstreamModelId: settings.UPSTREAM_MODEL_ID,
   inputUsd: settings.UPSTREAM_MODEL_INPUT_USD,
@@ -86,6 +94,22 @@ const models = catalog(settings.fx, settings.markup, {
       } : {}),
     },
   } : {}),
+  extraModels: settings.UPSTREAM_EXTRA_MODELS.map((extra) => ({
+    id: extra.id,
+    upstream: extra.upstream,
+    inputUsd: extra.inputUsd,
+    outputUsd: extra.outputUsd,
+    ...(extra.label ? { label: extra.label } : {}),
+    ...(extra.maxContext ? { maxContext: extra.maxContext } : {}),
+    runtime: {
+      hosting: "dedicated" as const,
+      provider: extra.provider ?? "Google Cloud Run",
+      gpu: extra.gpu,
+      region: extra.region,
+      visionEnabled: extra.vision,
+    },
+    textOnly: !extra.vision,
+  })),
 });
 const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
 // Runtime facts the model will state about itself: explicit env wins; otherwise the known
@@ -117,7 +141,11 @@ const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
-  store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => gpu.warmup(),
+  store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => {
+    // Wake every model at once: the EC2 GPU and each Cloud Run service start in parallel while the judge reads.
+    for (const { client } of extraClients) void client.warmup(10_000);
+    return gpu.warmup();
+  },
   ...(readGpuStatus ? { gpuStatus: readGpuStatus } : {}),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
