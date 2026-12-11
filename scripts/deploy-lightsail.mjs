@@ -99,6 +99,9 @@ async function deploy() {
     "PRIORITY_CAMPAIGNS", "PRIORITY_RATE_PER_MINUTE", "PUBLIC_GPU_MAX_INFLIGHT", "PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT",
     "GPU_INSTANCE_ID", "GPU_AWS_REGION", "GPU_AWS_ACCESS_KEY_ID", "GPU_AWS_SECRET_ACCESS_KEY",
     "INFERENCE_PROVIDER", "GPU_MODEL", "UPSTREAM_VISION_ENABLED", "WEB_SEARCH_ENABLED",
+    // Acceso anticipado: vencimiento, topes de saldo regalado y límites de cuentas de prueba (todas opcionales).
+    "VOUCHER_ACCESS_HOURS", "PROMO_BUDGET_MXN_DAY", "PROMO_BUDGET_MXN_TOTAL", "EARLY_ACCESS_ENABLED", "EARLY_ACCESS_BONUS_MXN",
+    "EARLY_ACCESS_DAILY", "TRIAL_MAX_INFLIGHT", "TRIAL_RATE_PER_MINUTE", "TRIAL_MAX_COMPLETION_TOKENS", "TRIAL_WAKES_GPU", "VOUCHER_MAX_PER_IP_DAY",
     ...optionalSecretNames,
   ]) {
     if (process.env[name]) environment[name] = process.env[name];
