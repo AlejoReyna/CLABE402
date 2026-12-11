@@ -80,9 +80,22 @@ export const balance = async (): Promise<Account> => accountSchema.parse(await c
 export const usageToday = async (): Promise<UsageToday> => usageTodaySchema.parse(await call("/account/usage/today"));
 export const config = async () => (await call("/public/config")) as { allow_test_cent: boolean };
 
-export async function createCharge(amount: number): Promise<Charge> {
-  return chargeSchema.parse(await call("/charges/codi", { method: "POST", body: JSON.stringify({ method: "qr", amount_mxn: amount }) }));
+/** A CoDi charge: QR to scan, or (with a 10-digit phone) a push request straight to the bank app. */
+export async function createCharge(amount: number, phoneMx?: string): Promise<Charge> {
+  const body = phoneMx ? { method: "push", amount_mxn: amount, phone_mx: phoneMx } : { method: "qr", amount_mxn: amount };
+  return chargeSchema.parse(await call("/charges/codi", { method: "POST", body: JSON.stringify(body) }));
 }
+
+/** The phone for CoDi push stays in this browser only, like the CLI keeps it on the computer. */
+const PHONE_STORE = "rfl.phone";
+export const phone = {
+  get: () => localStorage.getItem(PHONE_STORE) ?? "",
+  set: (digits: string) => localStorage.setItem(PHONE_STORE, digits),
+};
+
+export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null };
+/** Probes the GPU (and turns it on when it's off). `checked_at` says how fresh `status` is. */
+export const warmup = async () => await call("/warmup", { method: "POST" }) as Warmup;
 
 /** Gap for "guarda tu saldo con tu correo": the gateway answers 501 until magic links exist. */
 export async function saveWithEmail(email: string) {
