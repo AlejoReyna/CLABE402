@@ -11,6 +11,7 @@ import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
+import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, tweenNumber } from "./motion";
 import { renderReply } from "./render";
 import { clearThreads, loadThreads, saveThreads, titleFrom, uid } from "./threads";
 import type { Message, Thread } from "./threads";
@@ -79,12 +80,15 @@ const costOf = (m: Model, promptTokens: number, completionTokens: number) =>
 /* ─── Toasts & clipboard (never alert/confirm/prompt) ─────────────────────── */
 function toast(text: string, tone: "ok" | "error" = "ok") {
   const el = document.createElement("div");
-  el.className = "toast";
+  el.className = "toast md-toast";
   el.dataset.tone = tone;
   el.innerHTML = icons[tone === "ok" ? "check" : "x"];
   el.append(document.createTextNode(text));
   $("toasts").append(el);
-  setTimeout(() => el.remove(), 3600);
+  window.setTimeout(() => {
+    el.classList.add("md-toast-out");
+    window.setTimeout(() => el.remove(), 200);
+  }, 3600);
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -107,8 +111,8 @@ async function copyText(text: string): Promise<boolean> {
 
 /* ─── Icons in static markup ──────────────────────────────────────────────── */
 for (const el of document.querySelectorAll<HTMLElement>("[data-icon]")) setIcon(el, el.dataset.icon as IconName);
-for (const el of document.querySelectorAll(".panel-close")) setIcon(el, "x");
 setIcon($("modal-close"), "x");
+initRipple();
 $("new-thread").innerHTML = icons.plus + "<span>Hilo nuevo</span><span class=\"kbd font-digits\">⌘K</span>";
 
 /* ─── Panels: drawers on small screens, columns on wide ones ─────────────── */
@@ -120,7 +124,30 @@ const panels: Record<PanelName, { el: HTMLElement; trigger: HTMLElement }> = {
   threads: { el: threadsPanel, trigger: $("open-threads") },
   wallet: { el: walletPanel, trigger: $("open-wallet-panel") },
 };
-const closedPinned = new Set<PanelName>(JSON.parse(localStorage.getItem("rfl.chat.closed") ?? "[]"));
+/* Desktop collapse prefs, persisted independently per panel (drawer state on
+ * small screens never touches them). Migrates the legacy closed-set. */
+type PanelPrefs = { leftCollapsed: boolean; rightCollapsed: boolean };
+function loadPanelPrefs(): PanelPrefs {
+  try {
+    const raw = localStorage.getItem("rfl.chat.panels");
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PanelPrefs>;
+      return { leftCollapsed: !!parsed.leftCollapsed, rightCollapsed: !!parsed.rightCollapsed };
+    }
+    const legacy = new Set<string>(JSON.parse(localStorage.getItem("rfl.chat.closed") ?? "[]"));
+    return { leftCollapsed: legacy.has("threads"), rightCollapsed: legacy.has("wallet") };
+  } catch {
+    return { leftCollapsed: false, rightCollapsed: false };
+  }
+}
+let panelPrefs = loadPanelPrefs();
+const collapsedPref = (name: PanelName) => name === "threads" ? panelPrefs.leftCollapsed : panelPrefs.rightCollapsed;
+function persistPanelPrefs(name: PanelName, collapsed: boolean) {
+  panelPrefs = name === "threads"
+    ? { ...panelPrefs, leftCollapsed: collapsed }
+    : { ...panelPrefs, rightCollapsed: collapsed };
+  try { localStorage.setItem("rfl.chat.panels", JSON.stringify(panelPrefs)); } catch { /* private mode */ }
+}
 
 function isOpen(name: PanelName) { return panels[name].el.dataset.open === "true"; }
 
@@ -129,9 +156,7 @@ function setPanel(name: PanelName, open: boolean, focus = true) {
   el.dataset.open = String(open);
   trigger.setAttribute("aria-expanded", String(open));
   if (pinned(name)) {
-    if (open) closedPinned.delete(name);
-    else closedPinned.add(name);
-    localStorage.setItem("rfl.chat.closed", JSON.stringify([...closedPinned]));
+    persistPanelPrefs(name, !open);
   } else if (open) {
     const other: PanelName = name === "threads" ? "wallet" : "threads";
     if (!pinned(other) && isOpen(other)) setPanel(other, false, false);
@@ -144,16 +169,22 @@ function setPanel(name: PanelName, open: boolean, focus = true) {
 
 function layout() {
   const overlay = (Object.keys(panels) as PanelName[]).some((name) => !pinned(name) && isOpen(name));
-  scrim.hidden = !overlay;
+  scrim.classList.toggle("is-open", overlay);
+  scrim.setAttribute("aria-hidden", String(!overlay));
   for (const name of Object.keys(panels) as PanelName[]) {
-    app.dataset[name] = isOpen(name) ? (pinned(name) ? "pinned" : "drawer") : "closed";
-    panels[name].el.inert = !isOpen(name);
+    const open = isOpen(name);
+    app.dataset[name] = open ? (pinned(name) ? "pinned" : "drawer") : (pinned(name) ? "collapsed" : "closed");
+    panels[name].el.inert = !open;
+    if (open) panels[name].el.removeAttribute("aria-hidden");
+    else panels[name].el.setAttribute("aria-hidden", "true");
+    panels[name].trigger.setAttribute("aria-expanded", String(open));
+    document.querySelector<HTMLElement>(`[data-close="${name}"]`)?.setAttribute("aria-expanded", String(open));
   }
 }
 
 function applyBreakpoints() {
   for (const name of Object.keys(panels) as PanelName[]) {
-    panels[name].el.dataset.open = String(pinned(name) && !closedPinned.has(name));
+    panels[name].el.dataset.open = String(pinned(name) && !collapsedPref(name));
     panels[name].trigger.setAttribute("aria-expanded", panels[name].el.dataset.open!);
   }
   layout();
@@ -180,12 +211,17 @@ const modal = $("modal");
 let modalView: ModalView | null = null;
 let lastFocus: HTMLElement | null = null;
 
+let modalCloseTimer: number | undefined;
 function openModal(view: ModalView) {
   modalView = view;
+  window.clearTimeout(modalCloseTimer);
+  modal.classList.remove("is-closing");
   lastFocus = document.activeElement as HTMLElement | null;
   $("modal-title").textContent = modalTitles[view];
   for (const name of Object.keys(modalTitles) as ModalView[]) $(viewId(name)).hidden = name !== view;
   modal.hidden = false;
+  void modal.offsetWidth; // start from the closed sheet frame, then animate in
+  requestAnimationFrame(() => modal.classList.add("is-open"));
   if (view === "recharge") void openRecharge();
   if (view === "voucher") renderVoucherView();
   if (view === "gift") {
@@ -199,9 +235,15 @@ function openModal(view: ModalView) {
 }
 function viewId(view: ModalView) { return "view-" + view; }
 function closeModal() {
-  if (modal.hidden) return;
-  modal.hidden = true;
-  modalView = null;
+  if (modal.hidden || modal.classList.contains("is-closing")) return;
+  modal.classList.remove("is-open");
+  modal.classList.add("is-closing");
+  window.clearTimeout(modalCloseTimer);
+  modalCloseTimer = window.setTimeout(() => {
+    modal.hidden = true;
+    modal.classList.remove("is-closing");
+    modalView = null;
+  }, 240);
   walletPayment?.stop();
   lastFocus?.focus?.();
 }
@@ -213,6 +255,11 @@ document.addEventListener("keydown", (event) => {
     event.preventDefault();
     newThread();
     input.focus();
+    return;
+  }
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "b") {
+    event.preventDefault();
+    setPanel("threads", !isOpen("threads"), false);
     return;
   }
   if (event.key !== "Escape") return;
@@ -234,7 +281,7 @@ function renderThreadList() {
     if (thread.id === activeId) li.dataset.active = "true";
     const open = document.createElement("button");
     open.type = "button";
-    open.className = "thread-open";
+    open.className = "thread-open md-ripple";
     const title = document.createElement("span");
     title.className = "thread-title";
     title.textContent = thread.title;
@@ -283,6 +330,7 @@ function newThread() {
   busy?.abort();
   pendingPayment?.stop();
   activeId = null;
+  homeEntered = false;
   renderConversation();
   renderThreadList();
 }
@@ -291,19 +339,39 @@ function openThread(id: string) {
   busy?.abort();
   pendingPayment?.stop();
   activeId = id;
-  renderConversation();
+  renderConversation({ staggerMessages: true });
   renderThreadList();
 }
 
 /* ─── Conversation ────────────────────────────────────────────────────────── */
-function renderConversation() {
+/** Welcome stagger: title 0ms, subtitle 45ms, cards 85/130/175/220ms.
+ * Plays once per home visit; newThread() re-arms it (the boot render repeats). */
+let homeEntered = false;
+function playHomeEnter() {
+  if (home.hidden || homeEntered) return;
+  homeEntered = true;
+  const title = home.querySelector<HTMLElement>("h1");
+  const sub = home.querySelector<HTMLElement>(".home-sub");
+  if (title) replayEnter(title, "y", 0);
+  if (sub) replayEnter(sub, "y", 45);
+  home.querySelectorAll<HTMLElement>(".prompt-card").forEach((card, index) => {
+    replayEnter(card, "y", 85 + index * 45);
+  });
+}
+
+function renderConversation(opts: { staggerMessages?: boolean } = {}) {
   list.replaceChildren();
   const thread = active();
   home.hidden = Boolean(thread?.messages.length);
   conversation.dataset.empty = String(home.hidden === false);
-  for (const message of thread?.messages ?? []) list.append(messageNode(message));
+  (thread?.messages ?? []).forEach((message, index) => {
+    const node = messageNode(message);
+    list.append(node);
+    if (opts.staggerMessages) replayEnter(node, "y", Math.min(index * 45, 220));
+  });
   const last = thread?.messages.at(-1);
   if (last?.role === "user") list.append(retryNode());
+  if (!home.hidden) playHomeEnter();
   scrollDown(false);
 }
 
@@ -386,7 +454,7 @@ function buildApiCard(message: Message) {
   body.append(pre);
   const copy = document.createElement("button");
   copy.type = "button";
-  copy.className = "api-copy";
+  copy.className = "api-copy md-ripple";
   copy.innerHTML = icons.copy + "<span>Copiar</span>";
   copy.addEventListener("click", async () => {
     const ok = await copyText(snippets[current]?.() ?? "");
@@ -399,13 +467,14 @@ function buildApiCard(message: Message) {
   for (const key of Object.keys(snippets)) {
     const tab = document.createElement("button");
     tab.type = "button";
-    tab.className = "font-digits";
+    tab.className = "font-digits md-ripple";
     tab.textContent = labels[key]!;
     tab.setAttribute("aria-pressed", String(key === current));
     tab.addEventListener("click", () => {
       current = key;
       for (const b of tabs.querySelectorAll("button")) b.setAttribute("aria-pressed", String(b === tab));
       pre.textContent = snippets[key]?.() ?? "";
+      replayEnter(pre, "x");
     });
     tabs.append(tab);
   }
@@ -470,10 +539,11 @@ function messageNode(message: Message) {
   const replyBtn = document.createElement("button");
   replyBtn.type = "button";
   replyBtn.textContent = "Respuesta";
+  replyBtn.className = "md-ripple";
   replyBtn.setAttribute("aria-pressed", "true");
   const apiBtn = document.createElement("button");
   apiBtn.type = "button";
-  apiBtn.className = "api-btn font-digits";
+  apiBtn.className = "api-btn font-digits md-ripple";
   apiBtn.textContent = "</> API";
   apiBtn.setAttribute("aria-pressed", "false");
   segmented.append(replyBtn, apiBtn);
@@ -490,6 +560,7 @@ function messageNode(message: Message) {
     apiView.hidden = !isApi;
     replyBtn.setAttribute("aria-pressed", String(!isApi));
     apiBtn.setAttribute("aria-pressed", String(isApi));
+    replayEnter(isApi ? apiView : bubble, "x");
   });
   li.append(head, bubble, apiView);
   const receipt = receiptNode(message);
@@ -504,7 +575,7 @@ function retryNode() {
   text.textContent = "Este mensaje no recibió respuesta.";
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "ghost-btn";
+  button.className = "ghost-btn md-ripple";
   button.innerHTML = icons.retry;
   button.append(document.createTextNode("Reintentar"));
   button.addEventListener("click", () => {
@@ -516,7 +587,8 @@ function retryNode() {
 }
 
 function scrollDown(smooth = true) {
-  requestAnimationFrame(() => conversation.scrollTo({ top: conversation.scrollHeight, behavior: smooth ? "smooth" : "auto" }));
+  const behavior = smooth && !prefersReducedMotion() ? "smooth" : "auto";
+  requestAnimationFrame(() => conversation.scrollTo({ top: conversation.scrollHeight, behavior }));
 }
 
 function currentModel(): Model | undefined {
@@ -554,7 +626,9 @@ async function submit(text: string) {
   saveThreads(threads);
   home.hidden = true;
   conversation.dataset.empty = "false";
-  list.append(messageNode(message));
+  const userNode = messageNode(message);
+  list.append(userNode);
+  replayEnter(userNode, "y");
   renderThreadList();
   scrollDown();
   await respond();
@@ -580,8 +654,13 @@ async function respond() {
   bubble.innerHTML = "<i></i><i></i><i></i>";
   const counter = document.createElement("p");
   counter.className = "stream-count font-digits";
-  li.append(head, bubble, counter);
+  const track = document.createElement("div");
+  track.className = "md-linear-track";
+  track.setAttribute("aria-hidden", "true");
+  track.innerHTML = '<div class="md-linear-bar"></div>';
+  li.append(head, track, bubble, counter);
   list.append(li);
+  replayEnter(li, "y");
   scrollDown();
   let text = "";
   try {
@@ -610,6 +689,7 @@ async function respond() {
     setStatus("", "Respondiendo…", "busy");
     const result = await streamChat(model, [{ role: "system", content: SYSTEM_PROMPT }, ...history], (partial) => {
       text = partial;
+      track.remove(); // first chunk: the indeterminate bar has done its job
       bubble.classList.remove("typing");
       bubble.innerHTML = "";
       renderReply(bubble, partial);
@@ -617,7 +697,9 @@ async function respond() {
       const live = costOf(model, estIn, outTok);
       counter.textContent = "~" + (estIn + outTok).toLocaleString("es-MX") + " tok · ~$" + live.toFixed(4) + " MXN";
       if (startBalance !== undefined) {
-        $("balance-pill").textContent = peso(Math.max(0, startBalance - live));
+        cancelBalanceTween?.();
+        cancelBalanceTween = undefined;
+        paintBalance(Math.max(0, startBalance - live));
         $("open-wallet").dataset.live = "true";
       }
       if (nearBottom()) scrollDown(false);
@@ -718,6 +800,7 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
   pendingPayment = card;
   li.append(card.el);
   list.append(li);
+  replayEnter(li, "y");
   scrollDown();
   void refreshBalance();
 }
@@ -741,7 +824,7 @@ function useModel(model: Model) {
 function alternativeButton(model: Model, done: () => void) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "ghost-btn";
+  button.className = "ghost-btn md-ripple";
   button.textContent = "Usar " + model.name;
   button.addEventListener("click", () => {
     done();
@@ -776,6 +859,7 @@ function showGpuWait() {
   pendingPayment = card;
   li.append(card.el);
   list.append(li);
+  replayEnter(li, "y");
   scrollDown();
 }
 
@@ -790,7 +874,7 @@ function setStatus(code: string, detail: string, tone: "ok" | "pay" | "warn" | "
 function modelOption(m: Model) {
   const option = document.createElement("button");
   option.type = "button";
-  option.className = "model-option";
+  option.className = "model-option md-ripple";
   option.setAttribute("role", "option");
   option.setAttribute("aria-selected", String(displayModel().id === m.id));
   option.dataset.model = m.tier;
@@ -968,7 +1052,7 @@ function renderGpuPanel() {
   if (pro && state !== "ready" && displayModel().id !== pro.id) {
     const use = document.createElement("button");
     use.type = "button";
-    use.className = "btn-gold";
+    use.className = "btn-gold md-ripple-dark";
     use.textContent = "Responder con " + pro.name;
     use.addEventListener("click", () => {
       useModel(pro);
@@ -980,7 +1064,7 @@ function renderGpuPanel() {
   if (state === "stuck") {
     const retry = document.createElement("button");
     retry.type = "button";
-    retry.className = "btn-ghost";
+    retry.className = "btn-ghost md-ripple";
     retry.textContent = "Reintentar";
     retry.addEventListener("click", () => void retryGpu(retry));
     actions.append(retry);
@@ -1169,8 +1253,25 @@ form.addEventListener("submit", (event) => {
 });
 
 const depthButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-depth]")];
+const depthPill = document.getElementById("depth-pill");
+function positionDepthPill(animate = true) {
+  if (!depthPill) return;
+  const activeButton = depthButtons.find((b) => Number(b.dataset.depth) === depth) ?? null;
+  positionSlidingPill(depthPill, activeButton, animate && !prefersReducedMotion());
+}
 function paintDepths() {
   for (const b of depthButtons) b.setAttribute("aria-pressed", String(Number(b.dataset.depth) === depth));
+  positionDepthPill();
+}
+/* The pill and the starfield canvas follow <main>'s real width while the side
+ * sheets open/close: instant reposition (no 320ms trailing) during resizes. */
+{
+  const mainEl = document.querySelector<HTMLElement>(".main");
+  if (mainEl && "ResizeObserver" in window) {
+    const pillObserver = new ResizeObserver(() => positionDepthPill(false));
+    pillObserver.observe(mainEl);
+    depthPill?.parentElement && pillObserver.observe(depthPill.parentElement);
+  }
 }
 for (const b of depthButtons) {
   b.addEventListener("click", () => {
@@ -1193,10 +1294,39 @@ function updateEstimate() {
 }
 
 /* ─── Balance and the "Tu saldo" rail ─────────────────────────────────────── */
-function setBalance(value: string) {
+let displayedBalance: number | undefined;
+let cancelBalanceTween: (() => void) | undefined;
+let balancePulseUntil = 0;
+
+function paintBalance(value: number) {
+  displayedBalance = value;
   $("balance-pill").textContent = peso(value);
-  $("open-wallet").dataset.empty = String(Number(value) < 0.01);
+  const heroValue = document.querySelector(".balance-amount-value");
+  if (heroValue) heroValue.textContent = peso(value);
+}
+
+function pulseBalanceHero() {
+  balancePulseUntil = Date.now() + 560;
+  const hero = document.querySelector<HTMLElement>(".balance-amount");
+  if (!hero) return;
+  hero.classList.remove("md-balance-pulse");
+  void hero.offsetWidth;
+  hero.classList.add("md-balance-pulse");
+}
+
+function setBalance(value: string) {
+  const target = Number(value);
+  $("open-wallet").dataset.empty = String(target < 0.01);
   if (snapshot) snapshot = { ...snapshot, balance_mxn: value };
+  const from = displayedBalance;
+  cancelBalanceTween?.();
+  if (from === undefined || !Number.isFinite(target) || from === target) {
+    cancelBalanceTween = undefined;
+    paintBalance(target);
+  } else {
+    cancelBalanceTween = tweenNumber(from, target, 480, paintBalance);
+    pulseBalanceHero();
+  }
   gift?.refreshBalance();
 }
 
@@ -1250,9 +1380,10 @@ function renderWalletMain() {
   label.className = "label";
   label.textContent = "Saldo disponible";
   const amount = document.createElement("p");
-  amount.className = "balance-amount";
+  amount.className = "balance-amount" + (Date.now() < balancePulseUntil ? " md-balance-pulse" : "");
   const amountText = document.createElement("span");
-  amountText.textContent = peso(value);
+  amountText.className = "balance-amount-value";
+  amountText.textContent = peso(displayedBalance ?? value);
   const mxn = document.createElement("span");
   mxn.className = "mxn font-digits";
   mxn.textContent = "MXN";
@@ -1273,17 +1404,17 @@ function renderWalletMain() {
   actions.className = "wallet-actions";
   const rechargeBtn = document.createElement("button");
   rechargeBtn.type = "button";
-  rechargeBtn.className = "btn-gold";
+  rechargeBtn.className = "btn-gold md-ripple-dark";
   rechargeBtn.innerHTML = icons.qr + "<span>Recargar con CoDi</span>";
   rechargeBtn.addEventListener("click", () => openModal("recharge"));
   const voucherBtn = document.createElement("button");
   voucherBtn.type = "button";
-  voucherBtn.className = "btn-ghost";
+  voucherBtn.className = "btn-ghost md-ripple";
   voucherBtn.innerHTML = icons.ticket + "<span>Voucher</span>";
   voucherBtn.addEventListener("click", () => openModal("voucher"));
   const giftBtn = document.createElement("button");
   giftBtn.type = "button";
-  giftBtn.className = "btn-ghost";
+  giftBtn.className = "btn-ghost md-ripple";
   giftBtn.innerHTML = icons.gift + "<span>Regalar</span>";
   giftBtn.addEventListener("click", () => openModal("gift"));
   actions.append(rechargeBtn, voucherBtn, giftBtn);
@@ -1333,7 +1464,7 @@ function renderWalletMain() {
     }
     const saveButton = document.createElement("button");
     saveButton.type = "button";
-    saveButton.className = "btn-ghost";
+    saveButton.className = "btn-ghost md-ripple";
     saveButton.textContent = linked ? "Cambiar correo" : "Guardar con mi correo";
     saveButton.addEventListener("click", () => openModal("email"));
     save.append(saveTitle, saveText, saveButton);
