@@ -26,6 +26,16 @@ const schema = z.object({
   UPSTREAM_SECONDARY_INPUT_USD: decimalSetting.default("1.20"),
   UPSTREAM_SECONDARY_OUTPUT_USD: decimalSetting.default("3.60"),
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(180_000),
+  // Runtime facts injected into the model's system prompt (domain/identity.ts). Free text on
+  // purpose: the right values depend on the deployment (Modal vs AWS EC2), not the binary.
+  INFERENCE_PROVIDER: optionalString,
+  GPU_MODEL: optionalString,
+  // "1" declares the upstream was started with vision enabled (no --language-model-only).
+  UPSTREAM_VISION_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // Server-executed web_search/web_fetch tools (domain/web-tools.ts). On unless "0".
+  WEB_SEARCH_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
+  // Tavily key when set; without it, adapters/web-search.ts falls back to DuckDuckGo HTML.
+  WEB_SEARCH_API_KEY: z.string().trim().min(1).optional(),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
   // Smallest hold per chat request. Lower it to 0.01 only to prove a 0.01 MXN top-up end to end.

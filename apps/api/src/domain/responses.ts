@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Usage } from "@refillmx/shared";
 import type { ChatRequest } from "../ports/services.js";
-import { defaultMaxCompletionTokens } from "./chat.js";
+import { defaultMaxCompletionTokens, isAllowedImageUrl } from "./chat.js";
+import { serverToolDefinitions } from "./web-tools.js";
 
 const inputTextPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input_text"), text: z.string() }).passthrough(),
@@ -107,6 +108,37 @@ function extractText(content: string | Array<{ type: string; text?: unknown; ref
   return parts.join("\n");
 }
 
+type ChatContentPart = NonNullable<Extract<ChatMessage["content"], unknown[]>>[number];
+
+/** Preserves input_image parts as chat image_url parts; plain text stays a string (existing behaviour). */
+function toChatContent(content: ChatMessage["content"] | string | Array<Record<string, unknown>>): ChatMessage["content"] {
+  if (typeof content === "string" || content == null) return content;
+  const parts = (Array.isArray(content) ? content : []) as Array<{ type: string } & Record<string, unknown>>;
+  const imageUrlOf = (part: Record<string, unknown>): string | undefined => {
+    if (part.type === "input_image") {
+      const raw = part.image_url;
+      const url = typeof raw === "string" ? raw : (raw && typeof raw === "object" ? (raw as { url?: unknown }).url : part.url);
+      return typeof url === "string" && isAllowedImageUrl(url) ? url : undefined;
+    }
+    if (part.type === "image_url") {
+      const raw = part.image_url as { url?: unknown } | string | undefined;
+      const url = typeof raw === "string" ? raw : raw?.url;
+      return typeof url === "string" && isAllowedImageUrl(url) ? url : undefined;
+    }
+    return undefined;
+  };
+  if (!parts.some((part) => imageUrlOf(part))) return extractText(parts as never);
+  const converted: ChatContentPart[] = [];
+  for (const part of parts) {
+    const url = imageUrlOf(part);
+    if (url) converted.push({ type: "image_url", image_url: { url } });
+    else if ((part.type === "input_text" || part.type === "output_text" || part.type === "text") && typeof part.text === "string") {
+      converted.push({ type: "text", text: part.text });
+    }
+  }
+  return converted.length ? converted : extractText(parts as never);
+}
+
 function translateToolChoice(
   choice: ResponsesRequest["tool_choice"],
   hasTools: boolean,
@@ -156,7 +188,7 @@ export function toChatRequest(request: ResponsesRequest): ChatRequest {
       }
       messages.push({
         role: item.role,
-        content: extractText(item.content),
+        content: toChatContent(item.content as never),
       });
     }
     pairToolCalls(messages);
@@ -164,6 +196,13 @@ export function toChatRequest(request: ResponsesRequest): ChatRequest {
 
   const tools: ChatTool[] = [];
   for (const tool of request.tools ?? []) {
+    if (tool.type === "web_search") {
+      // Hosted web search (OpenAI semantics: the server runs it) maps to the gateway-executed tools.
+      for (const def of serverToolDefinitions) {
+        if (!tools.some((t) => t.function.name === def.function.name)) tools.push(def);
+      }
+      continue;
+    }
     if (tool.type !== "function") continue;
     const fn = tool as z.infer<typeof functionTool>;
     tools.push({

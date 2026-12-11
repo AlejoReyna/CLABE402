@@ -6,6 +6,7 @@ import { PostgresStore } from "./adapters/postgres.js";
 import { PeyHttp } from "./adapters/pey.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
+import { HttpWebSearch } from "./adapters/web-search.js";
 import { Ec2GpuWaker, WakingProvider } from "./adapters/gpu-waker.js";
 import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
@@ -46,10 +47,23 @@ const models = catalog(settings.fx, settings.markup, {
   } : {}),
 });
 const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
+// Runtime facts the model will state about itself: explicit env wins; otherwise the known
+// deployments of this repo (AWS g6e L40S / Modal L40S) are inferred, and anything else is
+// honestly reported as unconfigured instead of guessed.
+const inferredProvider = settings.INFERENCE_PROVIDER
+  ?? (settings.GPU_INSTANCE_ID ? "AWS EC2" : /modal\.run$/.test(new URL(settings.UPSTREAM_LLM_BASE_URL).hostname) ? "Modal" : undefined);
+const runtime = {
+  provider: inferredProvider,
+  gpu: settings.GPU_MODEL ?? (inferredProvider ? "NVIDIA L40S 48 GB" : undefined),
+  region: settings.GPU_AWS_REGION ?? (settings.GPU_INSTANCE_ID ? process.env.AWS_REGION ?? "us-east-2" : undefined),
+  visionEnabled: settings.UPSTREAM_VISION_ENABLED,
+  searchEnabled: settings.WEB_SEARCH_ENABLED,
+};
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
   return charges.create(account, { method: "qr", amount_mxn: settings.ALLOW_TEST_CENT ? 0.01 : 20 });
-}, settings.fx, settings.markup, settings.minReservation);
+}, settings.fx, settings.markup, settings.minReservation, runtime,
+settings.WEB_SEARCH_ENABLED ? new HttpWebSearch({ apiKey: settings.WEB_SEARCH_API_KEY }) : undefined);
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(
