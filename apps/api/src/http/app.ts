@@ -165,7 +165,6 @@ export function createApp({
     (c.req.path.endsWith("/chat/completions") || c.req.path.endsWith("/responses") || c.req.path.endsWith("/messages")
       ? chatBody : smallBody)(c, next));
   app.onError((_error, c) => {
-    if (process.env.DEBUG_ERRORS) console.error(_error);
     console.error("Error interno", c.req.method, c.req.routePath);
     return apiError(500, "internal_error", "El servicio no pudo completar la solicitud.");
   });
