@@ -8,6 +8,22 @@ const decimalSetting = z.string().regex(/^\d{1,4}(\.\d{1,6})?$/).refine((v) => N
 const optionalString = z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
   z.string().trim().min(1).optional());
 
+const extraModelSchema = z.object({
+  id: z.string().trim().regex(/^[\w.:-]{1,64}$/),
+  label: z.string().trim().min(1).max(80).optional(),
+  upstream: z.string().trim().min(1),
+  baseUrl: https,
+  apiKey: z.string().trim().min(1),
+  inputUsd: decimalSetting.default("0.40"),
+  outputUsd: decimalSetting.default("1.20"),
+  vision: z.boolean().default(false),
+  /** Context the vLLM was started with (--max-model-len). Longer requests go to the primary model. */
+  maxContext: z.number().int().min(1024).max(10_000_000).optional(),
+  provider: z.string().trim().min(1).max(60).optional(),
+  gpu: z.string().trim().min(1).max(60).optional(),
+  region: z.string().trim().min(1).max(40).optional(),
+});
+
 const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   DATABASE_URL: z.string().url().refine((value) => /^postgres(ql)?:\/\//.test(value)),
@@ -40,6 +56,12 @@ const schema = z.object({
   // replays it as SSE: a switch to flip if a provider's native stream breaks again.
   UPSTREAM_SECONDARY_STREAM: z.enum(["emulate", "native"]).default("native"),
   UPSTREAM_SECONDARY_VISION: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // More catalog models, each on its own OpenAI-compatible vLLM (e.g. Google Cloud Run). JSON array; see
+  // extraModelSchema. Each gets its own client, is woken by /v1/warmup and can cap its context.
+  UPSTREAM_EXTRA_MODELS: z.preprocess((value) => {
+    if (typeof value !== "string" || value.trim() === "") return [];
+    try { return JSON.parse(value); } catch { return value; }
+  }, z.array(extraModelSchema).max(8)),
   // Judging lane: comma-separated voucher campaigns whose accounts skip the public limits (e.g. "jurado").
   PRIORITY_CAMPAIGNS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(z.string().regex(/^[\w-]{1,40}$/))),

@@ -20,7 +20,7 @@ import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { createResponsesInput, toChatRequest } from "../domain/responses.js";
 import { createMessagesInput, messagesToChat, toAnthropicError } from "../domain/messages.js";
-import { modelRoutingStrategy } from "../domain/model-routing.js";
+import { fitsContext, modelRoutingStrategy } from "../domain/model-routing.js";
 import { redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
 import { createAdminRouter } from "./admin.js";
@@ -345,14 +345,20 @@ export function createApp({
     await store.updateRouting(account, input.data.routing_mode);
     return c.json(input.data);
   });
-  async function prepareInference(c: Context, account: string, request: Pick<ChatRequest, "model" | "messages">) {
+  async function prepareInference(c: Context, account: string, request: Pick<ChatRequest, "model" | "messages"> & Partial<ChatRequest>) {
     const mode = await store.routingMode(account);
     const primary = models[0]!;
     const secondary = models[1];
     const strategy = modelRoutingStrategy(mode, primary.public.id, secondary?.public.id);
     const selected = strategy.select(request);
-    const model = models.find((m) => m.public.id === selected);
+    let model = models.find((m) => m.public.id === selected);
     if (!model) return { error: apiError(404, "model_not_found", "El modelo no existe en este catálogo.") };
+    // A model served with a short context (e.g. Nemotron at 64k) hands long requests to the primary model,
+    // which reads them, instead of failing in vLLM. The response's "model" field names the one that answered.
+    if (model !== primary && !fitsContext(request, model.maxContext)) {
+      console.log("Contexto largo para", model.public.id, "→", primary.public.id);
+      model = primary;
+    }
     const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
     if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
     const fallbackModel = mode === "auto_saver" && secondary && selected === secondary.public.id
