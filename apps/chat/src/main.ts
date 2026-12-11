@@ -58,8 +58,8 @@ let allowCent = false;
 let gift: GiftCheckoutController | undefined;
 let pendingPayment: { stop(): void } | undefined;
 let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
-/** Model picked in the header selector: Qwen3.6 on our GPU ("normal") or the always-on second model ("pro"). */
-let selectedTier: Model["tier"] = localStorage.getItem(PRO_STORE) ? "pro" : "normal";
+/** Model picked in the header selector, by id ("1" = the always-on model, from older versions of the chat). */
+let selectedId = localStorage.getItem(PRO_STORE) ?? "";
 /** Last GPU status from /v1/gpu/status, and when it arrived (to count elapsed time without trusting the local clock). */
 let gpu: { status: GpuStatus; receivedAt: number } | undefined;
 /** Downscaled image data URLs waiting in the composer (max 4 per message). */
@@ -592,14 +592,15 @@ function scrollDown(smooth = true) {
 }
 
 function currentModel(): Model | undefined {
-  return (selectedTier === "pro" ? catalog.find((m) => m.tier === "pro") : undefined) ?? catalog[0];
+  return catalog.find((m) => m.id === selectedId)
+    ?? (selectedId === "1" ? catalog.find((m) => m.tier === "pro") : undefined) ?? catalog[0];
 }
 
 function updateModelPill() {
   const m = displayModel();
   $("model-name").textContent = m.name;
   modelButton.title = "Modelo: " + m.id + (catalog.length > 1 ? " · toca para cambiar" : "");
-  $("model-dot").dataset.gpu = m.tier === "pro" ? "ready" : gpu?.status.state ?? "unknown";
+  $("model-dot").dataset.gpu = m.tier === "pro" ? "ready" : m.tier === "extra" ? "unknown" : gpu?.status.state ?? "unknown";
   const rates = $("model-rates");
   rates.hidden = false;
   rates.textContent = `$${m.input.toFixed(2)} / $${m.output.toFixed(2)} MXN · 1M tok`;
@@ -814,8 +815,8 @@ function alternativeModel(): Model | undefined {
 }
 
 function useModel(model: Model) {
-  selectedTier = model.tier;
-  localStorage.setItem(PRO_STORE, model.tier === "pro" ? "1" : "");
+  selectedId = model.id;
+  localStorage.setItem(PRO_STORE, model.tier === "normal" ? "" : model.id);
   updateModelPill();
   updateEstimate();
   renderWalletMain();
@@ -879,7 +880,7 @@ function modelOption(m: Model) {
   option.setAttribute("aria-selected", String(displayModel().id === m.id));
   option.dataset.model = m.tier;
   const ownGpu = m.tier === "normal";
-  const state = ownGpu ? gpu?.status.state ?? "unknown" : "ready";
+  const state = ownGpu ? gpu?.status.state ?? "unknown" : m.tier === "extra" ? "unknown" : "ready";
   const perMessage = costOf(m, 500, Math.min(depth, m.maxOutput));
   const head = document.createElement("span");
   head.className = "model-option-head";
@@ -894,7 +895,9 @@ function modelOption(m: Model) {
   where.className = "model-option-where";
   where.textContent = ownGpu
     ? "GPU propia en AWS · " + gpuWords(state)
-    : "Respaldo siempre listo · Amazon Bedrock · solo texto";
+    : m.tier === "extra"
+      ? "GPU propia en " + (m.servedOn ?? "Google Cloud") + " · arranca al usarla" + (m.textOnly ? " · solo texto" : "")
+      : "Respaldo siempre listo · " + (m.servedOn ?? "Amazon Bedrock") + " · solo texto";
   option.append(head, where);
   option.addEventListener("click", () => {
     useModel(m);
@@ -973,7 +976,7 @@ function paintGpuPill() {
   gpuPill.dataset.state = state;
   $("gpu-label").textContent = "GPU " + gpuWords(state);
   gpuPill.title = "GPU " + gpuWords(state) + " · toca para ver el detalle";
-  $("model-dot").dataset.gpu = displayModel().tier === "pro" ? "ready" : state;
+  $("model-dot").dataset.gpu = displayModel().tier === "pro" ? "ready" : displayModel().tier === "extra" ? "unknown" : state;
   if (gpuPanel.hidden) return;
   // Same state: only the clock and the bar move, so a focused button in the panel keeps its focus.
   if (gpuPanel.dataset.state !== state) return renderGpuPanel();

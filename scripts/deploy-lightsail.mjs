@@ -8,7 +8,7 @@ const defaultModelId = "Qwen/Qwen3.6-35B-A3B-FP8";
 const [region, image] = process.argv.slice(2);
 const secretNames = ["PEY_API_KEY", "PEY_WEBHOOK_SECRET", "DATABASE_URL", "UPSTREAM_LLM_API_KEY"];
 // Optional secrets are passed through when set, and kept out of the aws CLI environment like the required ones.
-const optionalSecretNames = ["ADMIN_TOKEN", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY"];
+const optionalSecretNames = ["ADMIN_TOKEN", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY", "UPSTREAM_EXTRA_MODELS"];
 
 function aws(args) {
   const env = { ...process.env, AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off" };
