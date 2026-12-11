@@ -35,11 +35,17 @@ const providerChoice = z.object({
     })).nullish(),
   }).passthrough(),
 }).passthrough();
+// Lenient on purpose: OpenAI-compatible services differ (Bedrock bedrock-mantle, vLLM). A chunk with no
+// choices, a null model or a usage block in another shape is still read; a usage that does not parse is
+// ignored here and the settlement falls back to the delivered-characters estimate.
 const streamChunk = z.object({
-  model: z.string().optional(),
-  usage: usageSchema.nullish(),
-  choices: z.array(z.unknown()),
-}).passthrough();
+  model: z.string().nullish(),
+  usage: z.unknown().optional(),
+  choices: z.array(z.unknown()).nullish(),
+}).passthrough().transform((chunk) => {
+  const usage = usageSchema.safeParse(chunk.usage);
+  return { ...chunk, choices: chunk.choices ?? [], usage: usage.success ? usage.data : undefined };
+});
 const streamChoice = z.object({
   delta: z.object({
     content: z.string().nullish(),
@@ -119,6 +125,27 @@ async function settleStreamUsage(params: {
     console.error("No se pudo finalizar la reserva de streaming");
   }
   return { usage, settled };
+}
+
+/** One log line with why an upstream stream broke (a provider error frame, bad JSON, a reset). No request content. */
+function logStreamInterruption(model: string, error: unknown) {
+  const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+  console.error("Stream del proveedor interrumpido", JSON.stringify({ model, reason: reason.slice(0, 300) }));
+}
+
+/** A provider error sent inside a 200 stream ({"error": {...}}) becomes an interruption with its own code and message. */
+function upstreamStreamError(data: unknown): Error | undefined {
+  if (!data || typeof data !== "object" || !("error" in data)) return undefined;
+  const error = (data as { error: unknown }).error;
+  const detail = error && typeof error === "object" ? error as Record<string, unknown> : { message: String(error) };
+  return new Error(`El proveedor mandó un error en el stream: ${String(detail.code ?? detail.type ?? "")} ${String(detail.message ?? "")}`.trim());
+}
+
+function parseStreamChunk(data: string) {
+  const parsed: unknown = JSON.parse(data);
+  const failure = upstreamStreamError(parsed);
+  if (failure) throw failure;
+  return streamChunk.parse(parsed);
 }
 
 export class ChatGateway {
@@ -407,7 +434,7 @@ export class ChatGateway {
               done = true;
               break;
             }
-            const chunk = streamChunk.parse(JSON.parse(frame.data));
+            const chunk = parseStreamChunk(frame.data);
             if (chunk.usage) {
               usage = chunk.usage;
               // The provider's final usage is forwarded only after the debit commits.
@@ -430,6 +457,7 @@ export class ChatGateway {
           if (!done && !disconnected && finished && usage) done = true;
         } catch (error) {
           interruption = error;
+          logStreamInterruption(model, error);
         }
 
         const settlement = await settleStreamUsage({
@@ -558,7 +586,7 @@ export class ChatGateway {
                 done = true;
                 break;
               }
-              const chunk = streamChunk.parse(JSON.parse(frame.data));
+              const chunk = parseStreamChunk(frame.data);
               if (chunk.usage) {
                 usage = chunk.usage;
                 if (chunk.choices.length === 0) continue;
@@ -637,6 +665,7 @@ export class ChatGateway {
             }
           } catch (error) {
             interruption = error;
+            logStreamInterruption(model, error);
           }
         }
 
@@ -756,7 +785,7 @@ export class ChatGateway {
                 done = true;
                 break;
               }
-              const chunk = streamChunk.parse(JSON.parse(frame.data));
+              const chunk = parseStreamChunk(frame.data);
               if (chunk.usage) usage = chunk.usage;
               for (const choice of chunk.choices) {
                 const reason = (choice as { finish_reason?: string | null }).finish_reason;
@@ -805,6 +834,7 @@ export class ChatGateway {
             }
           } catch (error) {
             interruption = error;
+            logStreamInterruption(model, error);
           }
         }
 

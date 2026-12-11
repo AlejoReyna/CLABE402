@@ -11,6 +11,13 @@ export type UpstreamOptions = {
    * services that are not vLLM, such as Amazon Bedrock, which may reject unknown fields.
    */
   vllmExtras?: boolean;
+  /**
+   * Answer `stream: true` with one non-streaming upstream call replayed as OpenAI SSE chunks
+   * (content, tool calls, finish_reason, then a usage-only chunk). For services whose native stream
+   * the gateway cannot read reliably, such as Amazon Bedrock bedrock-mantle: billing then always
+   * comes from the provider's own usage. The client sees the answer at once instead of token by token.
+   */
+  emulateStream?: boolean;
 };
 
 export class UpstreamHttp implements LlmProvider {
@@ -21,7 +28,16 @@ export class UpstreamHttp implements LlmProvider {
     private readonly options: UpstreamOptions = {},
   ) {}
 
-  complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
+  async complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
+    if (request.stream && this.options.emulateStream) {
+      const response = await this.send({ ...request, stream: false, stream_options: undefined }, upstreamModel, maxTokens, signal);
+      if (!response.ok) return response;
+      return replayAsStream(await response.json() as Record<string, unknown>, upstreamModel);
+    }
+    return this.send(request, upstreamModel, maxTokens, signal);
+  }
+
+  private send(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
     const {
       max_completion_tokens: _maxCompletion, max_tokens: _maxTokens, stream_options: _options,
       reasoning_effort: effort, prompt_cache_key: _cacheKey, ...forward
@@ -58,4 +74,32 @@ export class UpstreamHttp implements LlmProvider {
       return false;
     }
   }
+}
+
+type ReplyChoice = { index?: number; message?: Record<string, unknown>; finish_reason?: string | null };
+
+/** One chat.completion replayed as the chat.completion.chunk frames a native stream would have sent. */
+export function replayAsStream(reply: Record<string, unknown>, upstreamModel: string): Response {
+  const base = {
+    id: typeof reply.id === "string" ? reply.id : "chatcmpl-replay",
+    object: "chat.completion.chunk",
+    created: typeof reply.created === "number" ? reply.created : Math.floor(Date.now() / 1000),
+    model: typeof reply.model === "string" ? reply.model : upstreamModel,
+  };
+  const choices = Array.isArray(reply.choices) ? reply.choices as ReplyChoice[] : [];
+  const frames: unknown[] = [];
+  for (const [position, choice] of choices.entries()) {
+    const index = choice.index ?? position;
+    const { role: _role, tool_calls: calls, ...message } = choice.message ?? {};
+    const delta: Record<string, unknown> = { role: "assistant" };
+    for (const [key, value] of Object.entries(message)) if (value !== null && value !== undefined) delta[key] = value;
+    if (Array.isArray(calls) && calls.length) {
+      delta.tool_calls = calls.map((call: Record<string, unknown>, i: number) => ({ index: i, ...call }));
+    }
+    frames.push({ ...base, choices: [{ index, delta, finish_reason: null }] });
+    frames.push({ ...base, choices: [{ index, delta: {}, finish_reason: choice.finish_reason ?? "stop" }] });
+  }
+  if (reply.usage) frames.push({ ...base, choices: [], usage: reply.usage });
+  const text = frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n";
+  return new Response(text, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
 }
