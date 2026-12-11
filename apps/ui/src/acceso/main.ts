@@ -213,7 +213,6 @@ function idleStep(method: Codi) {
     return;
   }
   setStage("push", "idle", `
-    <label for="push-phone" class="block text-[13px] font-medium text-[#e4e4e7]">Tu celular (10 dígitos)</label>
     ${phoneInput("push-phone", "push-form")}
     <p id="push-error" class="text-[12px] text-[#71717a] leading-relaxed" role="status" aria-live="polite">Uno por celular.</p>`,
     `<form id="push-form" class="w-full" novalidate>${primaryButton('type="submit" id="push-go"', "Enviar cobro de $0.01")}</form>`);
