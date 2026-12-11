@@ -229,5 +229,12 @@ export function createAdminRouter(deps: AdminDeps) {
     return c.json({ status: warmup.status, model: deps.primaryModelId, checked_at: warmup.checked_at }, 202);
   });
 
+  // Errores de la API agrupados (tabla request_errors, sin texto ni cuentas). ?hours=24 por defecto, máximo 30 días.
+  app.get("/errors", async (c) => {
+    const hours = Math.min(720, Math.max(1, Number(c.req.query("hours") ?? 24) || 24));
+    const rows = await store.adminErrorSummary(hours);
+    return c.json({ hours, total: rows.reduce((sum, row) => sum + row.count, 0), rows });
+  });
+
   return app;
 }

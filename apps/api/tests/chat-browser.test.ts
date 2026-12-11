@@ -85,7 +85,9 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       // 1. Clean chat: greeting, four task cards, balance pill.
       assert.equal(await page.locator("[data-task]").count(), 4);
       assert.equal(await page.textContent("#balance-pill"), "$0.00");
-      await page.waitForSelector("#model-pro:not([hidden])");
+      await page.waitForSelector("#model-button[data-ready=true]");
+      assert.equal(await page.title(), "CLABE402 · Chat");
+      assert.ok(await page.isVisible(".home-logo"));
       const pinned = await page.evaluate(() => ({ threads: document.getElementById("app")!.dataset.threads, wallet: document.getElementById("app")!.dataset.wallet }));
       assert.deepEqual(pinned, width >= 1180 ? { threads: "pinned", wallet: "pinned" } : { threads: "closed", wallet: "closed" });
       await shot(page, tag + "-1-chat-limpio");

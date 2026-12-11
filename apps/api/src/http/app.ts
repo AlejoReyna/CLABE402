@@ -31,6 +31,7 @@ import type { catalog } from "../domain/catalog.js";
 
 type Model = ReturnType<typeof catalog>[number];
 import type { ChatRequest } from "../ports/services.js";
+import type { GpuStatus } from "../domain/gpu-status.js";
 
 type Deps = {
   store: PostgresStore;
@@ -41,6 +42,8 @@ type Deps = {
   giftVouchers?: GiftVouchers;
   models: ReturnType<typeof catalog>;
   warmup?: () => Promise<boolean>;
+  /** Estado público de la GPU propia (apagada, arrancando, atorada…). Nunca la prende ni cobra. */
+  gpuStatus?: () => Promise<GpuStatus>;
   maxCompletionTokens?: number;
   publicOrigin?: string;
   /** Extra browser origins allowed by CORS on /v1/*, e.g. the static voucher terminal. */
@@ -73,6 +76,11 @@ const chargeId = z.string().uuid();
 const cursorSchema = z.string().regex(/^\d{1,19}$/).refine((v) => BigInt(v) <= 9_223_372_036_854_775_807n);
 const limit = apiError.bind(null, 429, "rate_limit", "Demasiadas solicitudes. Intenta en un momento.");
 
+/** Ruta sin identificadores (ids, handles, llaves): solo los segmentos fijos, para la tabla de errores. */
+function errorRoute(path: string) {
+  return path.split("/").map((part) => (part === "" || /^v\d$/.test(part) || /^[a-z_]{1,30}$/.test(part) ? part : ":id")).join("/");
+}
+
 function clientIp(c: Context) {
   const ip = c.req.header("X-Forwarded-For")?.split(",").map((value) => value.trim()).find((value) => isIP(value));
   return ip ? createHash("sha256").update(ip).digest("hex").slice(0, 16) : "unknown";
@@ -81,7 +89,7 @@ function clientIp(c: Context) {
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOrigins = [], minChatReserveMxn,
-  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120,
+  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -98,6 +106,24 @@ export function createApp({
     await next();
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
+  });
+  // Registra cada respuesta de error de /v1/* (sin texto, cuenta ni IP) para ver qué falla en /admin.
+  // Tope en memoria para que un barrido de bots no llene la tabla.
+  let errorWindow = { minute: 0, count: 0 };
+  app.use("/v1/*", async (c, next) => {
+    await next();
+    const status = c.res.status;
+    if (status < 400 || c.req.path.startsWith("/v1/admin") || c.req.path === "/v1/gpu/status") return;
+    const minute = Math.floor(Date.now() / 60_000);
+    if (errorWindow.minute !== minute) errorWindow = { minute, count: 0 };
+    if (++errorWindow.count > 300) return;
+    const route = c.req.method + " " + errorRoute(c.req.path);
+    const response = c.res.clone();
+    void (async () => {
+      const body = await response.json().catch(() => null) as { error?: { code?: unknown } } | null;
+      const code = typeof body?.error?.code === "string" ? body.error.code : undefined;
+      await store.recordError({ route, status, ...(code ? { code } : {}) });
+    })().catch(() => undefined);
   });
   app.use("/v1/*", cors({
     origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin,
@@ -138,6 +164,16 @@ export function createApp({
     } catch {
       return c.json({ status: "unavailable" }, 503);
     }
+  });
+  // Estado de la GPU para el chat: público, sin cuenta, no la prende y no cobra. Tope por red.
+  app.get("/v1/gpu/status", async (c) => {
+    if (!await store.rate("gpu-status:ip:" + clientIp(c), 30, 60)) return limit();
+    c.header("Cache-Control", "no-store");
+    if (!gpuStatus) {
+      const now = new Date().toISOString();
+      return c.json({ state: "ready", since: null, normal_seconds: 0, checked_at: now } satisfies GpuStatus);
+    }
+    return c.json(await gpuStatus());
   });
   app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent }));
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
