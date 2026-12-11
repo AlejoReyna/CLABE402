@@ -15,6 +15,7 @@ before(async () => {
     earlyAccessPerIpDaily: 50,
   });
   env.store.promo = { ...env.store.promo, priorityCampaigns: ["jurado-ea"] };
+  await env.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'early:%'");
 });
 after(async () => { await env.close(); });
 
