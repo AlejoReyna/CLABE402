@@ -15,7 +15,7 @@ type AccountState = {
   method: Method | null; expires_at: string | null; expired: boolean; balance_mxn: string; bonus_mxn: string | null;
   charge: Charge | null;
 };
-type Status = { codi_open: boolean; bonus_mxn: string; price_mxn: string; access_hours: number; account: AccountState | null };
+type Status = { codi_open: boolean; slots_taken?: Record<Method, boolean>; bonus_mxn: string; price_mxn: string; access_hours: number; account: AccountState | null };
 
 const icons: Record<string, string> = {}; // sin íconos por ahora; hydrateIcons queda para los que vuelvan
 const KEY = "rfl.k";
@@ -129,13 +129,16 @@ const bonusText = () => pesos(status?.bonus_mxn ?? 20);
 function renderRedeemed() {
   const account = status?.account;
   const used = account?.method ?? null;
+  const taken = status?.slots_taken;
   cards().forEach((card, index) => {
     const method = card.dataset.card as Method;
-    const redeemed = Boolean(used);
+    // Redimida si este navegador ya tiene su acceso, o si alguien más ya se llevó el cupo de esta tarjeta.
+    const redeemed = Boolean(used) || Boolean(taken?.[method]);
     const label = $(".redeemed-label", card);
     if (redeemed) {
       const mine = method === used;
-      const sub = !mine ? "Ya tienes acceso anticipado"
+      const sub = !used ? "Alguien más lo redimió primero"
+        : !mine ? "Ya tienes acceso anticipado"
         : account!.expired ? "Tu acceso de 24 h terminó"
         : `Saldo ${pesos(account!.balance_mxn)} · ${account!.expires_at ? hoursLeft(account!.expires_at) : "sin vencimiento"}`;
       label.innerHTML = `<span class="text-[22px] sm:text-[24px] font-medium tracking-[-0.02em] text-white">Redimido</span>
@@ -151,6 +154,10 @@ function renderRedeemed() {
     if (reduceMotion) apply(); else setTimeout(apply, index * 75);
   });
   if (used) { clearTimeout(pollTimer); selectTab(used, false); }
+  else if (taken?.[activeTab]) {
+    const open = (["voucher", "qr", "push"] as const).find((m) => !taken[m]);
+    if (open) selectTab(open, false);
+  }
   if (status) {
     document.querySelectorAll("[data-bonus]").forEach((el) => { el.textContent = pesos(status!.bonus_mxn) + " MXN"; });
     // Cupo del bono por CoDi: si se acabó, las dos tarjetas CoDi lo dicen en su propio espacio.
@@ -288,7 +295,7 @@ function expiredStep(method: Codi) {
 function noBonusStep(method: Codi) {
   activeCharge = null;
   setStage(method, "nobonus", `${title("Pago recibido")}
-    ${note("El cupo de vouchers de hoy se terminó o ese celular ya tenía uno. El centavo queda en tu saldo.")}`);
+    ${note("Alguien más se llevó este acceso primero o ese celular ya tenía uno. El centavo queda en tu saldo.")}`);
 }
 
 async function startCodi(method: Codi, phone?: string) {
@@ -311,6 +318,7 @@ async function startCodi(method: Codi, phone?: string) {
     waitStep(result.charge, phone);
   } catch (error) {
     errorStep(method, (error as Error).message);
+    if ((error as Error & { code?: string }).code === "promo_slot_taken") void refreshStatus();
   }
 }
 
@@ -416,6 +424,7 @@ inlineBox.addEventListener("submit", async (event) => {
     inlineHint.className = hintClass + "text-[#4ade80] font-digits";
     await refreshStatus();
   } catch (error) {
+    if ((error as Error & { code?: string }).code === "promo_slot_taken") void refreshStatus();
     inlineHint.textContent = (error as Error).message;
     inlineHint.className = hintClass + "text-[#f87171]";
     inlineSubmit.disabled = false;

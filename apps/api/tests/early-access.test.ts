@@ -57,7 +57,7 @@ async function status(key?: string, cookie?: string) {
     headers: { ...(key ? { Authorization: "Bearer " + key } : {}), ...(cookie ? { Cookie: cookie } : {}) },
   });
   return await response.json() as {
-    codi_open: boolean; bonus_mxn: string;
+    codi_open: boolean; bonus_mxn: string; slots_taken: Record<"voucher" | "qr" | "push", boolean>;
     account: null | { method: string | null; expires_at: string | null; expired: boolean; balance_mxn: string;
       bonus_mxn: string | null; charge: { status: string; method: string } | null };
   };
@@ -244,4 +244,36 @@ test("device cookie from a paid $0.01 QR blocks a later voucher on that browser"
   assert.equal((await startCodi({ method: "qr", phone_mx: phone() }, undefined, cookie)).status, 201);
   assert.equal((await env.postWebhook(JSON.stringify(await env.makeCharge(charge)))).status, 200);
   assert.equal((await redeem(await voucher(), cookie)).status, 409);
+});
+
+test("EARLY_ACCESS_SLOTS=1: one redemption per card in total; then the card is gone for everyone", async () => {
+  const saved = env.store.promo;
+  await env.store.pool.query("DELETE FROM early_access_slots");
+  env.store.promo = { ...saved, slotsPerMethod: 1 };
+  try {
+    assert.deepEqual((await status()).slots_taken, { voucher: false, qr: false, push: false });
+    assert.equal((await redeem(await voucher())).status, 201);
+    const late = await redeem(await voucher());
+    assert.equal(late.status, 410);
+    assert.equal((await late.json() as Err).error.code, "promo_slot_taken");
+    // Judges still get in.
+    assert.equal((await redeem(await voucher("jurado-ea"))).status, 201);
+
+    // Two people start a QR; the first payment takes the card, the second keeps its cent without bonus.
+    const a = await (await startCodi({ method: "qr", phone_mx: phone() })).json() as { api_key: string; charge: never };
+    const b = await (await startCodi({ method: "qr", phone_mx: phone() })).json() as { api_key: string; charge: never };
+    assert.equal((await env.postWebhook(JSON.stringify(await env.makeCharge(a.charge)))).status, 200);
+    assert.equal((await env.postWebhook(JSON.stringify(await env.makeCharge(b.charge)))).status, 200);
+    assert.equal((await status(a.api_key)).account?.method, "qr");
+    assert.equal((await status(b.api_key)).account?.method, null);
+    const closed = await startCodi({ method: "qr", phone_mx: phone() });
+    assert.equal(closed.status, 410);
+
+    const push = await (await startCodi({ method: "push", phone_mx: phone() })).json() as { charge: never };
+    assert.equal((await env.postWebhook(JSON.stringify(await env.makeCharge(push.charge)))).status, 200);
+    assert.deepEqual((await status()).slots_taken, { voucher: true, qr: true, push: true });
+  } finally {
+    env.store.promo = saved;
+    await env.store.pool.query("DELETE FROM early_access_slots");
+  }
 });

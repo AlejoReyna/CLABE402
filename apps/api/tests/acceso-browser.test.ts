@@ -22,6 +22,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
     t.after(f.close);
     // The shared test database keeps rate-limit buckets between runs; start this run with a fresh hourly budget.
     await f.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'early:%'");
+    await f.store.pool.query("DELETE FROM early_access_slots");
     const shots = process.env.ACCESO_SHOTS;
     if (shots) await mkdir(shots, { recursive: true });
     const browser = await chromium.launch({ executablePath: process.env.TEST_BROWSER === "chromium" ? undefined : process.env.TEST_BROWSER });
@@ -135,6 +136,23 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       await shot(pushPage, `${width}-6-push-esperando`);
       await pushContext.close();
     }
+
+    // Con un cupo por tarjeta: el voucher y el QR ya se los llevaron otros; esas tarjetas se ven "Redimido" para
+    // cualquiera y en celular la pestaña salta a la que sigue libre (push).
+    f.store.promo = { ...f.store.promo, slotsPerMethod: 1 };
+    for (const [width, height] of [[1280, 820], [375, 812]] as const) {
+      const late = await open(width, height);
+      const latePage = await late.newPage();
+      await latePage.goto(ORIGIN + "/");
+      await latePage.locator('[data-card="qr"].is-redeemed').waitFor({ state: "attached" });
+      assert.match(await latePage.locator('[data-card="voucher"] .redeemed-label').innerText(), /Redimido[\s\S]*Alguien más/);
+      assert.equal(await latePage.locator('[data-card="push"].is-redeemed').count(), 0);
+      if (width < 640) assert.equal(await latePage.locator('[data-tab="push"]').getAttribute("aria-selected"), "true");
+      await latePage.waitForTimeout(400);
+      await shot(latePage, `${width}-7-cupos-tomados`);
+      await late.close();
+    }
+    f.store.promo = { ...f.store.promo, slotsPerMethod: 0 };
 
     // Logo animado: tres momentos del ciclo de 2 s (Sor Juana, Arco, ajolote).
     const motion = await open(1280, 820, true);

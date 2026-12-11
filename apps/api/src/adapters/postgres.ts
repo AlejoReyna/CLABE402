@@ -13,7 +13,7 @@ import type {
 } from "../domain/admin.js";
 import { decimal } from "../domain/money.js";
 import { defaultPromoPolicy, UNLOCK_TOPUP_MICROS } from "../domain/promo.js";
-import type { PromoPolicy, TrialInfo } from "../domain/promo.js";
+import type { PromoPolicy, SlotMethod, TrialInfo } from "../domain/promo.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -97,6 +97,25 @@ async function promoRoom(tx: Tx, policy: PromoPolicy, amount: bigint) {
       COALESCE(sum(amount_micros), 0) AS total FROM promo_credits`);
   return BigInt(row?.day ?? 0) + amount <= policy.budgetDayMicros
     && BigInt(row?.total ?? 0) + amount <= policy.budgetTotalMicros;
+}
+
+/** Takes one of the card's total slots (serialized with the promo lock). False when the card is already gone. */
+async function slotFree(tx: Tx, policy: PromoPolicy, method: SlotMethod) {
+  if (policy.slotsPerMethod <= 0) return true;
+  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('promo-budget'))`);
+  const { rows: [row] } = await tx.execute<{ n: string }>(sql`
+    SELECT count(*) AS n FROM early_access_slots WHERE method = ${method}`);
+  return Number(row?.n ?? 0) < policy.slotsPerMethod;
+}
+async function recordSlot(tx: Tx, method: SlotMethod, account: string) {
+  await tx.execute(sql`INSERT INTO early_access_slots (method, account_id) VALUES (${method}, ${account})
+    ON CONFLICT (account_id) DO NOTHING`);
+}
+async function takeSlot(tx: Tx, policy: PromoPolicy, method: SlotMethod, account: string) {
+  if (!await slotFree(tx, policy, method)) return false;
+  // Recorded even without a cap, so turning EARLY_ACCESS_SLOTS on later counts who already got in.
+  await recordSlot(tx, method, account);
+  return true;
 }
 
 type AdminAccountRow = {
@@ -549,7 +568,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
           OR phone_digest = ${charge.phone_digest ?? null} OR payer_digest = ${payment.payerDigest ?? null})) AS taken,
         (SELECT count(*) FROM early_access_grants WHERE bonus_micros > 0 AND created_at > now() - interval '1 day') AS grants`);
     const granted = policy.earlyAccess.enabled && !seen?.taken && Number(seen?.grants ?? 0) < policy.earlyAccess.daily
-      && await promoRoom(tx, policy, bonus);
+      && await promoRoom(tx, policy, bonus) && await takeSlot(tx, policy, charge.method === "push" ? "push" : "qr", account.id);
     const { rows: [ip] } = await tx.execute<{ ip_hash: string }>(sql`
       SELECT COALESCE(signup_ip_hash, '') AS ip_hash FROM accounts WHERE id = ${account.id}`);
     let balance = paid;
@@ -614,6 +633,17 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
    * and at most perIpDaily redemptions per network in 24 h.
    */
   /** True when this account already got a trial (voucher or $0.01 CoDi bonus); the device cookie points at it. */
+  /** Which homepage cards are already used up (all their total slots taken). */
+  async slotsTaken(): Promise<Record<SlotMethod, boolean>> {
+    const out: Record<SlotMethod, boolean> = { voucher: false, qr: false, push: false };
+    const cap = this.promo.slotsPerMethod;
+    if (cap <= 0) return out;
+    const { rows } = await this.db.execute<{ method: SlotMethod; n: string }>(sql`
+      SELECT method, count(*) AS n FROM early_access_slots GROUP BY method`);
+    for (const row of rows) out[row.method] = Number(row.n) >= cap;
+    return out;
+  }
+
   async trialUsed(account: string) {
     const { rows: [row] } = await this.db.execute<{ used: boolean }>(sql`
       SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ${account} AND trial_method IS NOT NULL) AS used`);
@@ -657,6 +687,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
           SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ${deviceAccount} AND trial_method IS NOT NULL) AS used`);
         if (used?.used) return { ok: false, reason: "device_used" };
       }
+      if (trial && !await slotFree(tx, policy, "voucher")) return { ok: false, reason: "slot_taken" };
       if (trial && !await promoRoom(tx, policy, amount)) return { ok: false, reason: "budget" };
       const hours = trial ? voucher.access_hours ?? policy.voucherAccessHours : 0;
       const expiresAt = hours > 0 ? new Date(Date.now() + hours * 3_600_000) : null;
@@ -664,6 +695,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         VALUES (${id}, ${handle}, ${amount}, ${trial ? "voucher" : null}, ${expiresAt?.toISOString() ?? null}::timestamptz)`);
       if (trial) {
         await tx.execute(sql`INSERT INTO promo_credits (account_id, source, amount_micros) VALUES (${id}, 'voucher', ${amount})`);
+        await recordSlot(tx, "voucher", id);
       }
       await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix)
         VALUES (${hash(key)}, ${id}, ${key.slice(0, 15)})`);
