@@ -177,7 +177,11 @@ function openModal(view: ModalView) {
   modal.hidden = false;
   if (view === "recharge") void openRecharge();
   if (view === "voucher") renderVoucherView();
-  if (view === "gift") gift?.refreshBalance();
+  if (view === "gift") {
+    const checkout = $("view-gift").querySelector<HTMLElement>("#gift-checkout");
+    if (checkout) checkout.hidden = false;
+    gift?.refreshBalance();
+  }
   if (view === "email") renderEmailView();
   const focusTarget = $(viewId(view)).querySelector<HTMLElement>("input, button, a[href]") ?? $("modal-close");
   focusTarget.focus();
