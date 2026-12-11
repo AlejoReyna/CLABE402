@@ -35,6 +35,9 @@ const schema = z.object({
   UPSTREAM_SECONDARY_PROVIDER: optionalString,
   UPSTREAM_SECONDARY_REGION: optionalString,
   // "1" when the secondary model reads images. Bedrock's Qwen3 Next is text only.
+  // How the secondary answers stream: true. "emulate" (default) makes one normal call and replays it as SSE,
+  // because bedrock-mantle's native stream failed through the gateway (Dec 11). "native" streams token by token.
+  UPSTREAM_SECONDARY_STREAM: z.enum(["emulate", "native"]).default("emulate"),
   UPSTREAM_SECONDARY_VISION: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   // Judging lane: comma-separated voucher campaigns whose accounts skip the public limits (e.g. "jurado").
   PRIORITY_CAMPAIGNS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))

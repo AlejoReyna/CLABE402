@@ -59,7 +59,7 @@ const secondaryRegion = settings.UPSTREAM_SECONDARY_REGION ?? /\.([a-z]{2}-[a-z]
 const upstream = secondaryOwn
   ? new RoutedProvider(gpu, new Map([[settings.UPSTREAM_SECONDARY_MODEL_ID!, new UpstreamHttp(
     settings.UPSTREAM_SECONDARY_BASE_URL!, settings.UPSTREAM_SECONDARY_API_KEY!, settings.UPSTREAM_TIMEOUT_MS,
-    { vllmExtras: false },
+    { vllmExtras: false, emulateStream: settings.UPSTREAM_SECONDARY_STREAM === "emulate" },
   )]]))
   : gpu;
 const models = catalog(settings.fx, settings.markup, {
