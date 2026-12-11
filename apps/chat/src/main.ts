@@ -1,5 +1,4 @@
 import "./storage-guard";
-import { startStarfield } from "./starfield";
 import { createGiftCheckout, renderGiftCheckout } from "../../ui/src/gift";
 import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
@@ -11,9 +10,9 @@ import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
-import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, tweenNumber } from "./motion";
+import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
 import { renderReply } from "./render";
-import { clearThreads, loadThreads, saveThreads, titleFrom, uid } from "./threads";
+import { clearThreads, loadThreads, saveThreads, titleFrom, uid, when } from "./threads";
 import type { Message, Thread } from "./threads";
 
 const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español de México, salvo que te escriban en otro " +
@@ -62,6 +61,10 @@ let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
 let selectedTier: Model["tier"] = localStorage.getItem(PRO_STORE) ? "pro" : "normal";
 /** Last GPU status from /v1/gpu/status, and when it arrived (to count elapsed time without trusting the local clock). */
 let gpu: { status: GpuStatus; receivedAt: number } | undefined;
+/* Temporarily switched off: CoDi self top-up and gifting (the old golden ticket).
+ * Voucher redemption (the eagle voucher) stays active. Re-enable by flipping these. */
+const RECHARGE_ENABLED = false;
+const GIFT_ENABLED = false;
 /** Downscaled image data URLs waiting in the composer (max 4 per message). */
 let pendingImages: string[] = [];
 const MAX_IMAGES = 4;
@@ -113,11 +116,22 @@ async function copyText(text: string): Promise<boolean> {
 for (const el of document.querySelectorAll<HTMLElement>("[data-icon]")) setIcon(el, el.dataset.icon as IconName);
 setIcon($("modal-close"), "x");
 initRipple();
-$("new-thread").innerHTML = icons.plus + "<span>Hilo nuevo</span><span class=\"kbd font-digits\">⌘K</span>";
+$("new-thread").innerHTML = icons.plus + "<span>Nuevo hilo</span><span class=\"kbd font-digits\">⌘K</span>";
+/* Brand: scramble on mount/hover, and a click goes home to a fresh thread. */
+const scrambleEl = $("scramble-logo");
+const brandLogoBtn = $("brand-logo");
+brandLogoBtn.addEventListener("mouseenter", () => runLogoScramble(scrambleEl));
+brandLogoBtn.addEventListener("click", () => {
+  runLogoScramble(scrambleEl);
+  newThread();
+  input.focus();
+});
+runLogoScramble(scrambleEl);
 
 /* ─── Panels: drawers on small screens, columns on wide ones ─────────────── */
 type PanelName = "threads" | "wallet";
-const wide = matchMedia("(min-width: 1280px)");
+/* Both side sheets pin at ≥1024px; below that they work as overlay drawers. */
+const wide = matchMedia("(min-width: 1024px)");
 const medium = matchMedia("(min-width: 1024px)");
 const pinned = (name: PanelName) => name === "threads" ? medium.matches : wide.matches;
 const panels: Record<PanelName, { el: HTMLElement; trigger: HTMLElement }> = {
@@ -213,6 +227,8 @@ let lastFocus: HTMLElement | null = null;
 
 let modalCloseTimer: number | undefined;
 function openModal(view: ModalView) {
+  if (view === "recharge" && !RECHARGE_ENABLED) { setPanel("wallet", true); return; }
+  if (view === "gift" && !GIFT_ENABLED) return;
   modalView = view;
   window.clearTimeout(modalCloseTimer);
   modal.classList.remove("is-closing");
@@ -344,18 +360,20 @@ function openThread(id: string) {
 }
 
 /* ─── Conversation ────────────────────────────────────────────────────────── */
-/** Welcome stagger: title 0ms, subtitle 45ms, cards 85/130/175/220ms.
+/** Welcome stagger (revealUp): hero 0ms, subtitle 60ms, then cards 90/150/210/270ms.
  * Plays once per home visit; newThread() re-arms it (the boot render repeats). */
 let homeEntered = false;
 function playHomeEnter() {
   if (home.hidden || homeEntered) return;
   homeEntered = true;
+  const icon = home.querySelector<HTMLElement>(".home-icon");
   const title = home.querySelector<HTMLElement>("h1");
   const sub = home.querySelector<HTMLElement>(".home-sub");
-  if (title) replayEnter(title, "y", 0);
-  if (sub) replayEnter(sub, "y", 45);
+  if (icon) replayReveal(icon, 0);
+  if (title) replayReveal(title, 0);
+  if (sub) replayReveal(sub, 60);
   home.querySelectorAll<HTMLElement>(".prompt-card").forEach((card, index) => {
-    replayEnter(card, "y", 85 + index * 45);
+    replayReveal(card, 90 + index * 60);
   });
 }
 
@@ -496,8 +514,14 @@ function receiptNode(message: Message) {
   p.className = "receipt font-digits";
   const cost = document.createElement("span");
   cost.className = "receipt-cost";
-  cost.textContent = "-$" + (message.costMxn ?? 0).toFixed(4) + " MXN";
-  p.append(document.createTextNode(`in ${inT} · out ${outT} (${inT + outT} tok)  |  `), cost, document.createTextNode("  |  0% comisión CoDi"));
+  cost.textContent = "-$" + (message.costMxn ?? 0).toFixed(4);
+  p.append(
+    document.createTextNode(`in ${inT} · out ${outT} (${inT + outT} tok) · `),
+    cost,
+    document.createTextNode(message.balanceAfter !== undefined
+      ? ` MXN · Saldo $${message.balanceAfter.toFixed(2)}`
+      : " MXN · 0% comisión CoDi"),
+  );
   return p;
 }
 
@@ -526,12 +550,16 @@ function messageNode(message: Message) {
   head.className = "assistant-head";
   const who = document.createElement("span");
   who.className = "assistant-model";
-  const dot = document.createElement("span");
-  dot.className = "gold-dot";
+  const avatar = document.createElement("span");
+  avatar.className = "assistant-avatar";
+  avatar.setAttribute("aria-hidden", "true");
+  const avatarImg = document.createElement("img");
+  avatarImg.src = "/logo.png";
+  avatarImg.alt = "";
+  avatar.append(avatarImg);
   const modelNameEl = document.createElement("span");
-  modelNameEl.className = "font-digits";
   modelNameEl.textContent = message.model ?? displayModel().id;
-  who.append(dot, modelNameEl);
+  who.append(avatar, modelNameEl);
   const segmented = document.createElement("div");
   segmented.className = "segmented";
   segmented.setAttribute("role", "group");
@@ -647,7 +675,7 @@ async function respond() {
   li.className = "msg assistant";
   const head = document.createElement("div");
   head.className = "assistant-head";
-  head.innerHTML = `<span class="assistant-model"><span class="gold-dot"></span><span class="font-digits"></span></span>`;
+  head.innerHTML = `<span class="assistant-model"><span class="assistant-avatar" aria-hidden="true"><img src="/logo.png" alt=""></span><span class="stream-model"></span></span>`;
   const bubble = document.createElement("div");
   bubble.className = "bubble typing";
   bubble.setAttribute("aria-label", "Escribiendo…");
@@ -668,7 +696,7 @@ async function respond() {
     if (!catalog.length) catalog = await models();
     const model = currentModel();
     if (!model) throw new Error("El servicio no tiene modelos disponibles ahora.");
-    head.querySelector(".font-digits")!.textContent = model.id;
+    head.querySelector(".stream-model")!.textContent = model.id;
     // Images ride only on the newest user turn (resending every past image would blow the body limit
     // and the token budget); older turns keep a text placeholder.
     const history: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
@@ -712,10 +740,11 @@ async function respond() {
     }
     const inTokens = result.usage?.prompt_tokens;
     const outTokens = result.usage?.completion_tokens;
+    const costMxn = inTokens !== undefined && outTokens !== undefined ? costOf(model, inTokens, outTokens) : undefined;
     const answer: Message = {
       id: uid(), role: "assistant", text: result.text || "…", model: model.id, at: Date.now(),
-      prompt: promptText, inTokens, outTokens,
-      costMxn: inTokens !== undefined && outTokens !== undefined ? costOf(model, inTokens, outTokens) : undefined,
+      prompt: promptText, inTokens, outTokens, costMxn,
+      balanceAfter: startBalance !== undefined && costMxn !== undefined ? Math.max(0, startBalance - costMxn) : undefined,
       maxTokens: Math.min(usedDepth, model.maxOutput),
     };
     thread.messages.push(answer);
@@ -1052,7 +1081,7 @@ function renderGpuPanel() {
   if (pro && state !== "ready" && displayModel().id !== pro.id) {
     const use = document.createElement("button");
     use.type = "button";
-    use.className = "btn-gold md-ripple-dark";
+    use.className = "btn-platinum md-ripple-dark";
     use.textContent = "Responder con " + pro.name;
     use.addEventListener("click", () => {
       useModel(pro);
@@ -1263,8 +1292,8 @@ function paintDepths() {
   for (const b of depthButtons) b.setAttribute("aria-pressed", String(Number(b.dataset.depth) === depth));
   positionDepthPill();
 }
-/* The pill and the starfield canvas follow <main>'s real width while the side
- * sheets open/close: instant reposition (no 320ms trailing) during resizes. */
+/* The pill follows <main>'s real width while the side sheets open/close:
+ * instant reposition (no trailing transition) during resizes. */
 {
   const mainEl = document.querySelector<HTMLElement>(".main");
   if (mainEl && "ResizeObserver" in window) {
@@ -1294,6 +1323,10 @@ function updateEstimate() {
 }
 
 /* ─── Balance and the "Tu saldo" rail ─────────────────────────────────────── */
+/* Quick top-up tiers: the gateway only accepts $10/$20/$50 CoDi charges
+ * (shared `fundAmount`), so the wallet selector offers exactly those. */
+const TOPUP_TIERS = [10, 20, 50] as const;
+let walletTopup: (typeof TOPUP_TIERS)[number] = 20;
 let displayedBalance: number | undefined;
 let cancelBalanceTween: (() => void) | undefined;
 let balancePulseUntil = 0;
@@ -1375,10 +1408,15 @@ function renderWalletMain() {
   const model = currentModel();
 
   const hero = document.createElement("div");
-  hero.className = "balance-hero hero-dot-grid";
+  hero.className = "balance-hero";
   const label = document.createElement("p");
   label.className = "label";
-  label.textContent = "Saldo disponible";
+  const labelText = document.createElement("span");
+  labelText.textContent = "Saldo disponible";
+  const fee = document.createElement("span");
+  fee.className = "fee font-digits";
+  fee.textContent = "0% fee CoDi";
+  label.append(labelText, fee);
   const amount = document.createElement("p");
   amount.className = "balance-amount" + (Date.now() < balancePulseUntil ? " md-balance-pulse" : "");
   const amountText = document.createElement("span");
@@ -1397,28 +1435,53 @@ function renderWalletMain() {
   equivValue.textContent = left === undefined ? "desde $10 con CoDi" :
     "~" + left.toLocaleString("es-MX") + " msg" + (model?.tier === "pro" ? " en " + model.name : "");
   equiv.append(equivLabel, equivValue);
-  hero.append(label, amount, equiv);
-  body.append(hero);
 
   const actions = document.createElement("div");
   actions.className = "wallet-actions";
   const rechargeBtn = document.createElement("button");
   rechargeBtn.type = "button";
-  rechargeBtn.className = "btn-gold md-ripple-dark";
-  rechargeBtn.innerHTML = icons.qr + "<span>Recargar con CoDi</span>";
+  rechargeBtn.disabled = !RECHARGE_ENABLED;
+  rechargeBtn.className = "btn-platinum md-ripple-dark";
+  rechargeBtn.innerHTML = icons.qr + `<span>Recargar $${walletTopup} con CoDi</span>`;
+  const rechargeLabel = rechargeBtn.querySelector("span")!;
   rechargeBtn.addEventListener("click", () => openModal("recharge"));
   const voucherBtn = document.createElement("button");
   voucherBtn.type = "button";
   voucherBtn.className = "btn-ghost md-ripple";
-  voucherBtn.innerHTML = icons.ticket + "<span>Voucher</span>";
+  voucherBtn.innerHTML = icons.ticket + "<span>Canjear voucher</span>";
   voucherBtn.addEventListener("click", () => openModal("voucher"));
   const giftBtn = document.createElement("button");
   giftBtn.type = "button";
   giftBtn.className = "btn-ghost md-ripple";
+  giftBtn.disabled = !GIFT_ENABLED;
   giftBtn.innerHTML = icons.gift + "<span>Regalar</span>";
   giftBtn.addEventListener("click", () => openModal("gift"));
   actions.append(rechargeBtn, voucherBtn, giftBtn);
-  body.append(actions);
+
+  const topup = document.createElement("div");
+  topup.className = "wallet-topup";
+  topup.setAttribute("role", "group");
+  topup.setAttribute("aria-label", "Monto rápido de recarga");
+  for (const tier of TOPUP_TIERS) {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.disabled = !RECHARGE_ENABLED;
+    chip.className = "md-ripple";
+    chip.dataset.topup = String(tier);
+    chip.setAttribute("aria-pressed", String(tier === walletTopup));
+    chip.textContent = "$" + tier;
+    chip.addEventListener("click", () => {
+      walletTopup = tier;
+      for (const b of topup.querySelectorAll("button")) {
+        b.setAttribute("aria-pressed", String(Number(b.dataset.topup) === walletTopup));
+      }
+      rechargeLabel.textContent = `Recargar $${walletTopup} con CoDi`;
+    });
+    topup.append(chip);
+  }
+
+  hero.append(label, amount, topup, equiv);
+  body.append(hero, actions);
 
   const telemetry = document.createElement("div");
   telemetry.className = "telemetry";
@@ -1447,6 +1510,46 @@ function renderWalletMain() {
   );
   telemetry.append(heading, grid);
   body.append(telemetry);
+
+  /* Recent movements straight from the ledger snapshot (balance endpoint). */
+  if (snapshot?.recent.length) {
+    const movements = document.createElement("div");
+    movements.className = "movements";
+    const mHeading = document.createElement("h3");
+    mHeading.textContent = "Movimientos";
+    const mList = document.createElement("div");
+    mList.className = "movement-list";
+    const movementLabels: Record<string, string> = {
+      TOPUP_CODI: "Recarga CoDi",
+      USAGE_LLM: "Uso de chat",
+      ADJUSTMENT: "Ajuste",
+      ADMIN_ADJUST: "Ajuste",
+    };
+    for (const entry of snapshot.recent) {
+      const raw = Number(entry.amount_mxn);
+      const abs = Math.abs(raw);
+      const row = document.createElement("div");
+      row.className = "movement-row";
+      const idCol = document.createElement("div");
+      idCol.className = "movement-id";
+      const mLabel = document.createElement("p");
+      mLabel.className = "movement-label";
+      mLabel.textContent = movementLabels[entry.type] ?? "Movimiento";
+      const mTime = document.createElement("p");
+      mTime.className = "movement-time font-digits";
+      const at = Date.parse(entry.created_at);
+      mTime.textContent = Number.isFinite(at) ? when(at) : "";
+      idCol.append(mLabel, mTime);
+      const mAmount = document.createElement("span");
+      mAmount.className = "movement-amount font-digits";
+      mAmount.dataset.positive = String(raw > 0);
+      mAmount.textContent = (raw > 0 ? "+$" : raw < 0 ? "-$" : "$") + (abs >= 1 || raw === 0 ? abs.toFixed(2) : abs.toFixed(4));
+      row.append(idCol, mAmount);
+      mList.append(row);
+    }
+    movements.append(mHeading, mList);
+    body.append(movements);
+  }
 
   if (account.key) {
     const linked = localStorage.getItem(EMAIL_STORE) ?? "";
@@ -1502,7 +1605,7 @@ async function openRecharge() {
   }
   let resumed = false;
   const card = paymentCard({
-    charge: null, allowCent, peso,
+    charge: null, allowCent, peso, initialAmount: walletTopup,
     title: "Elige cuánto recargar",
     text: "Te mandamos el cobro CoDi a tu celular o escaneas el código. El saldo llega en segundos.",
     voucherBlocked,
@@ -1536,7 +1639,7 @@ function renderVoucherView() {
   const formEl = document.createElement("form");
   formEl.className = "voucher-form stacked";
   formEl.innerHTML = `<label for="wallet-voucher">Código</label><input id="wallet-voucher" class="font-digits" autocomplete="off" spellcheck="false"
-    maxlength="40" autocapitalize="characters" placeholder="RFL-XXXX-XXXX-XXXX"><button class="btn-gold" type="submit">Canjear</button>
+    maxlength="40" autocapitalize="characters" placeholder="RFL-XXXX-XXXX-XXXX"><button class="btn-platinum md-ripple-dark" type="submit">Canjear</button>
     <p class="error" role="alert"></p>`;
   const error = formEl.querySelector<HTMLElement>(".error")!;
   const field = formEl.querySelector<HTMLInputElement>("input")!;
@@ -1581,7 +1684,7 @@ function renderEmailView() {
   const formEl = document.createElement("form");
   formEl.className = "voucher-form stacked";
   formEl.innerHTML = `<label for="save-email">Tu correo</label><input id="save-email" type="email" autocomplete="email"
-    maxlength="254" placeholder="tu@correo.com"><button class="btn-gold" type="submit">Enviar enlace</button><p class="status" role="status"></p>`;
+    maxlength="254" placeholder="tu@correo.com"><button class="btn-platinum md-ripple-dark" type="submit">Enviar enlace</button><p class="status" role="status"></p>`;
   const status = formEl.querySelector<HTMLElement>(".status")!;
   formEl.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1628,7 +1731,6 @@ function mountGift() {
 /* ─── Boot ────────────────────────────────────────────────────────────────── */
 async function boot() {
   if (import.meta.env.VITE_MOCK === "1") (await import("./mock")).install();
-  startStarfield($("stars"));
   applyBreakpoints();
   renderThreadList();
   renderConversation();

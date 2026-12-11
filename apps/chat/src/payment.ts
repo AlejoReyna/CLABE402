@@ -21,6 +21,8 @@ export type PaymentOptions = {
   onReady?: () => void;
   /** Last line once the GPU is ready, e.g. "Sigo con tu mensaje." */
   readyText?: string;
+  /** Amount preselected by the wallet's quick selector (one of the backend tiers: 10/20/50). */
+  initialAmount?: number;
   peso: (value: string | number) => string;
 };
 
@@ -161,7 +163,7 @@ export function gpuCard(onReady: () => void, alternative?: { name: string; use: 
 export function paymentCard(options: PaymentOptions) {
   const card = h("div", "pay-card");
   const httpHead = h("div", "pay-http font-digits");
-  const httpLabel = h("span", "pay-http-label", "HTTP 402 · PAYMENT REQUIRED");
+  const httpLabel = h("span", "pay-http-label", "HTTP 402 · SALDO INSUFICIENTE");
   const httpBalance = h("span", "pay-balance font-digits", "");
   httpHead.append(httpLabel, httpBalance);
   const title = h("p", "pay-title", options.title);
@@ -277,7 +279,7 @@ export function paymentCard(options: PaymentOptions) {
   let watchToken = 0;
   let baseline: number | undefined;
   let method: "push" | "qr" = "qr";
-  let amount = 20;
+  let amount = options.initialAmount ?? 20;
   let clock: ReturnType<typeof setInterval> | undefined;
   /** The QR charge the 402 brought, kept for when you switch to "Código QR". */
   let spare: Charge | null = options.charge?.method === "qr" ? options.charge : null;
@@ -493,7 +495,7 @@ export function paymentCard(options: PaymentOptions) {
     setMethod("qr", false);
     spare = null;
     if (options.charge) void showCharge(options.charge);
-    else void choose(20, true);
+    else void choose(amount, true);
   }
 
   return {

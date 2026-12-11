@@ -107,7 +107,7 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       assert.match(payText!, /Se te acabó el saldo/);
       assert.match(payText!, /Recarga de \$20\.00 MXN con CoDi/);
       assert.match(payText!, /Esperando tu pago… \d:\d\d/);
-      assert.match(payText!, /HTTP 402 · PAYMENT REQUIRED/);
+      assert.match(payText!, /HTTP 402 · SALDO INSUFICIENTE/);
       assert.doesNotMatch(payText!, /token|llave|URL/i);
       assert.deepEqual(await page.locator(".msg.pay .amounts:not(.amounts-more) button").allTextContents(), ["$10", "$20", "$50"]);
       await page.locator(".msg.pay").scrollIntoViewIfNeeded();
@@ -154,7 +154,7 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       assert.match(wallet!, /Alcance estimado\s*~[\d,]+ msg/);
       assert.match(wallet!, /HOY LLEVAS/);
       assert.match(wallet!, /Mensajes\s*2/);
-      for (const label of ["Recargar con CoDi", "Voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
+      for (const label of ["Recargar con CoDi", "Canjear voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
       await shot(page, tag + "-4-panel-saldo");
 
       // Email save is a reserved gap: the UI explains it's coming.
@@ -164,10 +164,10 @@ test("chat: clean start, QR inside the thread on 402, auto-retry after payment, 
       await page.waitForFunction(() => /Muy pronto/.test(document.querySelector("#view-email .status")?.textContent ?? ""));
       await page.click("#modal-close");
 
-      // Regalar mounts the shared golden ticket.
-      await page.click(".wallet-actions button:has-text('Regalar')");
-      await page.waitForSelector("#gift-checkout:not([hidden]) .gift-ticket");
-      await page.click("#modal-close");
+      // Recarga CoDi y regalar están desactivados de momento; el canje de voucher sigue activo.
+      assert.ok(await page.locator(".wallet-actions .btn-platinum").isDisabled());
+      assert.ok(await page.locator(".wallet-actions button:has-text('Regalar')").isDisabled());
+      assert.ok(await page.locator(".wallet-actions button:has-text('Canjear voucher')").isEnabled());
 
       // A voucher is refused while the account has balance (one voucher per account, vouchers are to start).
       await page.click(".wallet-actions button:has-text('Voucher')");
