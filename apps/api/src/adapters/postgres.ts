@@ -613,7 +613,14 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
    * Limits: the code's own max_redemptions, one redemption per code per network,
    * and at most perIpDaily redemptions per network in 24 h.
    */
-  async redeemVoucher(code: string, ipHash: string, perIpDaily: number): Promise<VoucherRedeemResult> {
+  /** True when this account already got a trial (voucher or $0.01 CoDi bonus); the device cookie points at it. */
+  async trialUsed(account: string) {
+    const { rows: [row] } = await this.db.execute<{ used: boolean }>(sql`
+      SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ${account} AND trial_method IS NOT NULL) AS used`);
+    return Boolean(row?.used);
+  }
+
+  async redeemVoucher(code: string, ipHash: string, perIpDaily: number, deviceAccount?: string): Promise<VoucherRedeemResult> {
     const codeHash = hash(code);
     return this.db.transaction(async (tx) => {
       const { rows: [voucher] } = await tx.execute<{
@@ -645,6 +652,11 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       // gives access for a limited time from this moment.
       const policy = this.promo;
       const trial = !voucher.gift_id && !voucher.charge_id && !policy.priorityCampaigns.includes(voucher.campaign);
+      if (trial && deviceAccount) {
+        const { rows: [used] } = await tx.execute<{ used: boolean }>(sql`
+          SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ${deviceAccount} AND trial_method IS NOT NULL) AS used`);
+        if (used?.used) return { ok: false, reason: "device_used" };
+      }
       if (trial && !await promoRoom(tx, policy, amount)) return { ok: false, reason: "budget" };
       const hours = trial ? voucher.access_hours ?? policy.voucherAccessHours : 0;
       const expiresAt = hours > 0 ? new Date(Date.now() + hours * 3_600_000) : null;
@@ -662,7 +674,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       await tx.execute(sql`UPDATE vouchers SET redemptions = redemptions + 1 WHERE code_hash = ${codeHash}`);
       await tx.execute(sql`INSERT INTO voucher_redemptions (code_hash, account_id, ip_hash)
         VALUES (${codeHash}, ${id}, ${ipHash})`);
-      return { ok: true, api_key: key, handle, balance: amount, expires_at: expiresAt };
+      return { ok: true, api_key: key, handle, balance: amount, expires_at: expiresAt, account: id, trial };
     });
   }
 

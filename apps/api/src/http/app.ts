@@ -3,7 +3,7 @@ import { isIP } from "node:net";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { cors } from "hono/cors";
-import { setCookie } from "hono/cookie";
+import { getCookie, setCookie } from "hono/cookie";
 import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
@@ -223,17 +223,31 @@ export function createApp({
     pending_payment: [409, "voucher_pending_payment", "Ese código aún no está activo: falta confirmar su pago."],
     paused: [403, "voucher_paused", "Este voucher está pausado."],
     budget: [503, "promo_sold_out", "Se acabó el cupo de vouchers de hoy. Vuelve mañana."],
+    device_used: [409, "promo_already_redeemed", "Este dispositivo ya usó su acceso anticipado."],
   } as const;
+
+  // Device cookie: one trial per browser even after its saved key is cleared. HttpOnly, signed with the same
+  // server key that hashes phone numbers, valid one year; it names the account that took (or is taking) the trial.
+  const deviceCookie = "c402d";
+  const deviceSig = (account: string) => charges.recipientKey("device:" + account).slice(0, 32);
+  const deviceAccount = (c: Context) => {
+    const [account, sig] = (getCookie(c, deviceCookie) ?? "").split(".");
+    return account && sig && sig === deviceSig(account) ? account : undefined;
+  };
+  const markDevice = (c: Context, account: string) => setCookie(c, deviceCookie, `${account}.${deviceSig(account)}`, {
+    httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 365 * 86_400,
+  });
   app.post("/v1/vouchers/redeem", async (c) => {
     const ip = clientIp(c);
     if (!await store.rate("voucher:ip:" + ip, 10, 3600) || !await store.rate("voucher:global", 60)) return limit();
     const input = redeemInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_voucher", "Escribe un código válido.");
-    const outcome = await store.redeemVoucher(input.data.code, ip, voucherPerIpDaily);
+    const outcome = await store.redeemVoucher(input.data.code, ip, voucherPerIpDaily, deviceAccount(c));
     if (!outcome.ok) {
       const [status, code, message] = voucherErrors[outcome.reason];
       return apiError(status, code, message);
     }
+    if (outcome.trial) markDevice(c, outcome.account);
     if (inviteRequired) {
       setCookie(c, gateCookie, outcome.api_key, {
         httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400,
@@ -252,7 +266,10 @@ export function createApp({
   app.get("/v1/early-access/status", async (c) => {
     if (!await store.rate("early-status:ip:" + clientIp(c), 120, 60)) return limit();
     const key = bearerKey(c);
-    const account = key ? await store.authenticate(key) : undefined;
+    // Without a saved key, the device cookie still shows "Redimido" for the trial this browser already took.
+    const device = deviceAccount(c);
+    const account = (key ? await store.authenticate(key) : undefined)
+      ?? (device && await store.trialUsed(device) ? device : undefined);
     return c.json({
       codi_open: await store.earlyAccessOpen(),
       bonus_mxn: money(store.promo.earlyAccess.bonusMicros),
@@ -261,18 +278,23 @@ export function createApp({
       account: account ? await store.earlyAccessState(account) : null,
     });
   });
+  // Both methods ask for the phone: the bonus is one per phone number, whichever way it is paid.
   const earlyInput = z.object({
     method: z.enum(["qr", "push"]),
-    phone_mx: z.string().regex(/^\d{10}$/).optional(),
-  }).strict().refine((value) => (value.method === "push") === Boolean(value.phone_mx));
+    phone_mx: z.string().regex(/^\d{10}$/),
+  }).strict();
   app.post("/v1/early-access/codi", async (c) => {
     const ip = clientIp(c);
     const input = earlyInput.safeParse(await c.req.json().catch(() => null));
-    if (!input.success) return apiError(400, "invalid_request", "Elige QR o push; para push escribe un celular de 10 dígitos.");
+    if (!input.success) return apiError(400, "invalid_request", "Elige QR o push y escribe un celular de 10 dígitos.");
+    const device = deviceAccount(c);
+    if (device && await store.trialUsed(device)) {
+      return apiError(409, "promo_already_redeemed", "Este dispositivo ya usó su acceso anticipado.");
+    }
     if (!await store.earlyAccessOpen()) {
       return apiError(503, "promo_sold_out", "Se acabó el cupo de hoy para el voucher de $0.01. Vuelve mañana.");
     }
-    if (input.data.phone_mx && await store.earlyAccessPhoneUsed(charges.recipientKey(input.data.phone_mx))) {
+    if (await store.earlyAccessPhoneUsed(charges.recipientKey(input.data.phone_mx))) {
       return apiError(409, "promo_phone_used", "Ese celular ya recibió su voucher de acceso anticipado.");
     }
     // Reuse the browser's own early-access account while it has no bonus yet (a new QR after one expired).
@@ -284,7 +306,7 @@ export function createApp({
     if (!reuse && (!await store.rate("early:ip:" + ip, earlyAccessPerIpDaily, 86_400) || !await store.rate("early:global", 30, 3600))) {
       return limit();
     }
-    if (input.data.phone_mx && (
+    if (input.data.method === "push" && (
       !await store.rate("push:global", 12) ||
       !await store.rate("push:recipient:" + charges.recipientKey(input.data.phone_mx), 2, 600)
     )) return limit();
@@ -292,8 +314,9 @@ export function createApp({
     try {
       const charge = await charges.create(account.id, {
         method: input.data.method, amount_mxn: Number(money(store.promo.earlyAccess.priceMicros)),
-        ...(input.data.phone_mx ? { phone_mx: input.data.phone_mx } : {}),
+        phone_mx: input.data.phone_mx,
       }, undefined, false, true);
+      markDevice(c, account.id);
       if (inviteRequired) {
         setCookie(c, gateCookie, account.api_key, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400 });
       }

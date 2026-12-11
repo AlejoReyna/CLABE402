@@ -79,7 +79,7 @@ body {
 
 /* Mismo espacio en las tres tarjetas: el texto ocupa la misma fila (subgrid) y la zona CoDi tiene la misma altura. */
 .grok-card-body { gap: 24px; }
-.codi-stage { height: 340px; display: flex; flex-direction: column; overflow: hidden; }
+.codi-stage { height: 360px; display: flex; flex-direction: column; overflow: hidden; }
 @media (min-width: 640px) {
   .cards-grid { grid-template-rows: auto auto; row-gap: 0; }
   .cards-grid > .grok-card { grid-row: span 2; display: grid; grid-template-rows: subgrid; }
@@ -109,10 +109,11 @@ body {
 .stage-action { width: 100%; height: 44px; flex-shrink: 0; display: flex; align-items: center; justify-content: center; }
 /* QR: realista pero apagado hasta que se genera el cobro; entonces se ilumina. */
 .qr-img {
-  width: 196px; height: 196px; max-width: 100%; aspect-ratio: 1; border-radius: 12px; background: #fff; padding: 8px;
-  transition: filter 700ms var(--md-ease-emphasized), opacity 700ms var(--md-ease-emphasized), transform 700ms var(--md-ease-emphasized);
+  width: 228px; height: 228px; max-width: 100%; aspect-ratio: 1; border-radius: 12px; background: #fff; padding: 8px; flex-shrink: 0;
+  transition: filter 700ms var(--md-ease-emphasized), opacity 700ms var(--md-ease-emphasized),
+    width 600ms var(--md-ease-emphasized), height 600ms var(--md-ease-emphasized);
 }
-.qr-img.qr-dim { filter: brightness(0.3) saturate(0); opacity: 0.85; transform: scale(0.97); }
+.qr-img.qr-dim { width: 164px; height: 164px; filter: brightness(0.3) saturate(0); opacity: 0.85; }
 @keyframes stepIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* Celular: pills separadoras y una tarjeta a la vez */
