@@ -11,6 +11,10 @@ const fx = 19_770_000n;
 const markup = 1_200_000n;
 const expectedCost = quote(catalog(fx, markup)[0]!.price, 220, 100, fx, markup).mxn;
 
+/** The gateway prepends its verified deployment-context system block; these asserts cover the translated client messages. */
+const withoutRuntimeContext = (messages: Array<{ role: string; content: unknown }>) =>
+  messages.filter((m) => !(m.role === "system" && typeof m.content === "string" && m.content.startsWith("clabe402:runtime-context")));
+
 function sseResponse(frames: unknown[]) {
   const body = frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n";
   return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
@@ -56,7 +60,8 @@ test("POST /v1/responses plain text non-streaming translates request, ignores op
   assert.equal(f.state.upstreamBody.model, "Qwen/Qwen3.6-35B-A3B-FP8");
   assert.equal(f.state.upstreamBody.max_tokens, 256);
   assert.equal(f.state.upstreamBody.temperature, 0.2);
-  assert.deepEqual(f.state.upstreamBody.messages, [
+  assert.match((f.state.upstreamBody.messages as Array<{ content: string }>)[0]!.content, /^clabe402:runtime-context/);
+  assert.deepEqual(withoutRuntimeContext(f.state.upstreamBody.messages as Array<{ role: string; content: unknown }>), [
     { role: "system", content: "Responde en español." },
     { role: "user", content: "Hola RefillMX" },
   ]);
@@ -134,7 +139,7 @@ test("POST /v1/responses streaming emits ordered SSE events with increasing sequ
   assert.equal((await user.snapshot()).balance_mxn, money(1_000_000n - expectedCost * 2n));
 });
 
-test("POST /v1/responses streaming tool call emits function_call events and filters non-function tools", opts, async (t) => {
+test("POST /v1/responses streaming tool call emits function_call events and maps hosted web_search to a server tool", opts, async (t) => {
   const f = await fixture();
   t.after(f.close);
   const user = await f.session();
@@ -191,7 +196,10 @@ test("POST /v1/responses streaming tool call emits function_call events and filt
   });
   assert.equal(res.status, 200);
 
-  assert.deepEqual(f.state.upstreamBody.tools, [{
+  // The hosted web_search tool is mapped to the gateway-executed server tool; client tools pass through.
+  assert.deepEqual((f.state.upstreamBody.tools as Array<{ function: { name: string } }>).map((tool) => tool.function.name),
+    ["web_search", "web_fetch", "read_file"]);
+  assert.deepEqual((f.state.upstreamBody.tools as unknown[])[2], {
     type: "function",
     function: {
       name: "read_file",
@@ -199,7 +207,7 @@ test("POST /v1/responses streaming tool call emits function_call events and filt
       parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
       strict: true,
     },
-  }]);
+  });
   assert.deepEqual(f.state.upstreamBody.tool_choice, { type: "function", function: { name: "read_file" } });
 
   const events: Array<{ event?: string; data: Record<string, unknown> }> = [];
@@ -258,7 +266,7 @@ test("POST /v1/responses translates conversation history with function_call and 
   });
 
   assert.equal(response.output_text, "Listo desde el gateway.");
-  assert.deepEqual(f.state.upstreamBody.messages, [
+  assert.deepEqual(withoutRuntimeContext(f.state.upstreamBody.messages as Array<{ role: string; content: unknown }>), [
     { role: "system", content: "Usa herramientas cuando haga falta." },
     { role: "user", content: "Lee package.json" },
     {
