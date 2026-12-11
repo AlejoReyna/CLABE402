@@ -63,7 +63,14 @@ let selectedId = localStorage.getItem(PRO_STORE) ?? "";
 let gpu: { status: GpuStatus; receivedAt: number } | undefined;
 /* Temporarily switched off: CoDi self top-up and gifting (the old golden ticket).
  * Voucher redemption (the eagle voucher) stays active. Re-enable by flipping these. */
-const RECHARGE_ENABLED = false;
+/* Private door: /school=jasso (redirects to /chat/?school=jasso) turns CoDi top-up back on for that browser tab.
+ * UI-only gate: the backend never stopped accepting charges. */
+const SCHOOL_KEY = "clabe402.school";
+const SCHOOLS = new Set(["jasso"]);
+const fromQuery = new URLSearchParams(location.search).get("school")?.toLowerCase() ?? "";
+if (SCHOOLS.has(fromQuery)) sessionStorage.setItem(SCHOOL_KEY, fromQuery);
+const SCHOOL_ACCESS = SCHOOLS.has(sessionStorage.getItem(SCHOOL_KEY) ?? "");
+const RECHARGE_ENABLED = SCHOOL_ACCESS;
 const GIFT_ENABLED = false;
 /** Downscaled image data URLs waiting in the composer (max 4 per message). */
 let pendingImages: string[] = [];
