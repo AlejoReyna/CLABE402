@@ -118,7 +118,11 @@ export function install() {
     if (path === "/v1/chat/completions") {
       const model = String(body.model);
       const pro = model.includes("3.8");
-      const text = answer(String(body.messages?.at(-1)?.content ?? ""));
+      const lastContent = body.messages?.at(-1)?.content;
+      const lastText = Array.isArray(lastContent)
+        ? lastContent.map((p: any) => p.type === "text" ? p.text : p.type === "image_url" ? "[imagen]" : "").join(" ")
+        : String(lastContent ?? "");
+      const text = answer(lastText);
       const cost = (300 * (pro ? 28.47 : 9.49) + (text.length / 4) * (pro ? 85.41 : 28.47)) / 1_000_000;
       if (state.balance < 0.05) {
         return error(402, "payment_required", "Recarga saldo.", { balance_mxn: m(state.balance), charge: newCharge(20) });

@@ -100,10 +100,17 @@ export function createApp({
     c.header("Cache-Control", "no-store");
     await next();
   });
-  app.use("*", bodyLimit({
+  // Chat completions may carry base64 images, so only that route gets the larger body limit.
+  const smallBody = bodyLimit({
     maxSize: 384 * 1024,
     onError: () => apiError(413, "payload_too_large", "La solicitud supera el tamaño permitido."),
-  }));
+  });
+  const chatBody = bodyLimit({
+    maxSize: 3 * 1024 * 1024,
+    onError: () => apiError(413, "payload_too_large", "La solicitud supera el tamaño permitido."),
+  });
+  app.use("*", async (c, next) =>
+    (c.req.path.endsWith("/chat/completions") ? chatBody : smallBody)(c, next));
   app.onError((_error, c) => {
     console.error("Error interno", c.req.method, c.req.routePath);
     return apiError(500, "internal_error", "El servicio no pudo completar la solicitud.");
