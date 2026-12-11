@@ -11,7 +11,8 @@
 #   ./infra/aws-gpu/gpu.sh gateway            # imprime las variables para .env.production
 #   ./infra/aws-gpu/gpu.sh s3-subir           # copia los pesos a S3 para arrancar rápido (instancia prendida)
 #   ./infra/aws-gpu/gpu.sh disco <MB/s>       # cambia el throughput del disco gp3 (125 base, 625 tope de la g6e.xlarge)
-#   ./infra/aws-gpu/gpu.sh actualizar         # pasa a la instancia la versión nueva de start-vllm.sh
+#   ./infra/aws-gpu/gpu.sh actualizar         # pasa a la instancia start-vllm.sh y el auto-apagado nuevos
+#   ./infra/aws-gpu/gpu.sh ajustar K=v ...    # cambia la config sin tocar el modelo (p. ej. IDLE_MINUTES=10)
 #   ./infra/aws-gpu/gpu.sh medir              # prende desde detenida y mide cada fase del arranque en frío
 #   ./infra/aws-gpu/gpu.sh destruir           # borra instancia e IP (pide confirmación)
 #
@@ -43,7 +44,8 @@ DEFAULT_CHAT_TEMPLATE_KWARGS='{"enable_thinking":false}'
 EXTRA_ARGS='--cudagraph-capture-sizes 1 2 4 8 16 32 64'
 LIMIT_MM_PER_PROMPT='{"image":4}'
 VLLM_IMAGE=vllm/vllm-openai:v0.34.0
-IDLE_MINUTES=30
+IDLE_MINUTES=10
+MIN_TOKENS=500
 MODEL_CACHE=nvme
 MODEL_S3_URI=
 CONF
@@ -183,7 +185,7 @@ cmd_prender() {
   done
   printf '\n' >&2
   say "Arriba en $((SECONDS - start)) s → https://$(host)/v1"
-  say "Se apaga sola tras $(config_value IDLE_MINUTES) min sin peticiones. Para apagar ya: $0 apagar"
+  say "Se apaga sola tras $(config_value IDLE_MINUTES) min sin uso real. Para apagar ya: $0 apagar"
 }
 
 cmd_apagar() {
@@ -286,12 +288,36 @@ cmd_disco() {
   say "Disco $vol → $1 MB/s. AWS permite un cambio cada 6 h; mientras se optimiza puede leer más lento, hazlo con horas de anticipación."
 }
 
+embedded() {  # embedded <bloque> → el contenido de un archivo o unidad que user-data.sh escribe, en base64
+  awk -v start="$1" '$0 == start {f=1; next} f && /^(SH|UNIT)$/ {exit} f' "$DIR/user-data.sh" | base64 | tr -d '\n'
+}
+
 cmd_actualizar() {
-  local body
-  body=$(awk '/^cat > \/opt\/refillmx\/start-vllm.sh <<.SH.$/{f=1;next} f&&/^SH$/{exit} f' "$DIR/user-data.sh" | base64 | tr -d '\n')
-  [ -n "$body" ] || die "No encontré start-vllm.sh dentro de user-data.sh"
-  run_remote "echo '$body' | base64 -d > /opt/refillmx/start-vllm.sh && chmod 700 /opt/refillmx/start-vllm.sh && echo ok" >/dev/null
-  say "start-vllm.sh actualizado. Se usa en el próximo arranque de vLLM (systemctl restart refillmx-vllm o apagar/prender)."
+  local body idle timer
+  body=$(embedded "cat > /opt/refillmx/start-vllm.sh <<'SH'")
+  idle=$(embedded "cat > /opt/refillmx/idle-check.sh <<'SH'")
+  timer=$(embedded "cat > /etc/systemd/system/refillmx-idle.timer <<'UNIT'")
+  [ -n "$body" ] && [ -n "$idle" ] && [ -n "$timer" ] || die "No encontré start-vllm.sh, idle-check.sh o el timer dentro de user-data.sh"
+  run_remote "echo '$body' | base64 -d > /opt/refillmx/start-vllm.sh && chmod 700 /opt/refillmx/start-vllm.sh \
+    && echo '$idle' | base64 -d > /opt/refillmx/idle-check.sh && chmod 700 /opt/refillmx/idle-check.sh \
+    && echo '$timer' | base64 -d > /etc/systemd/system/refillmx-idle.timer \
+    && systemctl daemon-reload && systemctl restart refillmx-idle.timer && echo ok" >/dev/null
+  say "start-vllm.sh, idle-check.sh y su timer actualizados. El auto-apagado nuevo ya corre; start-vllm.sh se usa en el próximo arranque de vLLM."
+}
+
+# Cambia variables de la config en SSM sin tocar el modelo (por ejemplo IDLE_MINUTES=10 MIN_TOKENS=500).
+cmd_ajustar() {
+  [ $# -ge 1 ] || die "Uso: $0 ajustar CLAVE=valor [CLAVE=valor …]   (por ejemplo IDLE_MINUTES=10 MIN_TOKENS=500)"
+  local cfg kv key; cfg=$(param config)
+  for kv in "$@"; do
+    key="${kv%%=*}"
+    [[ "$kv" == *=* && "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]] || die "Formato: CLAVE=valor ($kv)"
+    case "$key" in MODEL|SERVED_MODEL_NAME|MODEL_S3_URI) die "$key se cambia con: $0 modelo …" ;; esac
+    cfg=$(printf '%s\n' "$cfg" | grep -v "^$key="; printf '%s=%q' "$key" "${kv#*=}")
+  done
+  aws ssm put-parameter --name "$PREFIX/config" --type String --overwrite --value "$cfg" >/dev/null
+  say "Config guardada:"; printf '%s\n' "$cfg"
+  say "Se lee en el próximo arranque de vLLM; el auto-apagado la lee en su siguiente revisión (cada minuto)."
 }
 
 cmd_medir() {
@@ -328,7 +354,7 @@ cmd_destruir() {
 
 sub="${1:-}"; shift || true
 case "$sub" in
-  crear|prender|apagar|estado|modelo|config|logs|gateway|destruir|disco|actualizar|medir) "cmd_$sub" "$@" ;;
+  crear|prender|apagar|estado|modelo|config|logs|gateway|destruir|disco|actualizar|ajustar|medir) "cmd_$sub" "$@" ;;
   s3-subir) cmd_s3_subir "$@" ;;
   *) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 1 ;;
 esac

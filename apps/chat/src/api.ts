@@ -47,6 +47,7 @@ export function apiError(status: number, data: any): ApiError {
 }
 
 function friendly(status: number, code?: string, message?: string) {
+  if (code === "gpu_busy") return "La GPU está atendiendo a mucha gente en este momento. Reintenta en un momento.";
   if (status === 429) return "Vas muy rápido. Espera un momento y vuelve a intentar.";
   if (status === 401) return "No reconocimos tu cuenta en este navegador.";
   if (status >= 500 && !message) return "El servicio no respondió. Intenta en un momento.";
@@ -93,7 +94,7 @@ export const phone = {
   set: (digits: string) => localStorage.setItem(PHONE_STORE, digits),
 };
 
-export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null };
+export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null; needs_balance?: boolean };
 /** Probes the GPU (and turns it on when it's off). `checked_at` says how fresh `status` is. */
 export const warmup = async () => await call("/warmup", { method: "POST" }) as Warmup;
 
@@ -103,7 +104,7 @@ export async function saveWithEmail(email: string) {
 }
 
 let modelCache: Promise<Model[]> | undefined;
-/** Only the first two catalog models are shown: Normal (Qwen3.6) and Pro (Qwen3.8). */
+/** Only the first two catalog models are shown: Normal (Qwen3.6 on the GPU) and the second model (Qwen3 Next on Bedrock). */
 export function models(): Promise<Model[]> {
   modelCache ??= (async () => {
     const body = await call("/models") as { data: any[] };
@@ -124,7 +125,8 @@ export function models(): Promise<Model[]> {
 
 export function modelName(id: string) {
   const version = /qwen[-_ ]?(\d+(?:\.\d+)?)/i.exec(id)?.[1];
-  return version ? "Qwen" + version : id;
+  if (!version) return id;
+  return "Qwen" + version + (/[-_ ]next\b/i.test(id) ? " Next" : "");
 }
 
 export type ContentPart =

@@ -25,6 +25,24 @@ const schema = z.object({
   UPSTREAM_SECONDARY_PUBLIC_ID: optionalString,
   UPSTREAM_SECONDARY_INPUT_USD: decimalSetting.default("1.20"),
   UPSTREAM_SECONDARY_OUTPUT_USD: decimalSetting.default("3.60"),
+  // Secondary model on its own OpenAI-compatible service (e.g. Amazon Bedrock bedrock-mantle). Without a base
+  // URL the secondary shares UPSTREAM_LLM_BASE_URL, as before.
+  UPSTREAM_SECONDARY_BASE_URL: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    https.optional()),
+  UPSTREAM_SECONDARY_API_KEY: optionalString,
+  UPSTREAM_SECONDARY_LABEL: optionalString,
+  // Where the secondary runs, for its identity block. Defaults to "Amazon Bedrock" for a bedrock host.
+  UPSTREAM_SECONDARY_PROVIDER: optionalString,
+  UPSTREAM_SECONDARY_REGION: optionalString,
+  // "1" when the secondary model reads images. Bedrock's Qwen3 Next is text only.
+  UPSTREAM_SECONDARY_VISION: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // Judging lane: comma-separated voucher campaigns whose accounts skip the public limits (e.g. "jurado").
+  PRIORITY_CAMPAIGNS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
+    .pipe(z.array(z.string().regex(/^[\w-]{1,40}$/))),
+  PRIORITY_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(1000).default(120),
+  // Public in-flight requests on the GPU model (vLLM serves MAX_NUM_SEQS=64 at once). 0 = no cap.
+  PUBLIC_GPU_MAX_INFLIGHT: z.coerce.number().int().min(0).max(1000).default(40),
+  PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: z.coerce.number().int().min(1).max(100).default(3),
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(180_000),
   // Runtime facts injected into the model's system prompt (domain/identity.ts). Free text on
   // purpose: the right values depend on the deployment (Modal vs AWS EC2), not the binary.

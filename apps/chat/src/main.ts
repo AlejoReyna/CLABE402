@@ -629,6 +629,13 @@ async function respond() {
     } else if ((error as { code?: string }).code === "gpu_warming_up" && activeId === thread.id) {
       li.remove();
       showGpuWait();
+    } else if ((error as { code?: string }).code === "gpu_busy" && activeId === thread.id) {
+      li.remove();
+      const notice = retryNode();
+      notice.querySelector("span")!.textContent = (error as Error).message;
+      const alternative = alternativeModel();
+      if (alternative) notice.append(alternativeButton(alternative, () => notice.remove()));
+      list.append(notice);
     } else {
       li.remove();
       if (activeId === thread.id) {
@@ -686,17 +693,56 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
   void refreshBalance();
 }
 
+/** The always-on second model, when this message can go to it: it reads text only, so not with images in the chat. */
+function alternativeModel(): Model | undefined {
+  const pro = catalog.find((m) => m.tier === "pro");
+  if (!pro || currentModel()?.id === pro.id) return undefined;
+  if (active()?.messages.some((m) => m.role === "user" && m.images?.length)) return undefined;
+  return pro;
+}
+
+function useModel(model: Model) {
+  proButton.setAttribute("aria-pressed", String(model.tier === "pro"));
+  localStorage.setItem(PRO_STORE, model.tier === "pro" ? "1" : "");
+  updateModelPill();
+  updateEstimate();
+  renderWalletMain();
+}
+
+function alternativeButton(model: Model, done: () => void) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "ghost-btn";
+  button.textContent = "Usar " + model.name;
+  button.addEventListener("click", () => {
+    done();
+    useModel(model);
+    void respond();
+  });
+  return button;
+}
+
 function showGpuWait() {
   const li = document.createElement("li");
   li.className = "msg pay";
   const threadId = activeId;
   let retried = false;
+  const alternative = alternativeModel();
   const card = gpuCard(() => {
     if (pendingPayment === card) pendingPayment = undefined;
     if (retried) return;
     retried = true;
     if (activeId === threadId) setTimeout(() => void respond(), 500);
-  });
+  }, alternative ? {
+    name: alternative.name,
+    use: () => {
+      if (pendingPayment === card) pendingPayment = undefined;
+      retried = true;
+      li.remove();
+      useModel(alternative);
+      if (activeId === threadId) void respond();
+    },
+  } : undefined);
   pendingPayment = card;
   li.append(card.el);
   list.append(li);
@@ -822,11 +868,8 @@ form.addEventListener("submit", (event) => {
 });
 proButton.addEventListener("click", () => {
   const next = proButton.getAttribute("aria-pressed") !== "true";
-  proButton.setAttribute("aria-pressed", String(next));
-  localStorage.setItem(PRO_STORE, next ? "1" : "");
-  updateModelPill();
-  updateEstimate();
-  renderWalletMain();
+  const model = next ? catalog.find((m) => m.tier === "pro") : catalog[0];
+  if (model) useModel(model);
 });
 
 const depthButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-depth]")];
@@ -925,7 +968,7 @@ function renderWalletMain() {
   const equivValue = document.createElement("span");
   equivValue.className = "font-digits";
   equivValue.textContent = left === undefined ? "desde $10 con CoDi" :
-    "~" + left.toLocaleString("es-MX") + " msg" + (model?.tier === "pro" ? " en Pro" : "");
+    "~" + left.toLocaleString("es-MX") + " msg" + (model?.tier === "pro" ? " en " + model.name : "");
   equiv.append(equivLabel, equivValue);
   hero.append(label, amount, equiv);
   body.append(hero);
@@ -1178,7 +1221,13 @@ async function boot() {
     refreshBalance()]);
   catalog = loaded;
   allowCent = settings.allow_test_cent;
-  proButton.hidden = !catalog.some((m) => m.tier === "pro");
+  const second = catalog.find((m) => m.tier === "pro");
+  proButton.hidden = !second;
+  if (second) {
+    // The chip names the second model (Qwen3 Next on Bedrock): always on, text only, same price as Qwen3.6.
+    proButton.textContent = second.name.replace(/^Qwen\d+(?:\.\d+)?\s*/, "") || second.name;
+    proButton.title = second.name + ": responde al instante, aunque la GPU esté apagada. Solo lee texto.";
+  }
   if (!proButton.hidden && localStorage.getItem(PRO_STORE)) proButton.setAttribute("aria-pressed", "true");
   updateModelPill();
   updateEstimate();

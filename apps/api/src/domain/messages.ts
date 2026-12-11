@@ -192,5 +192,9 @@ export async function toAnthropicError(response: Response) {
   return Response.json({
     type: "error",
     error: { type: errorTypes[status] ?? (status >= 500 ? "api_error" : "invalid_request_error"), message: text, code, ...details },
-  }, { status, headers: warming ? { "retry-after": "20", "x-should-retry": "true" } : {} });
+  }, {
+    status,
+    headers: warming ? { "retry-after": "20", "x-should-retry": "true" }
+      : body.error?.code === "gpu_busy" ? { "retry-after": "10", "x-should-retry": "true" } : {},
+  });
 }

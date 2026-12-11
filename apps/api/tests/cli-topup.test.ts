@@ -22,7 +22,7 @@ test("a confirmed CoDi payment starts the GPU and /v1/warmup says how fresh its 
   for (let i = 0; i < 40 && f.state.modelProbes === 0; i++) await delay(25);
   assert.equal(f.state.modelProbes, 1, "the payment webhook probes (and wakes) the GPU");
   await delay(50);
-  const warm = warmupSchema.parse(await (await fetch(f.url + "/v1/warmup", { method: "POST" })).json());
+  const warm = warmupSchema.parse(await (await fetch(f.url + "/v1/warmup", { method: "POST", headers: user.headers })).json());
   assert.equal(warm.status, "ready");
   assert.ok(warm.checked_at && Date.parse(warm.checked_at) <= Date.now());
   assert.equal(f.state.modelProbes, 1, "debounced: the warmup right after the payment reuses that probe");
