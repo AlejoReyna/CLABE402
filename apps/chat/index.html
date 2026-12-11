@@ -7,13 +7,13 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#000000">
+  <meta name="theme-color" content="#0a0a0b">
   <meta name="description" content="Pregúntale a la IA y paga en pesos con CoDi, solo lo que usas.">
   <title>CLABE402 · Chat</title>
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/chat.css">
 </head>
 <body>
@@ -25,7 +25,7 @@
           <button id="panel-left-close" class="icon-btn panel-close md-ripple" type="button" data-close="threads" aria-label="Cerrar hilos" aria-expanded="true" title="Cerrar u ocultar hilos (Ctrl/⌘ B)"><span class="collapse-icon" data-icon="panelLeftClose"></span><span class="mobile-close-icon" data-icon="x"></span></button>
         </div>
         <div class="left-scroll">
-          <button id="new-thread" class="btn-ghost new-thread md-ripple" type="button"></button>
+          <button id="new-thread" class="btn-platinum new-thread md-ripple-dark" type="button"></button>
           <div class="threads-heading"><span>TUS HILOS</span><span id="thread-count" class="font-digits">0</span></div>
           <ul id="thread-list" class="thread-list"></ul>
           <p id="thread-empty" class="panel-note">Aquí aparecerán tus conversaciones.</p>
@@ -38,11 +38,10 @@
     </aside>
 
     <main class="main">
-      <canvas id="stars" aria-hidden="true"></canvas>
       <header class="top">
         <div class="top-left">
           <button id="open-threads" class="btn-ghost chip md-ripple" type="button" aria-controls="threads" aria-expanded="false" title="Mostrar u ocultar hilos (Ctrl/⌘ B)"><span data-icon="menu"></span><span>Hilos</span></button>
-          <span class="brand top-brand" aria-label="CLABE402"><img class="brand-logo" src="/logo.png" alt="" width="22" height="22"><span class="brand-name">CLABE<span class="font-digits brand-402">402</span></span></span>
+          <button id="brand-logo" class="brand top-brand brand-btn md-ripple" type="button" aria-label="CLABE402, ir al inicio" title="Volver al inicio"><img class="brand-logo" src="/logo.png" alt="" width="22" height="22"><span id="scramble-logo" class="brand-name" aria-hidden="true">CLABE<span class="font-digits brand-402">402</span></span></button>
           <div class="model-select">
             <button id="model-button" class="model-pill md-ripple" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"
               title="Elegir modelo"><span id="model-dot" class="model-dot" data-gpu="unknown" aria-hidden="true"></span><span id="model-name" class="font-digits">Qwen3.6</span><span class="model-caret" aria-hidden="true">▾</span></button>
@@ -57,7 +56,7 @@
             <div id="gpu-panel" class="gpu-panel" role="dialog" aria-label="Estado de la GPU" hidden></div>
           </div>
           <button id="open-wallet" class="balance-pill font-digits md-ripple" type="button" aria-controls="wallet" aria-expanded="false" aria-haspopup="dialog">
-            <span id="balance-pill">$0.00</span><span class="sr-only"> de saldo, recargar con CoDi</span>
+            <span id="balance-pill">$0.00</span><span class="sr-only"> de saldo, abrir tu saldo</span>
           </button>
           <button id="open-wallet-panel" class="btn-ghost chip wallet-panel-btn md-ripple" type="button" aria-controls="wallet" aria-expanded="false" title="Mostrar u ocultar tu saldo"><span data-icon="wallet"></span><span>Saldo</span></button>
         </div>
@@ -65,7 +64,7 @@
 
       <section id="conversation" class="conversation" aria-live="polite">
         <div id="home" class="home">
-          <img class="home-logo" src="/logo.png" alt="Águila de CLABE402" width="56" height="56">
+          <div class="home-icon"><img class="home-logo" src="/logo.png" alt="Águila de CLABE402" width="20" height="20"></div>
           <h1 id="greeting">¿En qué te ayudo?</h1>
           <p class="home-sub">Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.</p>
           <div class="shortcuts" role="group" aria-label="Tareas frecuentes">
@@ -98,12 +97,11 @@
         <div class="composer-box">
           <div id="attachments" class="attachments" hidden></div>
           <div class="composer-row">
-            <span class="composer-prefix" aria-hidden="true">&gt;</span>
             <button id="attach" class="icon-btn composer-attach md-ripple" type="button" aria-label="Adjuntar imagen" title="Adjuntar imagen"><span data-icon="imagePlus"></span></button>
             <input id="image-input" type="file" accept="image/*" multiple hidden>
             <label class="sr-only" for="input">Escribe tu mensaje</label>
             <textarea id="input" rows="1" maxlength="12000" placeholder="Pregunta lo que quieras…" enterkeyhint="send"></textarea>
-            <button id="send" class="btn-gold send-btn md-ripple-dark" type="submit" aria-label="Enviar"><span data-icon="send"></span><span class="send-label">Enviar</span></button>
+            <button id="send" class="btn-platinum send-btn md-ripple-dark" type="submit" aria-label="Enviar"><span data-icon="send"></span><span class="send-label">Enviar</span></button>
           </div>
           <div class="composer-subbar">
             <div class="depths" role="group" aria-label="Profundidad de respuesta">
@@ -164,7 +162,7 @@
           <p class="muted">Se borran todos los hilos guardados en este navegador. Tu saldo y tu cuenta no se tocan.</p>
           <div class="modal-actions">
             <button type="button" class="btn-ghost md-ripple" data-modal-close>Cancelar</button>
-            <button type="button" class="btn-gold md-ripple-dark" id="confirm-clear">Borrar todos los hilos</button>
+            <button type="button" class="btn-platinum md-ripple-dark" id="confirm-clear">Borrar todos los hilos</button>
           </div>
         </section>
       </div>
