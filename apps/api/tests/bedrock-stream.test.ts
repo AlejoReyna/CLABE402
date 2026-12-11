@@ -203,3 +203,27 @@ test("native stream: a stream that dies before any usage is still an error, and 
   assert.equal(settled.length, 0);
   assert.equal(released(), 1);
 });
+
+test("native stream: the exact sequence bedrock-mantle sent on Dec 11 (no [DONE], obfuscation field)", async (t) => {
+  t.mock.method(console, "error", () => undefined);
+  const base = { id: "chatcmpl-m", object: "chat.completion.chunk", created: 1, model: "qwen.qwen3-next-80b-a3b-instruct" };
+  const upstream = await nativeStream(sse(
+    { ...base, obfuscation: "x1", choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] },
+    { ...base, obfuscation: "x2", choices: [{ index: 0, delta: { content: "¡Hola!" }, finish_reason: "stop" }] },
+    { ...base, obfuscation: "x3", choices: [], usage: { prompt_tokens: 17, completion_tokens: 4, total_tokens: 21 } },
+  ));
+  const { ledger, settled } = recordingLedger();
+  try {
+    const client = new UpstreamHttp(upstream.url, "k", undefined, { vllmExtras: false });
+    const gateway = new ChatGateway(ledger, client, async () => null, fx, markup);
+    const out = await frames(await gateway.run("acct", second, ask()));
+    assert.ok(!out.some((frame) => frame.includes("upstream_stream_error")), out.join("\n"));
+    assert.ok(out.some((frame) => frame.includes("¡Hola!")));
+    assert.equal(JSON.parse(out.at(-2)!).usage.total_tokens, 21);
+    assert.equal(out.at(-1), "[DONE]");
+    assert.match(await (await gateway.runResponses("acct", second, ask())).text(), /response\.completed/);
+    assert.match(await (await gateway.runMessages("acct", second, ask())).text(), /message_stop/);
+  } finally { upstream.close(); }
+  assert.equal(settled.length, 3);
+  assert.ok(settled.every((used) => used.prompt_tokens === 17 && used.completion_tokens === 4));
+});
