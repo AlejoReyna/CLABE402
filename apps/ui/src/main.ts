@@ -400,16 +400,18 @@ function applyAccount(result: Account) {
     }
   }
   void showCharge(result.pending_charge);
+  if (Number(result.balance_mxn) >= 0.1) triggerWarmup();
   if (Number(result.balance_mxn) < Number(result.low_balance_threshold_mxn) && status === "IDLE") setStatus("LOW_BALANCE");
   setHeroError("");
   syncPrimaryAction();
   connectPanel?.refresh();
 }
 
+/** Wake the GPU only for an account that can pay for a reply; the gateway refuses anonymous or empty-balance warmups. */
 function triggerWarmup() {
-  if (!base || warmedUpBase === base) return;
-  warmedUpBase = base;
-  void fetch(endpoint("/v1/warmup"), { method: "POST" }).catch(() => undefined);
+  if (!base || !key || warmedUpBase === base + "|" + key) return;
+  warmedUpBase = base + "|" + key;
+  void fetch(endpoint("/v1/warmup"), { method: "POST", headers: { authorization: `Bearer ${key}` } }).catch(() => undefined);
 }
 
 /** Show the $0.01 test top-up when the gateway has ALLOW_TEST_CENT on. */
@@ -1249,7 +1251,6 @@ function launch() {
       key = el<HTMLInputElement>("server-key").value.trim();
       base = value.origin;
       await ensureSession();
-      triggerWarmup();
       await loadModels();
       localStorage.setItem(originName, base);
       localStorage.setItem(keyName, key);
@@ -1257,7 +1258,6 @@ function launch() {
     } catch (error) { say("settings-error", humanError(error)); }
   });
   if (base) {
-    triggerWarmup();
     void loadModels().catch(() => say("pricing", "El catálogo se cargará al conectar el gateway."));
     if (key) void connectAccount().catch((error) => {
       const message = humanError(error);

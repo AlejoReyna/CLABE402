@@ -138,6 +138,10 @@ async function waitForGpu(gateway: Gateway, maxMs = 8 * 60_000) {
       if (!(error instanceof ApiError) || error.status !== 429) throw error;
     }
     const fresh = status?.checked_at ? Date.parse(status.checked_at) >= since - 1_000 : Date.now() - since > 35_000;
+    if (status?.needs_balance) {
+      line.done(red("✗ ") + "La GPU se enciende solo para cuentas con saldo. Recarga con `clabe402 recargar`.");
+      return false;
+    }
     if (status?.status === "ready" && fresh) {
       line.done(green("✓ ") + `GPU lista (${status.model}) en ${mmss(Date.now() - since)}`);
       return true;

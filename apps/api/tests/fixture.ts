@@ -28,7 +28,10 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export type FixtureAppOptions = { inviteRequired?: boolean; adminToken?: string; adminApiKey?: string };
+export type FixtureAppOptions = {
+  inviteRequired?: boolean; adminToken?: string; adminApiKey?: string;
+  priorityCampaigns?: string[]; publicGpuInflight?: { total: number; perAccount: number }; priorityRatePerMinute?: number;
+};
 
 export async function fixture(
   enableSecondary = false, bankAccountId?: string, minReservation?: bigint, appOptions: FixtureAppOptions = {},

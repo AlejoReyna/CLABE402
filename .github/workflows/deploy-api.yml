@@ -102,6 +102,23 @@ jobs:
           UPSTREAM_VISION_ENABLED: ${{ vars.UPSTREAM_VISION_ENABLED }}
           WEB_SEARCH_ENABLED: ${{ vars.WEB_SEARCH_ENABLED }}
           WEB_SEARCH_API_KEY: ${{ secrets.WEB_SEARCH_API_KEY }}
+          MIN_CHAT_RESERVE_MXN: ${{ vars.MIN_CHAT_RESERVE_MXN }}
+          # Segundo modelo en un servicio administrado (Amazon Bedrock): siempre prendido, no usa la GPU.
+          UPSTREAM_SECONDARY_MODEL_ID: ${{ vars.UPSTREAM_SECONDARY_MODEL_ID }}
+          UPSTREAM_SECONDARY_PUBLIC_ID: ${{ vars.UPSTREAM_SECONDARY_PUBLIC_ID }}
+          UPSTREAM_SECONDARY_INPUT_USD: ${{ vars.UPSTREAM_SECONDARY_INPUT_USD }}
+          UPSTREAM_SECONDARY_OUTPUT_USD: ${{ vars.UPSTREAM_SECONDARY_OUTPUT_USD }}
+          UPSTREAM_SECONDARY_BASE_URL: ${{ vars.UPSTREAM_SECONDARY_BASE_URL }}
+          UPSTREAM_SECONDARY_API_KEY: ${{ secrets.UPSTREAM_SECONDARY_API_KEY }}
+          UPSTREAM_SECONDARY_LABEL: ${{ vars.UPSTREAM_SECONDARY_LABEL }}
+          UPSTREAM_SECONDARY_PROVIDER: ${{ vars.UPSTREAM_SECONDARY_PROVIDER }}
+          UPSTREAM_SECONDARY_REGION: ${{ vars.UPSTREAM_SECONDARY_REGION }}
+          UPSTREAM_SECONDARY_VISION: ${{ vars.UPSTREAM_SECONDARY_VISION }}
+          # Carril del jurado y tope para el público en la GPU.
+          PRIORITY_CAMPAIGNS: ${{ vars.PRIORITY_CAMPAIGNS }}
+          PRIORITY_RATE_PER_MINUTE: ${{ vars.PRIORITY_RATE_PER_MINUTE }}
+          PUBLIC_GPU_MAX_INFLIGHT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT }}
+          PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log

@@ -60,7 +60,7 @@ Mientras la instancia está apagada, el gateway responde error de proveedor: pre
 ## Prender y apagar (cuidar créditos)
 
 - `gpu.sh prender` / `gpu.sh apagar`. Apagada no cobra GPU. Los pesos van por defecto al NVMe local de la g6e (`MODEL_CACHE=nvme`): se borran al apagar y se vuelven a bajar de Hugging Face al prender. Medido el 8 dic 2026: bajar 35 GB ~4 min, cargar a GPU + compilar ~3 min, total ~7 min hasta responder; reiniciar vLLM con los pesos ya en NVMe ~3.5 min. Con `MODEL_CACHE=ebs` se guardan en el disco EBS, pero un gp3 base lee a 125 MB/s y justo después de agrandarlo bajó a ~11 MB/s (la carga iba a tardar 40 min).
-- **Auto-apagado**: si vLLM no recibe peticiones en `IDLE_MINUTES` (30 por defecto), la instancia se detiene sola. Para una demo larga: `gpu.sh modelo <modelo-actual> IDLE_MINUTES=0` y luego regrésalo a 30.
+- **Auto-apagado**: si vLLM genera menos de `MIN_TOKENS` tokens (500) en `IDLE_MINUTES` (10 por defecto) y no hay peticiones corriendo, la instancia se detiene sola. Cuenta tokens y no peticiones, para que un "ping" cada pocos minutos no la mantenga prendida. Se revisa cada minuto, con 10 min de gracia tras el arranque. Para cambiarlo sin tocar el modelo: `gpu.sh ajustar IDLE_MINUTES=20 MIN_TOKENS=500`. Instancia creada antes: `gpu.sh actualizar` instala el chequeo nuevo.
 - Recomendado además: una alarma de AWS Budgets a USD 20/40/60.
 
 ## Arranque rápido (bajo demanda, ~2.3 min en vez de ~7.8)
@@ -75,7 +75,7 @@ Modelado como programa entero mixto en [`optimizacion/milp_arranque_frio.py`](op
 
 Instancia creada antes de este cambio: `gpu.sh actualizar` (sube el `start-vllm.sh` nuevo) y agrega la flag a su config: `gpu.sh modelo Qwen/Qwen3.6-35B-A3B-FP8 EXTRA_ARGS='--language-model-only --cudagraph-capture-sizes 1 2 4 8 16 32 64'` (esto borra `MODEL_S3_URI`: corre `s3-subir` después). Para comprobar el resultado: `gpu.sh apagar`, espera a que se detenga y `gpu.sh medir` (imprime cada fase y los tiempos internos de vLLM).
 
-Auto-apagado sugerido por el modelo: `IDLE_MINUTES=10` en días normales y 60 durante la evaluación del jurado.
+Auto-apagado: `IDLE_MINUTES=10` también durante el jurado. El jurado no espera el arranque: con la GPU apagada lo contesta el segundo modelo (ver `PRIORITY_CAMPAIGNS` en `env.example`).
 
 ### El gateway la prende solo
 

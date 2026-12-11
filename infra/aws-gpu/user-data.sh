@@ -169,26 +169,36 @@ UNIT
 # ---------------------------------------------------------------- Auto-apagado por inactividad
 cat > /opt/refillmx/idle-check.sh <<'SH'
 #!/bin/bash
-# Cada 5 min: si el contador de peticiones de vLLM no se movió en IDLE_MINUTES, apaga
-# (la instancia se crea con shutdown-behavior=stop, así que se DETIENE, no se borra).
+# Cada minuto: si vLLM generó menos de MIN_TOKENS tokens en los últimos IDLE_MINUTES y no hay
+# peticiones corriendo, apaga (la instancia se crea con shutdown-behavior=stop: se DETIENE, no se borra).
+# Se cuentan tokens generados y no peticiones, para que un "ping" chiquito cada pocos minutos no
+# mantenga prendida una GPU de ~USD 1.86/h.
 set -uo pipefail
 source /etc/refillmx/vllm.conf 2>/dev/null || true
-IDLE_MINUTES="${IDLE_MINUTES:-30}"
+IDLE_MINUTES="${IDLE_MINUTES:-10}"
+MIN_TOKENS="${MIN_TOKENS:-500}"
+GRACE_SECONDS="${GRACE_SECONDS:-600}"
 [ "$IDLE_MINUTES" = "0" ] && exit 0
 up=$(cut -d. -f1 /proc/uptime)
-[ "$up" -lt $((IDLE_MINUTES * 60 + 900)) ] && exit 0   # deja tiempo para descargar pesos y arrancar
+[ "$up" -lt "$GRACE_SECONDS" ] && exit 0   # deja tiempo para descargar pesos y arrancar vLLM
 metrics=$(curl -sf --max-time 5 http://127.0.0.1:8000/metrics) || metrics=""
-count=$(printf '%s\n' "$metrics" | awk '/^vllm:request_success_total/ {s+=$NF} /^vllm:num_requests_running/ {r+=$NF} END {printf "%d-%d", s, r}')
-state=/var/lib/refillmx/idle
+read -r tokens running < <(printf '%s\n' "$metrics" |
+  awk '/^vllm:generation_tokens_total/ {t+=$NF} /^vllm:num_requests_running/ {r+=$NF} END {printf "%d %d\n", t, r}')
+state=/run/refillmx-idle   # en /run: se borra solo al apagar, cada arranque empieza su ventana de cero
 now=$(date +%s)
-if [ ! -f "$state" ] || [ "$(cut -d' ' -f1 "$state")" != "$count" ]; then
-  echo "$count $now" > "$state"; exit 0
+if [ ! -f "$state" ] || [ "${running:-0}" -gt 0 ]; then
+  echo "${tokens:-0} $now" > "$state"; exit 0
 fi
-since=$(cut -d' ' -f2 "$state")
-if [ $((now - since)) -ge $((IDLE_MINUTES * 60)) ]; then
-  logger -t refillmx-idle "Sin peticiones en $IDLE_MINUTES min: apagando para cuidar créditos"
+read -r start_tokens since < "$state"
+# vLLM reiniciado: el contador volvió a empezar
+if [ "${tokens:-0}" -lt "$start_tokens" ]; then echo "${tokens:-0} $now" > "$state"; exit 0; fi
+[ $((now - since)) -lt $((IDLE_MINUTES * 60)) ] && exit 0
+if [ $((tokens - start_tokens)) -lt "$MIN_TOKENS" ]; then
+  logger -t refillmx-idle "Menos de $MIN_TOKENS tokens en $IDLE_MINUTES min: apagando para cuidar créditos"
   rm -f "$state"
   shutdown -h now
+else
+  echo "$tokens $now" > "$state"   # hubo uso real: empieza otra ventana
 fi
 SH
 chmod 700 /opt/refillmx/idle-check.sh
@@ -202,10 +212,10 @@ ExecStart=/opt/refillmx/idle-check.sh
 UNIT
 cat > /etc/systemd/system/refillmx-idle.timer <<'UNIT'
 [Unit]
-Description=Revisa inactividad de vLLM cada 5 minutos
+Description=Revisa inactividad de vLLM cada minuto
 [Timer]
-OnBootSec=5min
-OnUnitActiveSec=5min
+OnBootSec=2min
+OnUnitActiveSec=1min
 [Install]
 WantedBy=timers.target
 UNIT
