@@ -51,19 +51,16 @@
               </div>
               <form class="codi-stage grok-inner" id="inline-voucher-box" autocomplete="off" novalidate>
                 <div class="stage-step">
-                  <span class="stage-icon text-[#22c55e] bg-[#22c55e]/15" data-icon="ticket" data-size="20"></span>
-                  <div class="w-full space-y-2.5">
-                    <label for="inline-voucher-input" class="block text-[13px] font-medium text-[#e4e4e7] text-center">Código de voucher</label>
+                  <div class="stage-main">
+                    <label for="inline-voucher-input" class="block text-[13px] font-medium text-[#e4e4e7]">Código de voucher</label>
                     <input id="inline-voucher-input" name="code" type="text" autocomplete="off" spellcheck="false" maxlength="40"
                       placeholder="CL402-XXXX" autocapitalize="characters"
                       class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-wider uppercase text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
-                    <button type="submit" id="inline-voucher-submit"
-                      class="md-ripple md-ripple-dark w-full h-11 rounded-[10px] bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[13px] font-semibold text-[#0a0a0b] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 disabled:cursor-wait">
-                      <span>Canjear voucher</span><span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span>
-                    </button>
+                    <div id="inline-voucher-hint" class="text-[12px] text-[#71717a] leading-relaxed text-center" role="status" aria-live="polite">Un solo uso por código.</div>
                   </div>
-                  <div id="inline-voucher-hint" class="text-[12px] text-[#71717a] leading-relaxed text-center" role="status" aria-live="polite">
-                    Un solo uso por código.
+                  <div class="stage-action">
+                    <button type="submit" id="inline-voucher-submit"
+                      class="md-ripple md-ripple-dark w-full h-11 rounded-[10px] bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[13px] font-semibold text-[#0a0a0b] transition-colors disabled:opacity-60 disabled:cursor-wait">Canjear voucher</button>
                   </div>
                 </div>
               </form>

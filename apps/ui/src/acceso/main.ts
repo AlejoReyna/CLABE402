@@ -1,13 +1,5 @@
 import "./acceso.css";
 import QRCode from "qrcode";
-import ticket from "lucide/icons/ticket.svg?raw";
-import bellRing from "lucide/icons/bell-ring.svg?raw";
-import qrCode from "lucide/icons/qr-code.svg?raw";
-import arrowRight from "lucide/icons/arrow-right.svg?raw";
-import check from "lucide/icons/check.svg?raw";
-import x from "lucide/icons/x.svg?raw";
-import loader from "lucide/icons/loader-circle.svg?raw";
-import alert from "lucide/icons/circle-alert.svg?raw";
 import { startLogoDots } from "./logo-dots";
 
 /**
@@ -25,9 +17,7 @@ type AccountState = {
 };
 type Status = { codi_open: boolean; bonus_mxn: string; price_mxn: string; access_hours: number; account: AccountState | null };
 
-const icons: Record<string, string> = {
-  ticket, "bell-ring": bellRing, "qr-code": qrCode, "arrow-right": arrowRight, check, x, loader, alert,
-};
+const icons: Record<string, string> = {}; // sin íconos por ahora; hydrateIcons queda para los que vuelvan
 const KEY = "rfl.k";
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const $ = <T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = document) => root.querySelector<T>(selector)!;
@@ -150,7 +140,7 @@ function renderRedeemed() {
         : `Saldo ${pesos(account!.balance_mxn)} · ${account!.expires_at ? hoursLeft(account!.expires_at) : "sin vencimiento"}`;
       label.innerHTML = `<span class="text-[22px] sm:text-[24px] font-medium tracking-[-0.02em] text-white">Redimido</span>
         <span class="font-digits text-[12px] text-[#9a9aa2]">${escapeHtml(sub)}</span>
-        ${mine && !account!.expired ? `<a href="/chat/" class="md-ripple md-ripple-dark mt-2 h-8 px-3.5 rounded-full bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[12px] font-semibold text-[#0a0a0b] inline-flex items-center gap-1.5 transition-colors">Abrir chat <span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span></a>` : ""}`;
+        ${mine && !account!.expired ? `<a href="/chat/" class="md-ripple md-ripple-dark mt-2 h-8 px-3.5 rounded-full bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[12px] font-semibold text-[#0a0a0b] inline-flex items-center transition-colors">Abrir chat</a>` : ""}`;
       hydrateIcons(label);
     }
     const apply = () => {
@@ -180,58 +170,53 @@ async function refreshStatus() {
 }
 
 // ---------- zona CoDi dentro de cada tarjeta (sin ventanas emergentes) ----------
+// Cada paso tiene dos partes: contenido centrado y, abajo, el botón en el mismo lugar que en las otras tarjetas.
 const stage = (method: Codi) => $(`#stage-${method}`);
-function setStage(method: Codi, state: string, html: string) {
+function setStage(method: Codi, state: string, main: string, action = "") {
   stageState[method] = state;
   const el = stage(method);
   el.dataset.state = state;
-  el.innerHTML = `<div class="stage-step">${html}</div>`;
+  el.innerHTML = `<div class="stage-step"><div class="stage-main">${main}</div><div class="stage-action">${action}</div></div>`;
   hydrateIcons(el);
 }
+const btnBase = "md-ripple w-full h-11 rounded-[10px] text-[13px] transition-colors disabled:opacity-60 disabled:cursor-wait";
 const primaryButton = (attrs: string, label: string) =>
-  `<button ${attrs} class="md-ripple md-ripple-dark w-full h-11 rounded-[10px] bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[13px] font-semibold text-[#0a0a0b] inline-flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60 disabled:cursor-wait">${label} <span class="arrow-nudge" data-icon="arrow-right" data-size="14"></span></button>`;
+  `<button ${attrs} class="${btnBase} md-ripple-dark bg-[#c9c9cf] hover:bg-[#e4e4e7] font-semibold text-[#0a0a0b]">${label}</button>`;
 const ghostButton = (attrs: string, label: string) =>
-  `<button type="button" ${attrs} class="md-ripple w-full h-11 rounded-[10px] bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] text-[13px] font-medium text-white transition-colors">${label}</button>`;
-const amountLine = `<div class="font-digits text-[26px] leading-none text-white">$0.01 <span class="text-[13px] text-[#71717a]">MXN</span></div>`;
-const iconBubble = (name: string) => `<span class="stage-icon text-[#d4d4d8] bg-white/[0.06]" data-icon="${name}" data-size="20"></span>`;
+  `<button type="button" ${attrs} class="${btnBase} bg-white/[0.07] hover:bg-white/[0.13] border border-white/[0.08] font-medium text-white">${label}</button>`;
+const title = (text: string) => `<div class="text-[15px] font-medium text-white">${text}</div>`;
+const note = (html: string, extra = "text-[#9a9aa2]") => `<p class="text-[12.5px] ${extra} leading-relaxed">${html}</p>`;
 
-const PREVIEW = [0, 1, 2, 4, 5, 7, 8, 10, 11, 12, 14, 16, 18, 19, 20, 21, 23, 24];
+// QR de muestra: realista (mismo tamaño y densidad que uno de CoDi) pero apagado; el real lo reemplaza al generarse.
+const SAMPLE_QR = "https://www.clabe402.xyz/codi/muestra-0000000000";
+let sampleQrUrl = "";
+const sampleQr = QRCode.toDataURL(SAMPLE_QR, { margin: 1, width: 560, errorCorrectionLevel: "M", color: { dark: "#000000", light: "#ffffff" } })
+  .then((url) => { sampleQrUrl = url; return url; });
+
 function idleStep(method: Codi) {
   if (method === "qr") {
-    const grid = Array.from({ length: 25 }, (_, i) => `<div class="${PREVIEW.includes(i) ? "bg-[#0a0a0b]" : ""}"></div>`).join("");
     setStage("qr", "idle", `
-      <div class="qr-ghost w-[120px] h-[120px] rounded-[10px] bg-[#f4f4f5] p-2.5 grid grid-cols-5 grid-rows-5 gap-1" aria-hidden="true">${grid}</div>
-      ${amountLine}
-      ${primaryButton('type="button" data-action="qr-start" id="qr-start"', "Generar QR")}`);
+      <img id="qr-img" alt="Vista previa del QR CoDi" class="qr-img qr-dim" ${sampleQrUrl ? `src="${sampleQrUrl}"` : ""}>
+      <div id="qr-caption" class="font-digits text-[12px] text-[#71717a]">$0.01 MXN · cualquier banco</div>`,
+      primaryButton('type="button" data-action="qr-start" id="qr-start"', "Generar QR"));
+    if (!sampleQrUrl) void sampleQr.then((url) => { const img = document.querySelector<HTMLImageElement>("#qr-img.qr-dim"); if (img) img.src = url; });
     return;
   }
   let saved = "";
   try { saved = localStorage.getItem("rfl.phone") ?? ""; } catch { /* sin almacenamiento */ }
   setStage("push", "idle", `
-    ${iconBubble("bell-ring")}
-    <form id="push-form" class="w-full space-y-2.5" novalidate>
-      <label for="push-phone" class="block text-[13px] font-medium text-[#e4e4e7]">Tu celular (10 dígitos)</label>
-      <input id="push-phone" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="81 0000 0000" value="${escapeHtml(saved)}"
-        class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-wider text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
-      ${primaryButton('type="submit" id="push-go"', "Enviar cobro de $0.01")}
-    </form>
-    <p id="push-error" class="hidden text-[12px] text-[#f87171] leading-relaxed" role="alert"></p>`);
+    <label for="push-phone" class="block text-[13px] font-medium text-[#e4e4e7]">Tu celular (10 dígitos)</label>
+    <input id="push-phone" form="push-form" type="tel" inputmode="numeric" autocomplete="tel-national" placeholder="81 0000 0000" value="${escapeHtml(saved)}"
+      class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-wider text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
+    <p id="push-error" class="text-[12px] text-[#71717a] leading-relaxed" role="status" aria-live="polite">Uno por celular.</p>`,
+    `<form id="push-form" class="w-full" novalidate>${primaryButton('type="submit" id="push-go"', "Enviar cobro de $0.01")}</form>`);
 }
 function soldOutStep(method: Codi) {
-  setStage(method, "soldout", `
-    ${iconBubble("alert")}
-    <div class="text-[15px] font-medium text-white">Cupo de hoy agotado</div>
-    <p class="text-[12.5px] text-[#9a9aa2] leading-relaxed">Ya se entregaron los vouchers de ${bonusText()} de hoy. Vuelve mañana o redime un voucher.</p>`);
-}
-function loadingStep(method: Codi) {
-  setStage(method, "loading", `<span class="spin text-[#b4b4bc]" data-icon="loader" data-size="22"></span>
-    <span class="text-[12.5px] text-[#9a9aa2]">${method === "qr" ? "Generando tu QR CoDi…" : "Enviando el cobro a tu banco…"}</span>`);
+  setStage(method, "soldout", `${title("Cupo de hoy agotado")}
+    ${note(`Ya se entregaron los vouchers de ${bonusText()} de hoy. Vuelve mañana o redime un voucher.`)}`);
 }
 function errorStep(method: Codi, message: string) {
-  setStage(method, "error", `
-    ${iconBubble("alert")}
-    <p class="text-[12.5px] text-[#f87171] leading-relaxed" role="alert">${escapeHtml(message)}</p>
-    ${ghostButton(`data-action="${method}-reset"`, "Intentar de nuevo")}`);
+  setStage(method, "error", note(escapeHtml(message), "text-[#f87171]"), ghostButton(`data-action="${method}-reset"`, "Intentar de nuevo"));
 }
 
 function countdown(expires: string | null) {
@@ -240,32 +225,39 @@ function countdown(expires: string | null) {
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
 const waitLine = (charge: Charge) => `
-  <div class="flex items-center justify-center gap-2 text-[12px] text-[#9a9aa2]">
+  <span class="inline-flex items-center justify-center gap-2 text-[12px] text-[#9a9aa2]">
     <span class="w-2 h-2 rounded-full bg-[#c9c9cf] dot-pulse"></span><span>Esperando tu pago</span>
     <span class="font-digits text-[#71717a]" data-clock="${escapeHtml(charge.expires_at ?? "")}">${countdown(charge.expires_at)}</span>
-  </div>`;
+  </span>`;
 
-/** Espera el pago dentro de la tarjeta: el QR real en su lugar, o el aviso del push; consulta el estado cada 2.5 s. */
+/** Espera el pago dentro de la tarjeta: el QR de muestra se vuelve el real, o el aviso del push; consulta el estado cada 2.5 s. */
 function waitStep(charge: Charge, phone?: string) {
   const method: Codi = charge.method === "push" ? "push" : "qr";
   activeCharge = charge;
   selectTab(method, false);
   if (method === "qr") {
-    setStage("qr", "waiting", `
-      <img id="qr-img" alt="Código QR CoDi por $0.01 MXN" class="qr-pulse w-[236px] h-[236px] max-w-full aspect-square rounded-[12px] bg-white p-2">
-      ${waitLine(charge)}`);
+    if (stageState.qr !== "idle" || !document.getElementById("qr-img")) idleStep("qr");
+    stageState.qr = "waiting";
+    stage("qr").dataset.state = "waiting";
+    const caption = $("#qr-caption");
+    caption.className = "";
+    caption.innerHTML = waitLine(charge);
+    $(".stage-action", stage("qr")).innerHTML = ghostButton('data-action="qr-start"', "Generar otro QR");
     if (charge.qr_payload) {
       void QRCode.toDataURL(charge.qr_payload, { margin: 1, width: 560, errorCorrectionLevel: "M", color: { dark: "#000000", light: "#ffffff" } })
-        .then((url) => { const img = document.getElementById("qr-img") as HTMLImageElement | null; if (img) img.src = url; });
+        .then((url) => {
+          const img = document.getElementById("qr-img") as HTMLImageElement | null;
+          if (!img) return;
+          img.src = url;
+          img.alt = "Código QR CoDi por $0.01 MXN";
+          requestAnimationFrame(() => img.classList.remove("qr-dim"));
+        });
     }
   } else {
     const last4 = phone?.slice(-4);
-    setStage("push", "waiting", `
-      ${iconBubble("bell-ring")}
-      <div class="text-[15px] font-medium text-white">Revisa tu celular</div>
-      <p class="text-[12.5px] text-[#9a9aa2] leading-relaxed">Enviamos un cobro de <span class="font-digits text-white">$0.01 MXN</span>${last4 ? ` a <span class="font-digits text-white whitespace-nowrap">••• ${last4}</span>` : ""}. Apruébalo en la app de tu banco.</p>
-      ${waitLine(charge)}
-      <button type="button" data-action="push-reset" class="text-[12px] text-[#8a8a95] hover:text-white underline underline-offset-4 transition-colors">Usar otro número</button>`);
+    setStage("push", "waiting", `${title("Revisa tu celular")}
+      ${note(`Enviamos un cobro de <span class="font-digits text-white">$0.01 MXN</span>${last4 ? ` a <span class="font-digits text-white whitespace-nowrap">••• ${last4}</span>` : ""}. Apruébalo en la app de tu banco.`)}
+      ${waitLine(charge)}`, ghostButton('data-action="push-reset"', "Usar otro número"));
   }
   const poll = async () => {
     if (activeCharge?.id !== charge.id) return;
@@ -283,18 +275,13 @@ function waitStep(charge: Charge, phone?: string) {
 }
 function expiredStep(method: Codi) {
   activeCharge = null;
-  setStage(method, "expired", `
-    ${iconBubble("alert")}
-    <div class="text-[15px] font-medium text-white">El cobro venció</div>
-    <p class="text-[12.5px] text-[#9a9aa2] leading-relaxed">No recibimos el pago a tiempo y no se te cobró nada.</p>
-    ${primaryButton(`type="button" data-action="${method === "qr" ? "qr-start" : "push-reset"}"`, method === "qr" ? "Generar otro QR" : "Enviar otro cobro")}`);
+  setStage(method, "expired", `${title("El cobro venció")}${note("No recibimos el pago a tiempo y no se te cobró nada.")}`,
+    primaryButton(`type="button" data-action="${method === "qr" ? "qr-start" : "push-reset"}"`, method === "qr" ? "Generar otro QR" : "Enviar otro cobro"));
 }
 function noBonusStep(method: Codi) {
   activeCharge = null;
-  setStage(method, "nobonus", `
-    ${iconBubble("check")}
-    <div class="text-[15px] font-medium text-white">Pago recibido</div>
-    <p class="text-[12.5px] text-[#9a9aa2] leading-relaxed">El cupo de vouchers de hoy se terminó o ese celular ya tenía uno. El centavo queda en tu saldo.</p>`);
+  setStage(method, "nobonus", `${title("Pago recibido")}
+    ${note("El cupo de vouchers de hoy se terminó o ese celular ya tenía uno. El centavo queda en tu saldo.")}`);
 }
 
 async function startCodi(method: Codi, phone?: string) {
@@ -304,7 +291,10 @@ async function startCodi(method: Codi, phone?: string) {
   if (activeCharge && stageState[other] === "waiting") idleStep(other); // un solo cobro activo a la vez
   activeCharge = null;
   clearTimeout(pollTimer);
-  loadingStep(method);
+  if (method === "qr" && stageState.qr !== "idle") idleStep("qr");
+  const button = $<HTMLButtonElement>(".stage-action button", stage(method));
+  button.disabled = true;
+  button.textContent = method === "qr" ? "Generando…" : "Enviando…";
   try {
     const result = await api<{ api_key: string; charge: Charge }>("/v1/early-access/codi", {
       method: "POST", key: storedKey(), body: JSON.stringify({ method, ...(phone ? { phone_mx: phone } : {}) }),
@@ -336,7 +326,7 @@ document.querySelectorAll<HTMLElement>(".codi-stage[id^='stage-']").forEach((el)
     if (phone.length !== 10) {
       const err = $("#push-error");
       err.textContent = "Escribe un celular de 10 dígitos.";
-      err.classList.remove("hidden");
+      err.className = "text-[12px] text-[#f87171] leading-relaxed";
       input.focus();
       return;
     }

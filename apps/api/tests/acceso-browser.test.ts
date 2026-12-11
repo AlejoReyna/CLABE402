@@ -67,7 +67,8 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       const context = await open(width, height);
       const page = await context.newPage();
       await page.goto(ORIGIN + "/");
-      await page.waitForFunction(() => document.querySelectorAll("[data-icon] svg").length >= 5);
+      await page.locator("#stage-qr #qr-img.qr-dim[src^='data:image/png']").waitFor({ state: "attached" });
+      assert.equal(await page.locator("[data-icon]").count(), 0, "no icons or arrows");
       assert.equal(await page.locator("#state-seg").count(), 0, "no preview switcher");
       assert.equal(await page.getByText(/Riel Banxico|Face ID/).count(), 0, "no filler rows");
       if (width >= 640) {
@@ -76,7 +77,8 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
           const card = document.querySelector(`[data-card="${m}"]`)!;
           const copy = card.querySelector(".card-copy")!.getBoundingClientRect();
           const area = card.querySelector(".codi-stage")!.getBoundingClientRect();
-          return [Math.round(copy.height), Math.round(area.top), Math.round(area.height)];
+          const button = card.querySelector(".stage-action button")!.getBoundingClientRect();
+          return [Math.round(copy.height), Math.round(area.top), Math.round(area.height), Math.round(button.top), Math.round(button.height)];
         }));
         assert.ok(boxes.every((b) => JSON.stringify(b) === JSON.stringify(boxes[0])), JSON.stringify(boxes));
       }
@@ -100,7 +102,8 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       await qrPage.goto(ORIGIN + "/");
       if (width < 640) await qrPage.click('[data-tab="qr"]');
       await qrPage.click("#qr-start");
-      await qrPage.locator("[data-card='qr'] #qr-img[src^='data:image/png']").waitFor();
+      await qrPage.locator("#stage-qr[data-state='waiting'] #qr-img:not(.qr-dim)[src^='data:image/png']").waitFor();
+      await qrPage.waitForTimeout(800);
       assert.equal(await qrPage.locator("#method-modal").count(), 0, "no popup");
       await shot(qrPage, `${width}-3-qr`);
       const key = await qrPage.evaluate(() => localStorage.getItem("rfl.k"));
