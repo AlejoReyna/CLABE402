@@ -9,7 +9,7 @@ type Shape = { id: string; aspect: number; scale: number; x: Float32Array; y: Fl
 
 const HOLD_MS = 1300;
 const MORPH_MS = 700;
-const GOLD = "230,0,126";
+const GOLD = "201,201,207";
 
 function decode(entry: { id: string; aspect: number; scale: number; pts: string }): Shape {
   const raw = Uint8Array.from(atob(entry.pts), (c) => c.charCodeAt(0));
