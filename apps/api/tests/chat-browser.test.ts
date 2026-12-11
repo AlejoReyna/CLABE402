@@ -40,7 +40,10 @@ const sampleThreads = (now: number) => [
 
 test("chat: clean start, voucher-only 402 inside the thread, auto-retry after redeem, wallet and threads",
   { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 60_000 }, async (t) => {
-    const f = await fixture(true, undefined, 1n);
+    // The fixture upstream is always warm; let this voucher-only flow wake/report it like before.
+    const f = await fixture(true, undefined, 1n, {
+      trial: { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: true },
+    });
     t.after(f.close);
     const shots = process.env.CHAT_SHOTS;
     if (shots) await mkdir(shots, { recursive: true });

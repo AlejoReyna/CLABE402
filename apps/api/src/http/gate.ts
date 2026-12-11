@@ -3,7 +3,9 @@ import { getCookie } from "hono/cookie";
 import { apiError } from "../application/chat.js";
 
 export const gateCookie = "c402";
-const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt"]);
+// The early-access routes are how a guest gets in from the home page, like redeeming a voucher.
+const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt",
+  "/v1/early-access/status", "/v1/early-access/codi"]);
 const CACHE_MS = 30_000;
 const publicPages = /^\/(?:$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$)/;
 

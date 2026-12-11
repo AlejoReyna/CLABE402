@@ -30,3 +30,24 @@ export function modelRoutingStrategy(
     },
   };
 }
+
+/** Room kept for the answer when checking whether a prompt fits a model's context. */
+export const CONTEXT_ANSWER_RESERVE = 4096;
+
+/**
+ * Rough prompt size in tokens (~3.5 characters per token, images counted as 1k each), used only to decide
+ * whether a request fits a model whose vLLM was started with a short --max-model-len.
+ */
+export function estimatePromptTokens(request: unknown): number {
+  let images = 0;
+  const text = JSON.stringify(request).replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]*/g, () => {
+    images += 1;
+    return "data:,";
+  });
+  return Math.ceil(text.length / 3.5) + images * 1024;
+}
+
+export function fitsContext(request: unknown, maxContext?: number): boolean {
+  if (!maxContext) return true;
+  return estimatePromptTokens(request) + CONTEXT_ANSWER_RESERVE <= maxContext;
+}

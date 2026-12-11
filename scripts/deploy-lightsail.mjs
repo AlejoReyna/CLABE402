@@ -8,7 +8,7 @@ const defaultModelId = "Qwen/Qwen3.6-35B-A3B-FP8";
 const [region, image] = process.argv.slice(2);
 const secretNames = ["PEY_API_KEY", "PEY_WEBHOOK_SECRET", "DATABASE_URL", "UPSTREAM_LLM_API_KEY"];
 // Optional secrets are passed through when set, and kept out of the aws CLI environment like the required ones.
-const optionalSecretNames = ["ADMIN_TOKEN", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY"];
+const optionalSecretNames = ["ADMIN_TOKEN", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY", "UPSTREAM_EXTRA_MODELS"];
 
 function aws(args) {
   const env = { ...process.env, AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off" };
@@ -99,6 +99,9 @@ async function deploy() {
     "PRIORITY_CAMPAIGNS", "PRIORITY_RATE_PER_MINUTE", "PUBLIC_GPU_MAX_INFLIGHT", "PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT",
     "GPU_INSTANCE_ID", "GPU_AWS_REGION", "GPU_AWS_ACCESS_KEY_ID", "GPU_AWS_SECRET_ACCESS_KEY",
     "INFERENCE_PROVIDER", "GPU_MODEL", "UPSTREAM_VISION_ENABLED", "WEB_SEARCH_ENABLED",
+    // Acceso anticipado: vencimiento, topes de saldo regalado y límites de cuentas de prueba (todas opcionales).
+    "VOUCHER_ACCESS_HOURS", "PROMO_BUDGET_MXN_DAY", "PROMO_BUDGET_MXN_TOTAL", "EARLY_ACCESS_ENABLED", "EARLY_ACCESS_BONUS_MXN",
+    "EARLY_ACCESS_DAILY", "EARLY_ACCESS_SLOTS", "TRIAL_MAX_INFLIGHT", "TRIAL_RATE_PER_MINUTE", "TRIAL_MAX_COMPLETION_TOKENS", "TRIAL_WAKES_GPU", "VOUCHER_MAX_PER_IP_DAY",
     ...optionalSecretNames,
   ]) {
     if (process.env[name]) environment[name] = process.env[name];

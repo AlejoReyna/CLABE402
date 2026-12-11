@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="es-MX" class="dark">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#0a0a0b">
+    <meta name="description" content="Acceso anticipado a Clabe402: IA en pesos mexicanos con un voucher o una recarga directa por CoDi.">
+    <link rel="icon" href="/favicon.png" type="image/png">
+    <link rel="apple-touch-icon" href="/favicon.png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+    <title>Clabe402 — Acceso anticipado</title>
+  </head>
+  <body class="selection:bg-[#c9c9cf]/25 selection:text-white">
+    <div class="min-h-screen flex flex-col">
+      <header class="w-full max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+        <a href="/" id="brand-logo" aria-label="CLABE402" class="flex items-center gap-2.5 group focus:outline-none">
+          <canvas id="logo-dots" class="logo-dots shrink-0" width="80" height="64" aria-hidden="true"></canvas>
+          <span id="scramble-logo" class="font-display text-[17px] font-semibold tracking-[0.04em] text-white select-none inline-flex items-center">CLABE<span class="font-digits text-[#c9c9cf]">402</span></span>
+        </a>
+      </header>
+
+      <main class="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-8 pb-16 flex flex-col justify-center">
+        <div class="max-w-2xl mb-10">
+          <h1 class="reveal-item text-[30px] sm:text-[40px] font-medium tracking-[-0.03em] text-[#f4f4f5] leading-[1.12]" style="animation-delay: 0ms;">
+            Bienvenido al acceso anticipado
+          </h1>
+          <p class="reveal-item mt-3 text-[15px] sm:text-[16px] text-[#9a9aa2] leading-relaxed" style="animation-delay: 80ms;">
+            Sin listas de espera ni tarjetas internacionales. Activa tu acceso anticipado con un voucher o una recarga directa por CoDi.
+          </p>
+        </div>
+
+        <div class="sm:hidden mb-4 -mx-1 reveal-item" style="animation-delay: 120ms;">
+          <div class="relative inline-flex items-center gap-1 p-1" role="tablist" aria-label="Método de acceso">
+            <div id="tab-pill" class="tab-pill" aria-hidden="true"></div>
+            <button type="button" role="tab" data-tab="voucher" class="relative z-10 h-11 px-5 rounded-full text-[17px] font-medium text-white transition-colors">Voucher</button>
+            <button type="button" role="tab" data-tab="qr" class="relative z-10 h-11 px-5 rounded-full text-[17px] font-medium text-[#8a8a95] transition-colors">QR</button>
+            <button type="button" role="tab" data-tab="push" class="relative z-10 h-11 px-5 rounded-full text-[17px] font-medium text-[#8a8a95] transition-colors">Push</button>
+          </div>
+        </div>
+
+        <section class="cards-grid grid grid-cols-1 sm:grid-cols-3 gap-4 lg:gap-5" aria-label="Métodos de acceso anticipado">
+
+          <!-- Tarjeta 1: voucher -->
+          <article data-card="voucher" class="grok-card reveal-item p-5 lg:p-6" style="animation-delay: 160ms;">
+            <div class="grok-card-body">
+              <div class="card-copy">
+                <h2 class="text-[22px] font-medium tracking-[-0.02em] text-[#f4f4f5] leading-snug">Redime un voucher</h2>
+                <p class="mt-2 text-[14px] text-[#9a9aa2] leading-relaxed">¿Vienes de LinkedIn? Redime el voucher antes de que alguien más lo haga.</p>
+              </div>
+              <form class="codi-stage grok-inner" id="inline-voucher-box" autocomplete="off" novalidate>
+                <div class="stage-step">
+                  <div class="stage-main">
+                    <label for="inline-voucher-input" class="block text-[13px] font-medium text-[#e4e4e7]">Código de voucher</label>
+                    <input id="inline-voucher-input" name="code" type="text" autocomplete="off" spellcheck="false" maxlength="40"
+                      placeholder="CL402-XXXX" autocapitalize="characters"
+                      class="w-full h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-wider uppercase text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
+                    <div id="inline-voucher-hint" class="text-[12px] text-[#71717a] leading-relaxed text-center" role="status" aria-live="polite">Un solo uso por código.</div>
+                  </div>
+                  <div class="stage-action">
+                    <button type="submit" id="inline-voucher-submit"
+                      class="md-ripple md-ripple-dark w-full h-11 rounded-[10px] bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[13px] font-semibold text-[#0a0a0b] transition-colors disabled:opacity-60 disabled:cursor-wait">Canjear voucher</button>
+                  </div>
+                </div>
+              </form>
+            </div>
+            <div class="redeemed-overlay"><div class="redeemed-label"></div></div>
+          </article>
+
+          <!-- Tarjeta 2: QR CoDi (el QR se genera aquí mismo) -->
+          <article data-card="qr" class="grok-card reveal-item p-5 lg:p-6" style="animation-delay: 320ms;">
+            <div class="grok-card-body">
+              <div class="card-copy">
+                <h2 class="text-[22px] font-medium tracking-[-0.02em] text-[#f4f4f5] leading-snug">Recarga con QR CoDi</h2>
+                <p class="mt-2 text-[14px] text-[#9a9aa2] leading-relaxed">
+                  Haz un pago de <span class="font-digits text-[#f4f4f5]">$0.01 MXN</span> con CoDi para obtener un voucher de <span class="font-digits text-[#f4f4f5]" data-bonus>$20.00 MXN</span> para usar en la plataforma.
+                </p>
+              </div>
+              <div class="codi-stage grok-inner" id="stage-qr" aria-live="polite"></div>
+            </div>
+            <div class="redeemed-overlay"><div class="redeemed-label"></div></div>
+          </article>
+
+          <!-- Tarjeta 3: push CoDi (todo pasa dentro de la tarjeta) -->
+          <article data-card="push" class="grok-card reveal-item p-5 lg:p-6" style="animation-delay: 480ms;">
+            <div class="grok-card-body">
+              <div class="card-copy">
+                <h2 class="text-[22px] font-medium tracking-[-0.02em] text-[#f4f4f5] leading-snug">Notificación push CoDi</h2>
+                <p class="mt-2 text-[14px] text-[#9a9aa2] leading-relaxed">
+                  Realiza un pago de <span class="font-digits text-[#f4f4f5]">$0.01 MXN</span> con CoDi mediante una notificación push y recibirás un voucher de <span class="font-digits text-[#f4f4f5]" data-bonus>$20.00 MXN</span> para probar en la plataforma.
+                </p>
+              </div>
+              <div class="codi-stage grok-inner" id="stage-push" aria-live="polite"></div>
+            </div>
+            <div class="redeemed-overlay"><div class="redeemed-label"></div></div>
+          </article>
+        </section>
+
+        <div class="mt-8 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#6e6e77]">
+          <span>Todos los métodos acreditan saldo en pesos mexicanos sin suscripción mensual.</span>
+          <span class="font-digits">HTTP 402 · CoDi Banxico</span>
+        </div>
+      </main>
+    </div>
+
+    <script type="module" src="/src/acceso/main.ts"></script>
+  </body>
+</html>

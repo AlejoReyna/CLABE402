@@ -159,6 +159,7 @@ export function createAdminRouter(deps: AdminDeps) {
     await store.createVouchers({
       codes: codes.map((code) => code.normalized), campaign: input.data.campaign,
       amount: voucherAmountMicros(input.data.amount_mxn), maxRedemptions: uses, expiresAt,
+      ...(input.data.access_hours !== undefined ? { accessHours: input.data.access_hours } : {}),
     });
     return c.json({
       codes: codes.map((code) => code.display), campaign: input.data.campaign,

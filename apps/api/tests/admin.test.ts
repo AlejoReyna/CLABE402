@@ -167,7 +167,7 @@ test("voucher reset lets a burned code redeem again from the same network", asyn
   // Gift vouchers are refused: the amount already left the sender's balance.
   const session = await env.session();
   await env.seed(session.id, 10_000_000n);
-  const giftCode = "CLBETEST1234";
+  const giftCode = "CLBE" + randomUUID().replaceAll("-", "").slice(0, 8).toUpperCase();
   const issued = await env.store.issueGiftVoucher(session.id, {
     giftId: randomUUID(), code: giftCode, amount: 5_000_000n,
     recipientEmail: "gift-reset@example.com", expiresAt: new Date(Date.now() + 7 * 86_400_000),

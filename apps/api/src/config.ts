@@ -8,6 +8,22 @@ const decimalSetting = z.string().regex(/^\d{1,4}(\.\d{1,6})?$/).refine((v) => N
 const optionalString = z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
   z.string().trim().min(1).optional());
 
+const extraModelSchema = z.object({
+  id: z.string().trim().regex(/^[\w.:-]{1,64}$/),
+  label: z.string().trim().min(1).max(80).optional(),
+  upstream: z.string().trim().min(1),
+  baseUrl: https,
+  apiKey: z.string().trim().min(1),
+  inputUsd: decimalSetting.default("0.40"),
+  outputUsd: decimalSetting.default("1.20"),
+  vision: z.boolean().default(false),
+  /** Context the vLLM was started with (--max-model-len). Longer requests go to the primary model. */
+  maxContext: z.number().int().min(1024).max(10_000_000).optional(),
+  provider: z.string().trim().min(1).max(60).optional(),
+  gpu: z.string().trim().min(1).max(60).optional(),
+  region: z.string().trim().min(1).max(40).optional(),
+});
+
 const schema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(8787),
   DATABASE_URL: z.string().url().refine((value) => /^postgres(ql)?:\/\//.test(value)),
@@ -40,6 +56,12 @@ const schema = z.object({
   // replays it as SSE: a switch to flip if a provider's native stream breaks again.
   UPSTREAM_SECONDARY_STREAM: z.enum(["emulate", "native"]).default("native"),
   UPSTREAM_SECONDARY_VISION: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // More catalog models, each on its own OpenAI-compatible vLLM (e.g. Google Cloud Run). JSON array; see
+  // extraModelSchema. Each gets its own client, is woken by /v1/warmup and can cap its context.
+  UPSTREAM_EXTRA_MODELS: z.preprocess((value) => {
+    if (typeof value !== "string" || value.trim() === "") return [];
+    try { return JSON.parse(value); } catch { return value; }
+  }, z.array(extraModelSchema).max(8)),
   // Judging lane: comma-separated voucher campaigns whose accounts skip the public limits (e.g. "jurado").
   PRIORITY_CAMPAIGNS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(z.string().regex(/^[\w-]{1,40}$/))),
@@ -80,6 +102,23 @@ const schema = z.object({
   ADMIN_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(https.transform((value) => new URL(value).origin))),
   VOUCHER_MAX_PER_IP_DAY: z.coerce.number().int().min(1).max(50).default(2),
+  // Acceso anticipado (portada /). Un voucher de prueba da acceso por estas horas desde que se canjea (0 = sin
+  // vencimiento). No aplica a vouchers de jurado (PRIORITY_CAMPAIGNS), de regalo ni pagados.
+  VOUCHER_ACCESS_HOURS: z.coerce.number().int().min(0).max(8760).default(24),
+  // Tope de saldo regalado (vouchers de prueba + bonos de $0.01): en 24 h móviles y en total. Al llegar, se pausa.
+  PROMO_BUDGET_MXN_DAY: z.coerce.number().min(0).max(100_000).default(300),
+  PROMO_BUDGET_MXN_TOTAL: z.coerce.number().min(0).max(1_000_000).default(1500),
+  // Pagar $0.01 MXN por CoDi (QR o push) da un saldo de prueba de este monto, como mucho EARLY_ACCESS_DAILY veces al día.
+  EARLY_ACCESS_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
+  EARLY_ACCESS_BONUS_MXN: z.coerce.number().min(1).max(100).default(20),
+  EARLY_ACCESS_DAILY: z.coerce.number().int().min(0).max(1000).default(15),
+  // Canjes totales por tarjeta de la portada (voucher, QR, push). 1 = solo la primera persona de cada una; 0 = sin límite.
+  EARLY_ACCESS_SLOTS: z.coerce.number().int().min(0).max(100000).default(1),
+  // Cuentas de prueba: solicitudes a la vez, por minuto, tokens de salida por respuesta y si pueden prender la GPU.
+  TRIAL_MAX_INFLIGHT: z.coerce.number().int().min(1).max(10).default(1),
+  TRIAL_RATE_PER_MINUTE: z.coerce.number().int().min(1).max(120).default(8),
+  TRIAL_MAX_COMPLETION_TOKENS: z.coerce.number().int().min(64).max(4096).default(1024),
+  TRIAL_WAKES_GPU: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   GIFT_EMAIL_LAMBDA_NAME: optionalString,
   GIFT_EMAIL_AWS_REGION: optionalString,
   // GPU propia bajo demanda: si está, el gateway prende esta EC2 cuando vLLM no responde.
