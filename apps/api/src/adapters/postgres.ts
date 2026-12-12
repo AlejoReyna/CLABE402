@@ -33,6 +33,18 @@ function hash(key: string) {
   return createHash("sha256").update(key).digest("hex");
 }
 
+export const DEVICE_TTL_SECONDS = 300;
+// Consonants only (RFC 8628 §6.1): no vowels (no words), no look-alikes such as 0/O or 1/I.
+const USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ";
+function deviceUserCode() {
+  const letters = Array.from({ length: 8 }, () => USER_CODE_ALPHABET[randomInt(USER_CODE_ALPHABET.length)]!);
+  return letters.slice(0, 4).join("") + "-" + letters.slice(4).join("");
+}
+function isUniqueViolation(error: unknown) {
+  const cause = (error as { cause?: { code?: string }; code?: string });
+  return cause?.code === "23505" || cause?.cause?.code === "23505";
+}
+
 function toCharge(row: ChargeRow) {
   return chargeSchema.parse({
     id: row.id,
@@ -255,6 +267,91 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       SELECT account_id FROM api_keys k JOIN accounts a ON a.id = k.account_id
       WHERE k.key_hash = ${hash(key)} AND k.revoked_at IS NULL AND a.status <> 'paused'`);
     return row?.account_id;
+  }
+
+  /**
+   * Terminal linking (RFC 8628 style). The device secret is stored only as a hash; the short user code is what
+   * the person reads and compares. Expires after DEVICE_TTL_SECONDS (5 min at most, enforced by the table too).
+   */
+  async createDeviceAuthorization(ipHash: string, client: string) {
+    const deviceCode = randomBytes(32).toString("base64url");
+    await this.db.execute(sql`UPDATE device_authorizations SET status = 'expired'
+      WHERE status IN ('pending', 'approved') AND expires_at <= now()`);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const userCode = deviceUserCode();
+      try {
+        await this.db.execute(sql`INSERT INTO device_authorizations (id, device_code_hash, user_code, client, ip_hash, expires_at)
+          VALUES (${randomUUID()}, ${hash(deviceCode)}, ${userCode}, ${client}, ${ipHash}, now() + make_interval(secs => ${DEVICE_TTL_SECONDS}))`);
+        return { deviceCode, userCode, expiresIn: DEVICE_TTL_SECONDS };
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+      }
+    }
+    throw new Error("No free device user code");
+  }
+
+  /** A pending request by its short code, for the approval page. Expired or decided ones are not shown. */
+  async lookupDeviceAuthorization(userCode: string) {
+    const { rows: [row] } = await this.db.execute<{ client: string; created_at: string; expires_at: string }>(sql`
+      SELECT client, created_at, expires_at FROM device_authorizations
+      WHERE user_code = ${userCode} AND status = 'pending' AND expires_at > now()`);
+    return row ? { client: row.client, created_at: new Date(row.created_at).toISOString(), expires_at: new Date(row.expires_at).toISOString() } : null;
+  }
+
+  /** Approves (for this account) or rejects a pending request. Only a pending, unexpired one changes. */
+  async decideDeviceAuthorization(userCode: string, account: string, approve: boolean) {
+    const { rowCount } = await this.db.execute(sql`UPDATE device_authorizations
+      SET status = ${approve ? "approved" : "denied"}, account_id = ${approve ? account : null}, decided_at = now()
+      WHERE user_code = ${userCode} AND status = 'pending' AND expires_at > now()`);
+    return Boolean(rowCount);
+  }
+
+  /**
+   * The terminal's poll. An approved request is consumed in the same transaction that creates the terminal's
+   * own key (row lock: two polls at once cannot both get one). Returns the key once; never stores it in clear.
+   */
+  async pollDeviceAuthorization(deviceCode: string, intervalSeconds: number): Promise<
+    { status: "pending" | "slow_down" | "denied" | "expired" | "invalid" } |
+    { status: "approved"; api_key: string; account: string }
+  > {
+    return this.db.transaction(async (tx) => {
+      const { rows: [row] } = await tx.execute<{ id: string; status: string; account_id: string | null; expired: boolean; too_soon: boolean }>(sql`
+        SELECT id, status, account_id, expires_at <= now() AS expired,
+          (last_poll_at IS NOT NULL AND last_poll_at > now() - make_interval(secs => ${intervalSeconds - 1})) AS too_soon
+        FROM device_authorizations WHERE device_code_hash = ${hash(deviceCode)} FOR UPDATE`);
+      if (!row) return { status: "invalid" as const };
+      if (row.status === "denied") return { status: "denied" as const };
+      if (row.status !== "pending" && row.status !== "approved") return { status: "expired" as const };
+      if (row.expired) {
+        await tx.execute(sql`UPDATE device_authorizations SET status = 'expired' WHERE id = ${row.id}`);
+        return { status: "expired" as const };
+      }
+      await tx.execute(sql`UPDATE device_authorizations SET last_poll_at = now() WHERE id = ${row.id}`);
+      if (row.too_soon) return { status: "slow_down" as const };
+      if (row.status === "pending" || !row.account_id) return { status: "pending" as const };
+      const { rows: [active] } = await tx.execute<{ id: string }>(sql`
+        SELECT id FROM accounts WHERE id = ${row.account_id} AND status <> 'paused'`);
+      await tx.execute(sql`UPDATE device_authorizations SET status = ${active ? "consumed" : "denied"}, consumed_at = now() WHERE id = ${row.id}`);
+      if (!active) return { status: "denied" as const };
+      const key = "sk-refill-" + randomBytes(32).toString("base64url");
+      await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix, created_via, device_authorization_id)
+        VALUES (${hash(key)}, ${row.account_id}, ${key.slice(0, 15)}, 'terminal', ${row.id})`);
+      return { status: "approved" as const, api_key: key, account: row.account_id };
+    });
+  }
+
+  /** The terminal gave up (Ctrl+C): the code can no longer be approved or used. */
+  async cancelDeviceAuthorization(deviceCode: string) {
+    const { rowCount } = await this.db.execute(sql`UPDATE device_authorizations SET status = 'cancelled'
+      WHERE device_code_hash = ${hash(deviceCode)} AND status IN ('pending', 'approved')`);
+    return Boolean(rowCount);
+  }
+
+  /** `clabe402 logout`: revokes the key it is called with, only if it is a terminal key. */
+  async revokeTerminalKey(key: string) {
+    const { rowCount } = await this.db.execute(sql`UPDATE api_keys SET revoked_at = now()
+      WHERE key_hash = ${hash(key)} AND revoked_at IS NULL AND created_via = 'terminal'`);
+    return Boolean(rowCount);
   }
 
   async rate(scope: string, maximum: number, seconds = 60) {
