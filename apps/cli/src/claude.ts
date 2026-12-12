@@ -1,8 +1,7 @@
-import { spawn } from "node:child_process";
 import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_MODEL, type Session } from "./codex.js";
+import type { Session } from "./codex.js";
 
 /**
  * Claude Code against Clabe402. Claude Code speaks Anthropic Messages (POST /v1/messages) when ANTHROPIC_BASE_URL
@@ -11,9 +10,17 @@ import { DEFAULT_MODEL, type Session } from "./codex.js";
  */
 export const CLAUDE_TOOLS = "Bash,Read,Edit,Write,Glob,Grep";
 
-export function claudeEnv(gatewayUrl: string, apiKey: string, contextWindow: number, model = DEFAULT_MODEL) {
+/** Other providers Claude Code could be switched to by the user's environment. */
+export const PROVIDER_SWITCHES = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"];
+
+/**
+ * Environment for the Claude Code child process only: the user's shell, profiles and settings stay as they are.
+ * The model and its limits come from the gateway's catalog.
+ */
+export function claudeEnv(gatewayUrl: string, apiKey: string, contextWindow: number, model: string, maxOutputTokens = 4096,
+  base: NodeJS.ProcessEnv = process.env) {
   const env: NodeJS.ProcessEnv = {
-    ...process.env,
+    ...base,
     ANTHROPIC_BASE_URL: gatewayUrl,
     ANTHROPIC_AUTH_TOKEN: apiKey,
     ANTHROPIC_MODEL: model,
@@ -23,11 +30,14 @@ export function claudeEnv(gatewayUrl: string, apiKey: string, contextWindow: num
     CLAUDE_CODE_SUBAGENT_MODEL: model,
     // The model id is not a Claude id, so Claude Code would assume 1M tokens and never compact in time.
     CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(contextWindow),
-    // Claude Code reserves room for its default 32k-token answer; the gateway caps answers at 4096 anyway.
-    CLAUDE_CODE_MAX_OUTPUT_TOKENS: "4096",
+    // Claude Code reserves room for its default 32k-token answer; the gateway publishes its own cap.
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(maxOutputTokens),
+    // No telemetry or update checks to third parties while it runs against Clabe402 (same as the web guide).
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  // An Anthropic key in the environment would win over the gateway token.
+  // An Anthropic key in the environment would win over the gateway token, and a provider switch would skip it.
   delete env.ANTHROPIC_API_KEY;
+  for (const name of PROVIDER_SWITCHES) delete env[name];
   return env;
 }
 
@@ -113,13 +123,4 @@ export function claudeFits(session: Session, contextWindow: number) {
   const overheadTokens = 6_000;
   const estimated = Math.ceil(session.chars / 3.5);
   return { estimated, fits: estimated + overheadTokens < contextWindow * 0.8 };
-}
-
-export function launchClaude(args: string[], env: NodeJS.ProcessEnv) {
-  const bin = process.env.CLABE402_CLAUDE_BIN ?? "claude";
-  return new Promise<number>((resolve, reject) => {
-    const child = spawn(bin, ["--tools", CLAUDE_TOOLS, ...args], { stdio: "inherit", env });
-    child.on("error", (error) => reject(error));
-    child.on("exit", (code) => resolve(code ?? 1));
-  });
 }
