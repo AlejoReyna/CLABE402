@@ -83,6 +83,49 @@ test("T13 si fallan todos los intentos no hay cobro (V-14)", async () => {
   assert.deepEqual(events, ["reserve", "release"]);
 });
 
+test("F6 TimeoutError no se reintenta: una sola llamada y error inmediato", async () => {
+  let calls = 0;
+  const { gateway, sleeps, events } = harness(async () => {
+    calls++;
+    const error = new Error("The operation timed out");
+    error.name = "TimeoutError";
+    throw error;
+  });
+  const response = await gateway.run("acct", model, ask());
+  assert.equal(calls, 1);
+  assert.deepEqual(sleeps, []);
+  assert.equal(response.status, 503, "el timeout se mapea al error de siempre (warmingUp)");
+  assert.deepEqual(events, ["reserve", "release"]);
+});
+
+test("F6 AbortError ajeno tampoco se reintenta", async () => {
+  let calls = 0;
+  const { gateway, sleeps } = harness(async () => {
+    calls++;
+    const error = new Error("aborted");
+    error.name = "AbortError";
+    throw error;
+  });
+  const response = await gateway.run("acct", model, ask());
+  assert.equal(calls, 1);
+  assert.deepEqual(sleeps, []);
+  assert.equal(response.status, 503);
+});
+
+test("F6 ECONNREFUSED sí se reintenta (error de conexión)", async () => {
+  let calls = 0;
+  const { gateway, sleeps, events } = harness(async () => {
+    calls++;
+    if (calls === 1) throw new Error("connect ECONNREFUSED 127.0.0.1:8000");
+    return Response.json(okBody);
+  });
+  const response = await gateway.run("acct", model, ask());
+  assert.equal(response.status, 200);
+  assert.equal(calls, 2);
+  assert.deepEqual(sleeps, [500]);
+  assert.deepEqual(events, ["reserve", "settle"]);
+});
+
 test("T13 el 503 vacío de GPU encendiéndose (warmup) no se reintenta", async () => {
   let calls = 0;
   const { gateway, sleeps } = harness(async () => {

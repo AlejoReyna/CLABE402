@@ -516,7 +516,8 @@ export class ChatGateway {
 
   /**
    * Upstream retries (T13): at most 2 retries (500 ms, then 1 s) on 502/503/504 or a
-   * connection reset/timeout — only before the first byte of the response. 4xx are never
+   * connection failures (reset/refused/fetch failed — never timeouts, F6) — only before the
+   * first byte of the response. 4xx are never
    * retried, nor a stream that already started. The GPU-booting state is distinct: the
    * WakingProvider answers 503 with an empty body, and those are left to the warmup path.
    * The reservation is taken once in execute(), so a retry never double-books.
@@ -532,9 +533,10 @@ export class ChatGateway {
         await response.body?.cancel().catch(() => undefined);
       } catch (error) {
         if (signal?.aborted) throw error;
-        const retryable = error instanceof Error && (
-          error.name === "TimeoutError" || error.name === "AbortError"
-          || /ECONNRESET|EPIPE|fetch failed|socket|network|connection/i.test(error.message));
+        // F6: only connection failures retry. TimeoutError/AbortError never do — a request that
+        // already waited out UPSTREAM_TIMEOUT_MS must fail fast into the usual warmingUp error.
+        const retryable = error instanceof Error
+          && /ECONNRESET|ECONNREFUSED|EPIPE|fetch failed|socket hang up/i.test(error.message);
         if (!retryable || attempt >= delays.length) throw error;
       }
       await sleep(delays[attempt]!);
