@@ -144,6 +144,9 @@ jobs:
           VOUCHER_MAX_PER_IP_DAY: ${{ vars.VOUCHER_MAX_PER_IP_DAY }}
           # Muestra `npx clabe402 <app>` en "Configurar en otra app" (paquete ya publicado en npm).
           CLI_NPX_ENABLED: ${{ vars.CLI_NPX_ENABLED }}
+          # Chat web: modelos que muestra (ids públicos, p. ej. gemma-4-26b) y el predeterminado. Vacío = todo el catálogo.
+          CHAT_VISIBLE_MODELS: ${{ vars.CHAT_VISIBLE_MODELS }}
+          CHAT_DEFAULT_MODEL: ${{ vars.CHAT_DEFAULT_MODEL }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log

@@ -237,6 +237,25 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return { id, api_key: key, handle };
   }
 
+  /**
+   * Una cuenta abierta por la portada para pagar $0.01 (QR o push) no es un acceso hasta que el webhook le acredita
+   * el bono. Mientras tanto no conversa ni recarga: "payment_pending" si su cobro sigue abierto, "not_granted" si
+   * se pagó sin bono (otra persona ganó el cupo o ese celular ya tenía uno). null = no es una de esas cuentas,
+   * o ya se volvió una cuenta normal con una recarga propia pagada.
+   */
+  async earlyAccessBlock(account: string): Promise<"payment_pending" | "not_granted" | null> {
+    const { rows: [row] } = await this.db.execute<{ blocked: boolean; open: boolean }>(sql`
+      SELECT a.trial_method IS NULL
+          AND EXISTS (SELECT 1 FROM codi_charges c WHERE c.account_id = a.id AND c.kind = 'EARLY_ACCESS')
+          AND NOT EXISTS (SELECT 1 FROM codi_charges c WHERE c.account_id = a.id AND c.kind <> 'EARLY_ACCESS' AND c.status = 'PAID')
+          AS blocked,
+        EXISTS (SELECT 1 FROM codi_charges c WHERE c.account_id = a.id AND c.kind = 'EARLY_ACCESS'
+          AND c.status IN ('CREATING', 'PENDING') AND (c.expires_at IS NULL OR c.expires_at > now())) AS open
+      FROM accounts a WHERE a.id = ${account}`);
+    if (!row?.blocked) return null;
+    return row.open ? "payment_pending" : "not_granted";
+  }
+
   /** Estado del acceso anticipado de una cuenta, para la portada: método usado, vencimiento y último cobro de $0.01. */
   async earlyAccessState(account: string) {
     const { rows: [row] } = await this.db.execute<{
