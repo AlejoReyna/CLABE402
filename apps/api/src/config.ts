@@ -78,7 +78,7 @@ const schema = z.object({
   UPSTREAM_VISION_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   // Server-executed web_search/web_fetch tools (domain/web-tools.ts). On unless "0".
   WEB_SEARCH_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
-  // Tavily key when set; without it, adapters/web-search.ts falls back to DuckDuckGo HTML.
+  // Tavily key (secret). Without it web tools stay disabled: not announced, not executed.
   WEB_SEARCH_API_KEY: z.string().trim().min(1).optional(),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),

@@ -137,13 +137,15 @@ const runtime = {
   gpu: settings.GPU_MODEL ?? (inferredProvider ? "NVIDIA L40S 48 GB" : undefined),
   region: settings.GPU_AWS_REGION ?? (settings.GPU_INSTANCE_ID ? process.env.AWS_REGION ?? "us-east-2" : undefined),
   visionEnabled: settings.UPSTREAM_VISION_ENABLED,
-  searchEnabled: settings.WEB_SEARCH_ENABLED,
+  // No Tavily key → web tools are off entirely (the identity block says there is no internet).
+  searchEnabled: settings.WEB_SEARCH_ENABLED && Boolean(settings.WEB_SEARCH_API_KEY),
 };
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
   return charges.create(account, { method: "qr", amount_mxn: settings.ALLOW_TEST_CENT ? 0.01 : 20 });
 }, settings.fx, settings.markup, settings.minReservation, runtime,
-settings.WEB_SEARCH_ENABLED ? new HttpWebSearch({ apiKey: settings.WEB_SEARCH_API_KEY }) : undefined);
+settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
+  ? new HttpWebSearch({ apiKey: settings.WEB_SEARCH_API_KEY }) : undefined);
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(

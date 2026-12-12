@@ -232,7 +232,7 @@ export class ChatGateway {
 
   /** Gateway-executed web tools run only when the client declared them (or the hosted Responses equivalent). */
   private wantsServerTools(input: ChatRequest): boolean {
-    if (!this.webSearch || this.runtime.searchEnabled === false) return false;
+    if (!this.webSearch || this.webSearch.enabled === false || this.runtime.searchEnabled === false) return false;
     const names = (input.tools ?? []).map((tool) => tool.function.name).filter(isServerToolName);
     if (!names.length || input.tool_choice === "none") return false;
     if (input.tool_choice && typeof input.tool_choice === "object"
@@ -248,7 +248,8 @@ export class ChatGateway {
    * Calls to client tools are never executed here — they pass through untouched.
    */
   private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal): Promise<Response> {
-    const searchEnabled = this.webSearch ? this.runtime.searchEnabled ?? true : this.runtime.searchEnabled;
+    const searchEnabled = this.webSearch && this.webSearch.enabled !== false
+      ? this.runtime.searchEnabled ?? true : false;
     const contextual = withRuntimeContext(input, model, { ...this.runtime, ...model.runtime, searchEnabled });
     if (!this.wantsServerTools(contextual) || !this.webSearch) {
       return this.provider.complete(contextual, model.upstream, maxTokens, signal);
