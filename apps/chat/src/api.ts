@@ -275,38 +275,91 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
     return { kind: "payment", charge: parsed.success ? parsed.data : null, balance: body.error?.balance_mxn };
   }
   if (!response.ok || !response.body) throw apiError(response.status, await response.json().catch(() => null));
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
   let text = "";
   let usage: { prompt_tokens: number; completion_tokens: number } | undefined;
   let sources: Source[] = [];
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
-    let cut: number;
-    while ((cut = buffer.indexOf("\n\n")) !== -1) {
-      const frame = buffer.slice(0, cut);
-      buffer = buffer.slice(cut + 2);
-      for (const raw of frame.split("\n")) {
-        if (!raw.startsWith("data:")) continue;
-        const data = raw.slice(5).trim();
-        if (!data || data === "[DONE]") continue;
-        const chunk = JSON.parse(data);
-        if (chunk.object === "clabe402.event") {
-          if (chunk.type === "sources" && Array.isArray(chunk.items)) sources = chunk.items;
-          onEvent?.(chunk as Clabe402Event);
-          continue;
-        }
-        if (chunk.error) throw apiError(502, chunk);
-        if (chunk.usage) usage = chunk.usage;
-        const delta = chunk.choices?.[0]?.delta?.content;
-        if (delta) {
-          text += delta;
-          onText(text);
+  let sawDone = false;
+  let lastId = 0;
+  const streamId = response.headers.get("X-Clabe402-Stream-Id");
+  const handleData = (data: string) => {
+    if (!data) return;
+    if (data === "[DONE]") { sawDone = true; return; }
+    const chunk = JSON.parse(data);
+    if (chunk.object === "clabe402.event") {
+      if (chunk.type === "sources" && Array.isArray(chunk.items)) sources = chunk.items;
+      onEvent?.(chunk as Clabe402Event);
+      return;
+    }
+    if (chunk.error) throw apiError(502, chunk);
+    if (chunk.usage) usage = chunk.usage;
+    const delta = chunk.choices?.[0]?.delta?.content;
+    if (delta) {
+      text += delta;
+      onText(text);
+    }
+  };
+  const pump = async (body: ReadableStream<Uint8Array>) => {
+    const reader = body.pipeThrough(new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      let cut: number;
+      while ((cut = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        for (const raw of frame.split("\n")) {
+          if (raw.startsWith("id:")) {
+            const id = Number(raw.slice(3).trim());
+            if (Number.isFinite(id)) lastId = Math.max(lastId, id);
+            continue;
+          }
+          if (!raw.startsWith("data:")) continue;
+          handleData(raw.slice(5).trim());
         }
       }
     }
+    // Any trailing partial frame at close (no final blank line) still counts.
+    for (const raw of buffer.split("\n")) {
+      if (raw.startsWith("data:")) handleData(raw.slice(5).trim());
+    }
+  };
+  try {
+    await pump(response.body);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    // A dropped connection falls through to the resumable reconnect below (T8).
+  }
+  // Resumable streams (T8): if the connection dropped before [DONE], reconnect with growing
+  // backoff and continue the same message from the last frame id instead of starting over.
+  if (!sawDone && streamId) {
+    const sleepAbortable = (ms: number) => new Promise<void>((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason ?? new Error("Aborted"));
+      const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
+      const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new Error("Aborted")); };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    for (let attempt = 1; attempt <= 10 && !sawDone; attempt++) {
+      await sleepAbortable(Math.min(500 * 2 ** (attempt - 1), 5_000));
+      let resumed: Response;
+      try {
+        resumed = await fetch(endpoint(`/v1/chat/streams/${streamId}?after=${lastId}`), {
+          headers: authHeaders(), signal, referrerPolicy: "no-referrer", credentials: "omit",
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        continue;
+      }
+      if (resumed.status === 404) break;
+      if (!resumed.ok || !resumed.body) continue;
+      try {
+        await pump(resumed.body);
+      } catch (error) {
+        if (signal.aborted) throw error;
+      }
+    }
+    if (!sawDone) throw apiError(502, { error: { message: "Se cortó la conexión y no se pudo reanudar la respuesta." } });
   }
   return { kind: "done", text, usage, sources };
 }
