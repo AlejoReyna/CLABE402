@@ -1,5 +1,6 @@
 import { DescribeInstancesCommand, EC2Client, StartInstancesCommand } from "@aws-sdk/client-ec2";
 import type { InstanceState } from "../domain/gpu-status.js";
+import { markInferenceFailure, markInferenceResponse } from "../application/inference-observability.js";
 import type { ChatRequest, LlmProvider } from "../ports/services.js";
 
 export interface Ec2Starter {
@@ -31,9 +32,9 @@ export class Ec2GpuWaker {
     this.client = client ?? new EC2Client({ region, ...(credentials ? { credentials } : {}) });
   }
 
-  wake(): void {
+  wake(): boolean {
     const now = this.now();
-    if (now - this.lastCall < this.throttleMs) return;
+    if (now - this.lastCall < this.throttleMs) return false;
     this.lastCall = now;
     const attempt: { at: Date; error?: string } = { at: new Date(now) };
     this.lastStart = attempt;
@@ -45,6 +46,7 @@ export class Ec2GpuWaker {
         console.warn("GPU: StartInstances falló:", attempt.error);
       },
     );
+    return true;
   }
 
   /**
@@ -86,7 +88,7 @@ export class WakingProvider implements LlmProvider {
 
   constructor(
     private readonly inner: WarmableProvider,
-    private readonly waker: Pick<Ec2GpuWaker, "wake">,
+    private readonly waker: { wake(): boolean | void },
     private readonly probeTimeoutMs = 3_000,
     private readonly freshMs = 60_000,
     private readonly now = () => Date.now(),
@@ -95,18 +97,18 @@ export class WakingProvider implements LlmProvider {
   async complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
     if (this.now() - this.lastOk > this.freshMs) {
       if (!await this.inner.warmup(this.probeTimeoutMs)) {
-        this.waker.wake();
-        return new Response(null, { status: 503 });
+        const startDispatched = this.waker.wake() === true;
+        return markInferenceResponse(new Response(null, { status: 503 }), { warming: true, startDispatched });
       }
       this.lastOk = this.now();
     }
     try {
       const response = await this.inner.complete(request, upstreamModel, maxTokens, signal);
-      if ([502, 503, 504].includes(response.status)) this.waker.wake();
+      if ([502, 503, 504].includes(response.status)) return markInferenceResponse(response, { startDispatched: this.waker.wake() === true });
       else this.lastOk = this.now();
       return response;
     } catch (error) {
-      if (!signal?.aborted) this.waker.wake();
+      if (!signal?.aborted) markInferenceFailure(error, { startDispatched: this.waker.wake() === true });
       throw error;
     }
   }

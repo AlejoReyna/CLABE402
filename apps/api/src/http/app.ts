@@ -473,7 +473,9 @@ export function createApp({
     if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
     const fallbackModel = mode === "auto_saver" && secondary && selected === secondary.public.id
       ? primary : undefined;
-    return { model, sessionId: session.data, fallbackModel };
+    const requestedModelId = models.find((candidate) => candidate.public.id === request.model)?.public.id
+      ?? (request.model === "auto" ? "auto" : "other");
+    return { model, sessionId: session.data, fallbackModel, requestedModelId };
   }
 
   // Priority lane (judges): accounts created from a voucher of PRIORITY_CAMPAIGNS. Cached briefly per account.
@@ -608,7 +610,7 @@ export function createApp({
     const resolved = await prepareInference(c, account, input.data);
     if ("error" in resolved) return resolved.error;
     return trialLane(c, account, input.data, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
-      sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
+      sessionId: resolved.sessionId, requestedModelId: resolved.requestedModelId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
       clabe402Events: c.req.header("X-Clabe402-Events") === "1", liveEligible: true,
       clabe402Web: input.data.clabe402_web === true,
@@ -627,7 +629,7 @@ export function createApp({
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return resolved.error;
     return trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
-      sessionId: resolved.sessionId,
+      sessionId: resolved.sessionId, requestedModelId: resolved.requestedModelId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
       signal: c.req.raw.signal,
@@ -654,13 +656,14 @@ export function createApp({
       }));
     }
     const chatRequest = messagesToChat(input.data);
-    if (!models.some((m) => m.public.id === chatRequest.model)) chatRequest.model = models[0]!.public.id;
+    const requestedModelId = models.find((m) => m.public.id === chatRequest.model)?.public.id ?? "other";
+    if (requestedModelId === "other") chatRequest.model = models[0]!.public.id;
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return toAnthropicError(resolved.error!);
     const nativeMaxUses = nativeMaxUsesOf(input.data);
     const shortcutQuery = webSearchShortcutQuery(input.data);
     const response = await trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
-      sessionId: resolved.sessionId,
+      sessionId: resolved.sessionId, requestedModelId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
       signal: c.req.raw.signal,

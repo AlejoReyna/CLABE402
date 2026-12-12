@@ -1,3 +1,4 @@
+import { markInferenceFailure, markInferenceResponse } from "../application/inference-observability.js";
 import type { ChatRequest, LlmProvider } from "../ports/services.js";
 
 // Qwen3.6 thinks by default and every thinking token is billed to the user.
@@ -32,7 +33,13 @@ export class UpstreamHttp implements LlmProvider {
     if (request.stream && this.options.emulateStream) {
       const response = await this.send({ ...request, stream: false, stream_options: undefined }, upstreamModel, maxTokens, signal);
       if (!response.ok) return response;
-      return replayAsStream(await response.json() as Record<string, unknown>, upstreamModel);
+      const headersAt = performance.now();
+      try {
+        return replayAsStream(await response.json() as Record<string, unknown>, upstreamModel, headersAt);
+      } catch (error) {
+        markInferenceFailure(error, { headersAt, status: response.status });
+        throw error;
+      }
     }
     return this.send(request, upstreamModel, maxTokens, signal);
   }
@@ -79,7 +86,7 @@ export class UpstreamHttp implements LlmProvider {
 type ReplyChoice = { index?: number; message?: Record<string, unknown>; finish_reason?: string | null };
 
 /** One chat.completion replayed as the chat.completion.chunk frames a native stream would have sent. */
-export function replayAsStream(reply: Record<string, unknown>, upstreamModel: string): Response {
+export function replayAsStream(reply: Record<string, unknown>, upstreamModel: string, replayHeadersAt = performance.now()): Response {
   const base = {
     id: typeof reply.id === "string" ? reply.id : "chatcmpl-replay",
     object: "chat.completion.chunk",
@@ -101,5 +108,8 @@ export function replayAsStream(reply: Record<string, unknown>, upstreamModel: st
   }
   if (reply.usage) frames.push({ ...base, choices: [], usage: reply.usage });
   const text = frames.map((frame) => "data: " + JSON.stringify(frame) + "\n\n").join("") + "data: [DONE]\n\n";
-  return new Response(text, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
+  return markInferenceResponse(
+    new Response(text, { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } }),
+    { replayHeadersAt },
+  );
 }
