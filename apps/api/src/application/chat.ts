@@ -7,7 +7,9 @@ import {
   buildResponseObject, newResponseId,
   type ResponseFunctionCallItem, type ResponseMessageItem, type ResponseOutputItem,
 } from "../domain/responses.js";
-import { newMessageId, stopReason, toolInput } from "../domain/messages.js";
+import {
+  nativeSearchBlocks, newMessageId, newServerToolId, searchResultsText, stopReason, toolInput, type NativeSearchBlock,
+} from "../domain/messages.js";
 import type { catalog } from "../domain/catalog.js";
 import { withRuntimeContext, type RuntimeContext } from "../domain/identity.js";
 import {
@@ -117,6 +119,8 @@ type ChatOptions = {
   messagesNative?: boolean;
   /** Live SSE events (T5) only apply to plain chat completions; responses/messages keep their formats. */
   liveEligible?: boolean;
+  /** Claude Code native-search short-circuit query (T6): search without calling the model. */
+  shortcutQuery?: string;
   /**
    * Answers with this model when the chosen one is cold or unavailable (502/503/504/408). Used for
    * the judging lane, so a judge gets an answer while the GPU starts. The response names the model used.
@@ -580,6 +584,44 @@ export class ChatGateway {
     if (options.clabe402Events && options.liveEligible && input.stream && this.wantsServerTools(input)) {
       return this.liveStream(model, input, maxTokens, signal, loop, options, settle, release, upstreamAbort, imageParts);
     }
+    // Native web_search short-circuit (T6): Claude Code asks for a search directly, no model call.
+    // A synthetic zero-usage reply reaches the Messages renderer, which builds the native blocks
+    // from the loop executions and settles (tokens 0 + the search itself, billed by T4 rules).
+    if (options.shortcutQuery && this.webSearch && this.webSearch.enabled !== false
+      && this.runtime.searchEnabled !== false) {
+      try {
+        await this.executeOneTool(loop, "web_search", JSON.stringify({ query: options.shortcutQuery }));
+        const failed = loop.executions.some((e) => e.name === "web_search" && e.failed)
+          || !loop.executions.some((e) => e.name === "web_search");
+        const shortcutText = failed ? "No se pudo completar la búsqueda web." : searchResultsText(loop.executions);
+        const zeroUsage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+        const synthetic = input.stream
+          ? new Response(
+            "data: " + JSON.stringify({
+              id: "chatcmpl-shortcut", object: "chat.completion.chunk", created: 0, model: model.upstream,
+              choices: [{ index: 0, delta: { role: "assistant", content: shortcutText }, finish_reason: "stop" }],
+            }) + "\n\n" +
+            "data: " + JSON.stringify({
+              id: "chatcmpl-shortcut", object: "chat.completion.chunk", created: 0, model: model.upstream,
+              choices: [], usage: zeroUsage,
+            }) + "\n\ndata: [DONE]\n\n",
+            { status: 200, headers: sseHeaders })
+          : Response.json({
+            id: "chatcmpl-shortcut", object: "chat.completion", created: 0, model: model.upstream,
+            choices: [{
+              index: 0, finish_reason: "stop",
+              message: { role: "assistant", content: shortcutText },
+            }],
+            usage: zeroUsage,
+          });
+        return await render({ response: synthetic, model, promptBudget, upstreamAbort, settle, release, loop });
+      } catch (error) {
+        await release();
+        return timeout(error)
+          ? this.warmingUp(model, options.alternativeModelId)
+          : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
+      }
+    }
     try {
       const resolved = await this.callWithFallbacks(model, input, maxTokens, signal, loop, options, imageParts);
       model = resolved.model;
@@ -923,9 +965,21 @@ export class ChatGateway {
         const summary = `Saldo insuficiente en Clabe402 (disponible: $${money(balance)} MXN, requerido: $${money(required)} MXN).`;
         return `${summary} Recarga con: !clabe402 recargar` + (charge?.payment_url ? ` (o en ${charge.payment_url})` : "");
       },
-    }, async ({ response, model: resolved, promptBudget, upstreamAbort, settle, release }) => {
+    }, async ({ response, model: resolved, promptBudget, upstreamAbort, settle, release, loop }) => {
+      // Native web_search pairs (server_tool_use + web_search_tool_result) for Anthropic clients.
+      const nativeBlocks: NativeSearchBlock[] = options.messagesNative ? nativeSearchBlocks(loop.executions) : [];
+      if (options.shortcutQuery && nativeBlocks.length === 0) {
+        const id = newServerToolId();
+        nativeBlocks.push(
+          { type: "server_tool_use", id, name: "web_search", input: { query: options.shortcutQuery } },
+          { type: "web_search_tool_result", tool_use_id: id, content: {
+            type: "web_search_tool_result_error",
+            error_code: loop.webMaxPerRequest <= 0 ? "max_uses_exceeded" : "unavailable",
+          } },
+        );
+      }
       if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
-        return this.streamMessages(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release);
+        return this.streamMessages(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release, nativeBlocks);
       }
       if (input.stream) {
         upstreamAbort.abort();
@@ -938,6 +992,7 @@ export class ChatGateway {
       const message = parsed.success ? parsed.data.message : undefined;
       const calls = message?.tool_calls ?? [];
       const content = [
+        ...nativeBlocks,
         ...(message?.content || calls.length === 0 ? [{ type: "text", text: message?.content ?? "" }] : []),
         ...calls.map((call) => ({ type: "tool_use", id: call.id, name: call.function.name, input: toolInput(call.function.arguments) })),
       ];
@@ -950,7 +1005,8 @@ export class ChatGateway {
   }
 
   private streamMessages(body: ReadableStream<Uint8Array>, model: string, promptBudget: number,
-    upstreamAbort: AbortController, settle: (usage: Usage) => Promise<void>, release: () => Promise<void>) {
+    upstreamAbort: AbortController, settle: (usage: Usage) => Promise<void>, release: () => Promise<void>,
+    nativeBlocks: NativeSearchBlock[] = []) {
     const encoder = new TextEncoder();
     let disconnected = false;
     const disconnect = () => {
@@ -991,6 +1047,18 @@ export class ChatGateway {
           id: newMessageId(), type: "message", role: "assistant", model, content: [],
           stop_reason: null, stop_sequence: null, usage: { input_tokens: 0, output_tokens: 0 },
         } })) {
+          // Native search pairs go first, before any text/tool block from the model.
+          for (const block of nativeBlocks) {
+            const index = nextIndex++;
+            if (block.type === "server_tool_use") {
+              if (!emit("content_block_start", { index, content_block: { type: "server_tool_use", id: block.id, name: block.name, input: {} } })) break;
+              if (!emit("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: JSON.stringify(block.input) } })) break;
+              if (!emit("content_block_stop", { index })) break;
+            } else {
+              if (!emit("content_block_start", { index, content_block: block })) break;
+              if (!emit("content_block_stop", { index })) break;
+            }
+          }
           try {
             for await (const frame of readSse(body)) {
               if (disconnected) break;
