@@ -15,6 +15,8 @@ type Charge = { id: string; method: "qr" | "push" | "link"; amount_mxn: string; 
 type AccountState = {
   method: Method | null; expires_at: string | null; expired: boolean; balance_mxn: string; bonus_mxn: string | null;
   charge: Charge | null;
+  /** false: known only by this browser's device cookie (e.g. an account paused by the cutoff). Not a session: no balance. */
+  authorized?: boolean;
 };
 type Status = { codi_open: boolean; slots_taken?: Record<Method, boolean>; bonus_mxn: string; price_mxn: string; access_hours: number; account: AccountState | null };
 
@@ -142,13 +144,15 @@ function renderRedeemed() {
     const label = $(".redeemed-label", card);
     if (redeemed) {
       const mine = method === used;
+      const session = account?.authorized !== false;
       const sub = !used ? "Alguien más lo redimió primero"
+        : !session ? "Este navegador ya usó su acceso anticipado"
         : !mine ? "Ya tienes acceso anticipado"
         : account!.expired ? "Tu acceso de 24 h terminó"
         : `Saldo ${pesos(account!.balance_mxn)} · ${account!.expires_at ? hoursLeft(account!.expires_at) : "sin vencimiento"}`;
       label.innerHTML = `<span class="text-[22px] sm:text-[24px] font-medium tracking-[-0.02em] text-white">Redimido</span>
         <span class="font-digits text-[12px] text-[#9a9aa2]">${escapeHtml(sub)}</span>
-        ${mine && !account!.expired ? `<a href="/chat/" class="md-ripple md-ripple-dark mt-2 h-8 px-3.5 rounded-full bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[12px] font-semibold text-[#0a0a0b] inline-flex items-center transition-colors">Abrir chat</a>` : ""}`;
+        ${mine && session && !account!.expired ? `<a href="/chat/" class="md-ripple md-ripple-dark mt-2 h-8 px-3.5 rounded-full bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[12px] font-semibold text-[#0a0a0b] inline-flex items-center transition-colors">Abrir chat</a>` : ""}`;
       hydrateIcons(label);
     }
     const apply = () => {
