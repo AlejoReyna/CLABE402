@@ -150,33 +150,44 @@
               <span id="apps-terminal-file"></span>
               <span id="apps-terminal-format"></span>
             </header>
-            <div class="apps-console">
-              <div class="apps-prompt font-digits" aria-hidden="true"><span id="apps-prompt"></span><span class="apps-cursor"></span></div>
-              <section class="apps-step">
-                <div class="apps-step-title">
-                  <h2 id="apps-setup-title"></h2>
-                  <button type="button" class="apps-action apps-copy" data-copy="setup">Copiar</button>
-                </div>
-                <p id="apps-setup-note"></p>
-                <pre class="font-digits"><code id="apps-setup-code"></code></pre>
-              </section>
-              <section class="apps-step" id="apps-run">
-                <div class="apps-step-title">
-                  <h2>Abrir el CLI</h2>
-                  <button type="button" class="apps-action apps-copy" data-copy="run">Copiar</button>
-                </div>
-                <pre class="font-digits"><code id="apps-run-code"></code></pre>
-              </section>
-            </div>
-            <details class="apps-reset">
-              <summary>Volver a la normalidad <span id="apps-reset-provider"></span></summary>
-              <div>
-                <p id="apps-reset-note"></p>
-                <div class="apps-step-title">
-                  <pre class="font-digits"><code id="apps-reset-code"></code></pre>
-                  <button type="button" class="apps-action apps-copy" data-copy="reset">Copiar</button>
-                </div>
+            <section id="apps-quick" class="apps-quick" hidden>
+              <h2 class="apps-quick-title">Ábrela con un comando</h2>
+              <div class="apps-quick-line">
+                <pre class="font-digits"><span class="apps-quick-dollar" aria-hidden="true">$ </span><code id="apps-quick-code">npx clabe402</code></pre>
+                <button id="apps-quick-copy" type="button" class="apps-action apps-copy" aria-label="Copiar comando">Copiar</button>
               </div>
+              <p>La primera vez podrás vincular tu cuenta o canjear un voucher.</p>
+            </section>
+            <details id="apps-manual" class="apps-manual is-flat" open>
+              <summary>Configuración manual avanzada</summary>
+              <div class="apps-console">
+                <div class="apps-prompt font-digits" aria-hidden="true"><span id="apps-prompt"></span><span class="apps-cursor"></span></div>
+                <section class="apps-step">
+                  <div class="apps-step-title">
+                    <h2 id="apps-setup-title"></h2>
+                    <button type="button" class="apps-action apps-copy" data-copy="setup">Copiar</button>
+                  </div>
+                  <p id="apps-setup-note"></p>
+                  <pre class="font-digits"><code id="apps-setup-code"></code></pre>
+                </section>
+                <section class="apps-step" id="apps-run">
+                  <div class="apps-step-title">
+                    <h2>Abrir el CLI</h2>
+                    <button type="button" class="apps-action apps-copy" data-copy="run">Copiar</button>
+                  </div>
+                  <pre class="font-digits"><code id="apps-run-code"></code></pre>
+                </section>
+              </div>
+              <details id="apps-reset" class="apps-reset">
+                <summary>Volver a la normalidad <span id="apps-reset-provider"></span></summary>
+                <div>
+                  <p id="apps-reset-note"></p>
+                  <div class="apps-step-title">
+                    <pre class="font-digits"><code id="apps-reset-code"></code></pre>
+                    <button type="button" class="apps-action apps-copy" data-copy="reset">Copiar</button>
+                  </div>
+                </div>
+              </details>
             </details>
           </article>
         </div>

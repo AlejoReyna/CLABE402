@@ -1,0 +1,41 @@
+/* Vincular terminal: misma identidad que la portada (tarjeta oscura, platino, Inter/SF Mono). */
+.link-card {
+  width: 100%; max-width: 30rem; margin-inline: auto; padding: clamp(1.25rem, 5vw, 2rem);
+  border: 1px solid var(--border-card); border-radius: 20px; background: var(--bg-card);
+}
+.link-card h1 { font-size: clamp(1.5rem, 5vw, 2rem); font-weight: 500; letter-spacing: -.03em; line-height: 1.15; }
+.link-card h1:focus { outline: none; }
+.link-lead, .link-login p, .link-review p, .link-review li { color: var(--text-secondary); font-size: .9rem; line-height: 1.6; }
+.link-lead { margin-top: .6rem; }
+.link-form { margin-top: 1.4rem; }
+.link-card label { display: block; font-size: .75rem; color: var(--text-secondary); margin-bottom: .4rem; }
+.link-row { display: flex; gap: .5rem; }
+.link-card input {
+  flex: 1; min-width: 0; min-height: 2.9rem; padding-inline: .9rem; border-radius: .7rem;
+  border: 1px solid var(--border-inner); background: #101012; color: var(--text-primary); font-size: 1.05rem;
+}
+#link-code { letter-spacing: .12em; text-transform: uppercase; }
+.link-card input:focus { outline: 2px solid #e4e4e7; outline-offset: 2px; }
+.link-button {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 2.9rem; padding-inline: 1.1rem;
+  border-radius: .7rem; border: 1px solid rgba(255, 255, 255, .11); background: var(--bg-inner);
+  color: var(--text-primary); font-size: .88rem; font-weight: 500; transition: background-color 170ms, border-color 170ms;
+}
+.link-button:hover { border-color: rgba(255, 255, 255, .22); }
+.link-button:focus-visible, .link-card summary:focus-visible { outline: 2px solid #e4e4e7; outline-offset: 3px; }
+.link-button:disabled { opacity: .45; cursor: default; }
+.link-primary { background: #e4e4e7; color: var(--bg-page); border-color: transparent; font-weight: 600; }
+.link-primary:hover { background: #fff; }
+.link-login, .link-review { margin-top: 1.4rem; padding-top: 1.2rem; border-top: 1px solid var(--border-card); display: grid; gap: .8rem; }
+.link-login summary { cursor: pointer; font-size: .84rem; color: var(--text-secondary); }
+.link-login details[open] summary { margin-bottom: .6rem; }
+.link-review strong { color: var(--text-primary); font-weight: 500; }
+.link-review ul { display: grid; gap: .3rem; padding-left: 1.1rem; list-style: disc; }
+.link-review code { color: #e4e4e7; }
+.link-expiry { font-size: .8rem !important; }
+.link-actions { display: flex; gap: .5rem; flex-wrap: wrap; }
+.link-actions .link-button { flex: 1; }
+.link-status { margin-top: 1rem; font-size: .88rem; color: var(--text-secondary); min-height: 1.4em; }
+.link-status[data-tone="ok"] { color: var(--emerald); }
+.link-status[data-tone="error"] { color: #f87171; }
+@media (prefers-reduced-motion: reduce) { .link-card * { transition: none !important; } }

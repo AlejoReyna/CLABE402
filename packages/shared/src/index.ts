@@ -26,7 +26,7 @@ export function createChargeInput(allowTestCent = false) {
   return z.object({ ...chargeFields, amount_mxn: allowTestCent ? testCentAmount : fundAmount }).strict().refine(hasPushPhone);
 }
 export const chargeInput = createChargeInput(true);
-export const publicConfigSchema = z.object({ allow_test_cent: z.boolean() });
+export const publicConfigSchema = z.object({ allow_test_cent: z.boolean(), cli_npx: z.boolean().optional() });
 export const fundHandle = z.string().regex(/^@?[a-zA-Z0-9_-]{1,64}$/).transform((handle) => handle.replace(/^@/, ""));
 const supporterText = z.string().trim().max(140).optional();
 export const fundInput = z.object({
