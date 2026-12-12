@@ -32,11 +32,14 @@ import zap from "lucide/icons/zap.svg?raw";
 import shield from "lucide/icons/shield-check.svg?raw";
 import calendar from "lucide/icons/calendar.svg?raw";
 import chevron from "lucide/icons/chevron-down.svg?raw";
+import qrCode from "lucide/icons/qr-code.svg?raw";
+import sliders from "lucide/icons/sliders-horizontal.svg?raw";
+import arrowUpRight from "lucide/icons/arrow-up-right.svg?raw";
 
 export const icon = {
   users, ticket, receipt, book, settings, search, plus, download, dots, copy, check, x,
   lock, logout, wallet, mail, key, route, activity, coins, flame, gpu, pause, play, pencil,
-  columns, menu, gift, clock, hash, zap, shield, calendar, chevron,
+  columns, menu, gift, clock, hash, zap, shield, calendar, chevron, qrCode, sliders, arrowUpRight,
 } as const;
 export type IconName = keyof typeof icon;
 /** Inline an SVG string (lucide-static raw) sized by the surrounding CSS. */

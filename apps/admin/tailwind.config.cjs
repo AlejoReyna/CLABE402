@@ -3,8 +3,9 @@ module.exports = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["Inter", "system-ui", "-apple-system", "sans-serif"],
-        mono: ["\"JetBrains Mono\"", "ui-monospace", "monospace"],
+        sans: ["Inter", "-apple-system", "BlinkMacSystemFont", '"SF Pro Display"', "system-ui", "sans-serif"],
+        mono: ['"SF Mono"', "SFMono-Regular", "ui-monospace", "Menlo", "Monaco", "Consolas", "monospace"],
+        display: ['"Space Grotesk"', "Inter", "sans-serif"],
       },
     },
   },
