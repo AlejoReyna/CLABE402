@@ -20,7 +20,7 @@ initdb -D /tmp/pgdata -U postgres && pg_ctl -D /tmp/pgdata -o "-p 5433 -k /tmp" 
 export TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5433/postgres
 
 pnpm -r typecheck
-pnpm --filter @refillmx/cli test
+pnpm --filter clabe402 test
 cd apps/api && npx tsx --test tests/messages.test.ts tests/cli-topup.test.ts
 ```
 
@@ -29,7 +29,7 @@ cd apps/api && npx tsx --test tests/messages.test.ts tests/cli-topup.test.ts
 ## 2. Instalar la CLI en la Mac
 
 ```sh
-pnpm --filter @refillmx/cli build
+pnpm --filter clabe402 build
 alias clabe402="node $(pwd)/apps/cli/dist/main.js"      # o: cd apps/cli && npm link
 clabe402 login --phone 55XXXXXXXX                       # pega la llave sk-refill-… cuando la pida (nunca como argumento)
 clabe402 saldo
