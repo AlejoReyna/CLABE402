@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readSse, usageSchema } from "@refillmx/shared";
 import type { Charge, Usage } from "@refillmx/shared";
 import { z } from "zod";
-import { money, quote } from "../domain/money.js";
+import { money, quote, webToolUnitMxn } from "../domain/money.js";
 import {
   buildResponseObject, newResponseId,
   type ResponseFunctionCallItem, type ResponseMessageItem, type ResponseOutputItem,
@@ -434,7 +434,11 @@ export class ChatGateway {
     const sized = JSON.stringify(input).replace(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]*/g, "data:,");
     const promptBudget = Buffer.byteLength(sized) * 2 + 512 + imageParts * 1024;
     const predicted = quote(model.price, promptBudget, maxTokens, this.exchange, this.markup).mxn;
-    const required = predicted > this.minReservation ? predicted : this.minReservation;
+    const webUnitMxn = webToolUnitMxn(this.harness.webToolPriceUsdMicros ?? 8_000n, this.exchange, this.markup);
+    // Worst case for web tools: every allowed execution actually hits Tavily. Cache hits and
+    // duplicates are not charged at settle, but the reservation must cover the cap up front.
+    const webReserve = this.wantsServerTools(input) ? BigInt(this.effectiveWebMax(options)) * webUnitMxn : 0n;
+    const required = (predicted > this.minReservation ? predicted : this.minReservation) + webReserve;
     const balance = await this.ledger.reserve(id, account, required, model.public.id);
     if (balance !== null) {
       const charge = await (billing.suggestCharge ?? this.suggestCharge)(account).catch(() => null);
@@ -448,12 +452,19 @@ export class ChatGateway {
 
     const upstreamAbort = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, upstreamAbort.signal]) : upstreamAbort.signal;
+    const loop = newLoopState(this.effectiveWebMax(options));
     const settle = (usage: Usage) => {
       const price = quote(model.price, usage.prompt_tokens, usage.completion_tokens, this.exchange, this.markup);
-      return this.ledger.settle(id, account, model.public.id, usage, price.mxn, price.usdMicros, options.sessionId);
+      const webPriceUsd = this.harness.webToolPriceUsdMicros ?? 8_000n;
+      const webToolCostMxn = BigInt(loop.webChargedCalls) * webUnitMxn;
+      return this.ledger.settle(id, account, model.public.id, usage,
+        price.mxn + webToolCostMxn, price.usdMicros + BigInt(loop.webChargedCalls) * webPriceUsd,
+        options.sessionId,
+        loop.webChargedCalls > 0
+          ? { webToolCalls: loop.webChargedCalls, webToolCostMxn, webToolCostUsdMicros: BigInt(loop.webChargedCalls) * webPriceUsd }
+          : undefined);
     };
     const release = () => this.ledger.release(id, account);
-    const loop = newLoopState(this.effectiveWebMax(options));
     try {
       let response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
       if (options.fallbackModel && [403, 404, 429].includes(response.status)) {

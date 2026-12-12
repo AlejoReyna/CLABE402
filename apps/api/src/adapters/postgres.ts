@@ -392,7 +392,8 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     });
   }
 
-  async settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint, sessionId?: string) {
+  async settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint, sessionId?: string,
+    webTools?: { webToolCalls: number; webToolCostMxn: bigint; webToolCostUsdMicros: bigint }) {
     const deficit = await this.db.transaction(async (tx) => {
       const row = await lock(tx, account);
       const { rowCount } = await tx.execute(sql`DELETE FROM reservations
@@ -409,6 +410,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         VALUES (${account}, 'USAGE_LLM', ${-debit}, 'USAGE_REVENUE', ${after}, ${"usage:" + id},
           ${JSON.stringify({
             model, prompt_tokens: usage.prompt_tokens, completion_tokens: usage.completion_tokens,
+            ...(webTools && webTools.webToolCalls > 0 ? {
+              web_tool_calls: webTools.webToolCalls, web_tool_cost_mxn: money(webTools.webToolCostMxn),
+            } : {}),
             ...(deficit > 0n ? { deficit_micro_mxn: deficit.toString() } : {}),
           })}::jsonb)`);
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${after} WHERE id = ${account}`);

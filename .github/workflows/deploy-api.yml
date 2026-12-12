@@ -102,6 +102,7 @@ jobs:
           UPSTREAM_VISION_ENABLED: ${{ vars.UPSTREAM_VISION_ENABLED }}
           WEB_SEARCH_ENABLED: ${{ vars.WEB_SEARCH_ENABLED }}
           WEB_SEARCH_MAX_PER_REQUEST: ${{ vars.WEB_SEARCH_MAX_PER_REQUEST }}
+          WEB_SEARCH_PRICE_USD: ${{ vars.WEB_SEARCH_PRICE_USD }}
           WEB_SEARCH_API_KEY: ${{ secrets.WEB_SEARCH_API_KEY }}
           MIN_CHAT_RESERVE_MXN: ${{ vars.MIN_CHAT_RESERVE_MXN }}
           # Segundo modelo en un servicio administrado (Amazon Bedrock): siempre prendido, no usa la GPU.

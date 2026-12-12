@@ -37,7 +37,8 @@ export interface PaymentProvider {
 
 export interface UsageLedger {
   reserve(id: string, account: string, estimate: bigint, model?: string): Promise<bigint | null>;
-  settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint, sessionId?: string): Promise<void>;
+  settle(id: string, account: string, model: string, usage: Usage, mxn: bigint, usd: bigint, sessionId?: string,
+    webTools?: { webToolCalls: number; webToolCostMxn: bigint; webToolCostUsdMicros: bigint }): Promise<void>;
   release(id: string, account: string): Promise<void>;
   emit(account: string, event: DomainEvent): Promise<void>;
 }
