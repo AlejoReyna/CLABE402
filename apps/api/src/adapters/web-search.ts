@@ -1,12 +1,13 @@
-import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
-import type { WebSearchProvider, WebSearchResult } from "../ports/services.js";
+import type { WebFetchResult, WebSearchProvider, WebSearchResult } from "../ports/services.js";
 
 type FetchFn = typeof fetch;
 
-const USER_AGENT = "Clabe402-WebTools/1.0 (+https://github.com/AlejoReyna/CodiTokens)";
-const MAX_FETCH_BYTES = 256 * 1024;
-const REDIRECTS = 3;
+const SEARCH_URL = "https://api.tavily.com/search";
+const EXTRACT_URL = "https://api.tavily.com/extract";
+const CACHE_TTL_MS = 15 * 60_000;
+const CACHE_MAX = 128;
+const MAX_URL_LENGTH = 2_000;
 
 function ipv4Private(ip: string): boolean {
   const parts = ip.split(".").map(Number);
@@ -49,131 +50,127 @@ export function stripHtml(html: string): string {
     .trim();
 }
 
-/** DuckDuckGo lite HTML: result anchors carry the real target in the `uddg` query parameter. */
-export function parseDuckDuckGoHtml(html: string, count: number): WebSearchResult[] {
-  const results: WebSearchResult[] = [];
-  const anchor = /<a[^>]*class="[^"]*result__a[^"]*"[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-  const snippet = /<a[^>]*class="[^"]*result__snippet[^"]*"[^>]*>([\s\S]*?)<\/a>/gi;
-  const snippets = [...html.matchAll(snippet)].map((m) => stripHtml(m[1] ?? ""));
-  let index = 0;
-  for (const match of html.matchAll(anchor)) {
-    let url = decodeEntities(match[1] ?? "");
-    try {
-      const parsed = new URL(url, "https://duckduckgo.com");
-      url = parsed.searchParams.get("uddg") ?? url;
-    } catch { /* keep raw href */ }
-    if (!url.startsWith("http")) continue;
-    results.push({ title: stripHtml(match[2] ?? ""), url, snippet: snippets[index++] ?? "" });
-    if (results.length >= count) break;
+/** Cheap pre-validation before Tavily Extract: https only, bounded length, no localhost/private literal IPs. */
+export function validateFetchUrl(rawUrl: string): string {
+  if (rawUrl.length > MAX_URL_LENGTH) throw new Error("URL demasiado larga.");
+  let url: URL;
+  try {
+    url = new URL(rawUrl);
+  } catch {
+    throw new Error("URL inválida.");
   }
-  return results;
+  if (url.protocol !== "https:") throw new Error("Solo se permiten URLs HTTPS.");
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (host === "localhost" || host.endsWith(".localhost")) throw new Error("Host no público.");
+  if (isIP(host) && isPrivateIp(host)) throw new Error("IP no pública.");
+  return url.toString();
+}
+
+type CacheEntry<T> = { value: T; expiresAt: number };
+
+class TtlCache<T> {
+  private readonly map = new Map<string, CacheEntry<T>>();
+
+  constructor(
+    private readonly ttlMs: number,
+    private readonly max: number,
+    private readonly now: () => number,
+  ) {}
+
+  get(key: string): T | undefined {
+    const entry = this.map.get(key);
+    if (!entry) return undefined;
+    if (entry.expiresAt <= this.now()) {
+      this.map.delete(key);
+      return undefined;
+    }
+    // Refresh recency: the oldest entry is the eviction victim.
+    this.map.delete(key);
+    this.map.set(key, entry);
+    return entry.value;
+  }
+
+  set(key: string, value: T): void {
+    this.map.delete(key);
+    this.map.set(key, { value, expiresAt: this.now() + this.ttlMs });
+    while (this.map.size > this.max) {
+      const oldest = this.map.keys().next().value as string;
+      this.map.delete(oldest);
+    }
+  }
 }
 
 export type WebSearchOptions = {
-  /** Tavily key; without it, DuckDuckGo HTML is used. */
   apiKey?: string;
   timeoutMs?: number;
-  /** Tests only: allow http and private hosts against a local fixture. */
-  allowPrivateHosts?: boolean;
   fetchFn?: FetchFn;
-  lookupFn?: typeof lookup;
+  /** Injectable clock for cache TTL tests. */
+  now?: () => number;
+  cacheTtlMs?: number;
+  cacheMaxEntries?: number;
 };
 
 export class HttpWebSearch implements WebSearchProvider {
-  constructor(private readonly options: WebSearchOptions = {}) {}
+  readonly enabled: boolean;
+  private readonly searchCache: TtlCache<WebSearchResult[]>;
+  private readonly fetchCache: TtlCache<WebFetchResult>;
 
-  private async publicFetch(rawUrl: string): Promise<Response> {
-    const timeoutMs = this.options.timeoutMs ?? 8_000;
-    let current = rawUrl;
-    for (let hop = 0; hop <= REDIRECTS; hop++) {
-      const url = new URL(current);
-      if (url.protocol !== "https:" && !(this.options.allowPrivateHosts && url.protocol === "http:")) {
-        throw new Error("Solo se permiten URLs HTTPS.");
-      }
-      if (!this.options.allowPrivateHosts) await this.assertPublicHost(url.hostname);
-      const response = await (this.options.fetchFn ?? fetch)(url, {
-        headers: { "User-Agent": USER_AGENT, Accept: "text/html,text/plain,application/json;q=0.9,application/xhtml+xml;q=0.9" },
-        redirect: "manual",
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (response.status >= 300 && response.status < 400) {
-        const location = response.headers.get("location");
-        await response.body?.cancel().catch(() => undefined);
-        if (!location || hop === REDIRECTS) throw new Error("Demasiadas redirecciones.");
-        current = new URL(location, url).toString();
-        continue;
-      }
-      return response;
-    }
-    throw new Error("Demasiadas redirecciones.");
+  constructor(private readonly options: WebSearchOptions = {}) {
+    this.enabled = Boolean(options.apiKey);
+    const now = options.now ?? (() => Date.now());
+    this.searchCache = new TtlCache(options.cacheTtlMs ?? CACHE_TTL_MS, options.cacheMaxEntries ?? CACHE_MAX, now);
+    this.fetchCache = new TtlCache(options.cacheTtlMs ?? CACHE_TTL_MS, options.cacheMaxEntries ?? CACHE_MAX, now);
   }
 
-  /** SSRF guard: literal private IPs and hostnames resolving to them never reach fetch. */
-  private async assertPublicHost(hostname: string): Promise<void> {
-    const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-    if (host === "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || !host.includes(".")) {
-      throw new Error("Host no público.");
-    }
-    if (isIP(host)) {
-      if (isPrivateIp(host)) throw new Error("IP no pública.");
-      return;
-    }
-    const addresses = await (this.options.lookupFn ?? lookup)(host, { all: true, verbatim: true });
-    if (!addresses.length || addresses.some((entry) => isPrivateIp(entry.address))) {
-      throw new Error("El host resuelve a una IP no pública.");
-    }
+  private requireKey(): string {
+    if (!this.options.apiKey) throw new Error("La búsqueda web no está configurada (falta WEB_SEARCH_API_KEY).");
+    return this.options.apiKey;
+  }
+
+  private async tavily(path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const response = await (this.options.fetchFn ?? fetch)(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.requireKey()}` },
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(this.options.timeoutMs ?? 8_000),
+    });
+    if (!response.ok) throw new Error(`Tavily HTTP ${response.status}`);
+    return await response.json() as Record<string, unknown>;
+  }
+
+  async searchDetailed(query: string, count = 5): Promise<{ results: WebSearchResult[]; charged: boolean }> {
+    const normalized = query.trim().toLowerCase().replace(/\s+/g, " ");
+    const key = normalized + "\n" + count;
+    const cached = this.searchCache.get(key);
+    if (cached) return { results: cached, charged: false };
+    const body = await this.tavily(SEARCH_URL, { query, max_results: count, search_depth: "basic" });
+    const raw = Array.isArray(body.results) ? body.results as Array<{ title?: string; url?: string; content?: string }> : [];
+    const results = raw.slice(0, count).map((r) => ({
+      title: r.title ?? "", url: r.url ?? "", snippet: r.content ?? "",
+    })).filter((r) => r.url.startsWith("http"));
+    this.searchCache.set(key, results);
+    return { results, charged: true };
   }
 
   async search(query: string, count = 5): Promise<WebSearchResult[]> {
-    if (this.options.apiKey) {
-      const response = await (this.options.fetchFn ?? fetch)("https://api.tavily.com/search", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.options.apiKey}` },
-        body: JSON.stringify({ query, max_results: count, search_depth: "basic" }),
-        redirect: "error",
-        signal: AbortSignal.timeout(this.options.timeoutMs ?? 8_000),
-      });
-      if (!response.ok) throw new Error(`Tavily HTTP ${response.status}`);
-      const body = await response.json() as { results?: Array<{ title?: string; url?: string; content?: string }> };
-      return (body.results ?? []).slice(0, count).map((r) => ({
-        title: r.title ?? "", url: r.url ?? "", snippet: r.content ?? "",
-      })).filter((r) => r.url.startsWith("http"));
-    }
-    const html = await this.text("https://html.duckduckgo.com/html/?q=" + encodeURIComponent(query));
-    const results = parseDuckDuckGoHtml(html, count);
-    if (!results.length) throw new Error("Sin resultados de búsqueda.");
-    return results;
+    return (await this.searchDetailed(query, count)).results;
   }
 
-  private async text(url: string): Promise<string> {
-    const response = await this.publicFetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.text();
+  async fetchDetailed(url: string): Promise<{ page: WebFetchResult; charged: boolean }> {
+    const validated = validateFetchUrl(url);
+    const cached = this.fetchCache.get(validated);
+    if (cached) return { page: cached, charged: false };
+    const body = await this.tavily(EXTRACT_URL, { urls: [validated], extract_depth: "basic", format: "text" });
+    const results = Array.isArray(body.results) ? body.results as Array<{ url?: string; raw_content?: string }> : [];
+    const first = results[0];
+    if (!first?.raw_content) throw new Error("Tavily Extract no devolvió contenido para la URL.");
+    const page: WebFetchResult = { url: first.url ?? validated, text: first.raw_content };
+    this.fetchCache.set(validated, page);
+    return { page, charged: true };
   }
 
-  async fetch(url: string): Promise<{ url: string; title?: string; text: string }> {
-    const response = await this.publicFetch(url);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const contentType = response.headers.get("content-type") ?? "";
-    if (!/text\/html|text\/plain|application\/json|application\/xml|text\/xml|application\/xhtml/.test(contentType)) {
-      throw new Error("Tipo de contenido no legible como texto.");
-    }
-    let body = "";
-    if (response.body) {
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        body += decoder.decode(value, { stream: true });
-        if (Buffer.byteLength(body) >= MAX_FETCH_BYTES) { await reader.cancel().catch(() => undefined); break; }
-      }
-    } else {
-      body = (await response.text()).slice(0, MAX_FETCH_BYTES);
-    }
-    const title = stripHtml(/<title[^>]*>([\s\S]*?)<\/title>/i.exec(body)?.[1] ?? "") || undefined;
-    const text = stripHtml(body);
-    if (!text) throw new Error("La página no devolvió texto legible.");
-    return { url: response.url || url, ...(title ? { title } : {}), text };
+  async fetch(url: string): Promise<WebFetchResult> {
+    return (await this.fetchDetailed(url)).page;
   }
 }

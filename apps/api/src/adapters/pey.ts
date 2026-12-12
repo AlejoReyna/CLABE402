@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { PaymentProvider } from "../ports/services.js";
+import { redactSecrets } from "../domain/secrets.js";
 
 const errorWords = new Set(("amount authentication bad charge conflict expired forbidden invalid limit " +
   "method missing not found payment phone rate rejected required request server timeout too many " +
@@ -48,7 +49,8 @@ export class PeyHttp implements PaymentProvider {
     });
     if (!response.ok) {
       console.warn({
-        event: "pey_charge_rejected", status: response.status, excerpt: await errorExcerpt(response.body, this.key),
+        event: "pey_charge_rejected", status: response.status,
+        excerpt: redactSecrets(await errorExcerpt(response.body, this.key)),
       });
       throw new Error("Pey rejected the charge");
     }

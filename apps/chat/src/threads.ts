@@ -8,6 +8,8 @@ export type Message = {
   balanceAfter?: number;
   /** User only: downscaled image data URLs attached to this message (sent as image_url parts). */
   images?: string[];
+  /** Assistant only: web sources cited by this reply (chips under the bubble). */
+  sources?: Array<{ title: string; url: string }>;
 };
 export type Thread = { id: string; title: string; updatedAt: number; messages: Message[] };
 
@@ -31,6 +33,10 @@ export function loadThreads(): Thread[] {
           ...m, id: typeof m.id === "string" ? m.id : uid(), at: Number(m.at) || Date.now(),
           balanceAfter: typeof m.balanceAfter === "number" && Number.isFinite(m.balanceAfter) ? m.balanceAfter : undefined,
           images: Array.isArray(m.images) ? m.images.filter((i) => typeof i === "string" && i.startsWith("data:image/")).slice(0, 4) : undefined,
+          sources: Array.isArray(m.sources)
+            ? m.sources.filter((s) => s && typeof s.url === "string" && /^https?:\/\//.test(s.url))
+              .map((s) => ({ title: typeof s.title === "string" ? s.title : s.url, url: s.url })).slice(0, 20)
+            : undefined,
         })),
     }));
   } catch {
@@ -56,9 +62,62 @@ export function clearThreads() {
   localStorage.removeItem(STORE);
 }
 
+/** Fallback thread title (T9): the first 6 words of the first user message. */
+export function fallbackTitle(text: string): string {
+  const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean).slice(0, 6);
+  return words.length ? words.join(" ") : "Hilo nuevo";
+}
+
+/** Cleans a model-generated title: one line, no surrounding quotes, bounded length. */
+export function cleanGeneratedTitle(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim().replace(/^["'«“]+|["'»”]+$/g, "").trim();
+  return clean.length > 60 ? clean.slice(0, 60).trimEnd() + "…" : clean;
+}
+
 export function titleFrom(text: string) {
   const clean = text.replace(/\s+/g, " ").trim();
   return clean.length > 42 ? clean.slice(0, 41).trimEnd() + "…" : clean || "Hilo nuevo";
+}
+
+/* ─── Old-image trimming (T10) ──────────────────────────────────────────────
+ * The server rejects bodies over 3 MB. When the wire history would exceed 2.5 MB, the
+ * oldest images are replaced by a placeholder (newest first protected: the current
+ * message's images are never trimmed) until the body is back under 1.5 MB. */
+export type HistoryPart =
+  | { type: "text"; text: string }
+  | { type: "image_url"; image_url: { url: string } };
+export type HistoryMessage = { role: string; content: string | HistoryPart[] };
+
+export const IMAGE_TRIM_PLACEHOLDER =
+  "[Una imagen anterior se quitó para no exceder el límite de tamaño y ya no está visible. " +
+  "No describas su contenido de memoria; pide al usuario que la vuelva a compartir si la necesitas.]";
+export const IMAGE_TRIM_TRIGGER_BYTES = 2_500_000;
+export const IMAGE_TRIM_TARGET_BYTES = 1_500_000;
+
+const utf8Bytes = (text: string) => new TextEncoder().encode(text).length;
+
+export function trimOldImages<T extends HistoryMessage>(input: readonly T[]): { messages: T[]; trimmed: number } {
+  const messages = input.map((m) => structuredClone(m));
+  const size = () => utf8Bytes(JSON.stringify(messages));
+  if (size() <= IMAGE_TRIM_TRIGGER_BYTES) return { messages, trimmed: 0 };
+  const protectedIndex = messages.map((m, i) => (m.role === "user" ? i : -1)).reduce((a, b) => Math.max(a, b), -1);
+  let trimmed = 0;
+  while (size() > IMAGE_TRIM_TARGET_BYTES) {
+    const index = messages.findIndex((m, i) =>
+      i !== protectedIndex && Array.isArray(m.content) && m.content.some((p) => p.type === "image_url"));
+    if (index === -1) break;
+    const message = messages[index]!;
+    const texts = (message.content as HistoryPart[]).filter((p) => p.type === "text").map((p) => (p as { text: string }).text);
+    message.content = [...texts, IMAGE_TRIM_PLACEHOLDER].filter(Boolean).join("\n");
+    trimmed++;
+  }
+  return { messages, trimmed };
+}
+
+/** Context-meter estimate (T11): real prompt tokens of the last reply + the new message
+ *  estimated at 4 bytes/token and 765 tokens per image. */
+export function estimateContextTokens(lastPromptTokens: number, newText: string, imageCount: number): number {
+  return Math.max(0, lastPromptTokens) + Math.ceil(utf8Bytes(newText) / 4) + Math.max(0, imageCount) * 765;
 }
 
 const day = 86_400_000;

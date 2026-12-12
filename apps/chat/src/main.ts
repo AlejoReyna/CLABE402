@@ -3,16 +3,18 @@ import { createGiftCheckout, renderGiftCheckout } from "../../ui/src/gift";
 import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
 import {
-  GATEWAY, account, authHeaders, balance, config, endpoint, ensureAccount, gpuStatus, models, redeemVoucher, reply, saveWithEmail,
-  streamChat, usageToday, warmup,
+  GATEWAY, account, authHeaders, balance, cancelStream, config, endpoint, ensureAccount, gpuStatus, models, redeemVoucher, reply, saveWithEmail,
+  streamChat, threadTitle, usageToday, warmup,
 } from "./api";
 import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
 import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
-import { renderReply } from "./render";
-import { clearThreads, loadThreads, saveThreads, titleFrom, uid, when } from "./threads";
+import { renderReply, renderSources } from "./render";
+import {
+  cleanGeneratedTitle, clearThreads, estimateContextTokens, fallbackTitle, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when,
+} from "./threads";
 import type { Message, Thread } from "./threads";
 
 const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español de México, salvo que te escriban en otro " +
@@ -20,6 +22,7 @@ const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español d
 const HISTORY_TURNS = 12;
 const PRO_STORE = "rfl.chat.pro";
 const DEPTH_STORE = "rfl.chat.depth";
+const WEB_STORE = "rfl.chat.web";
 const EMAIL_STORE = "rfl.email";
 /* Fallback display rates (MXN per 1M tokens) until /v1/models answers. */
 const FALLBACK = { id: "qwen3.6-35b-a3b", input: 9.4896, output: 28.4688 };
@@ -50,6 +53,15 @@ const scrim = $("scrim");
 let threads = loadThreads();
 let activeId: string | null = null;
 let busy: AbortController | undefined;
+/** Resumable-stream id of the in-flight reply, so Detener can cancel it server-side (F2). */
+let activeStreamId: string | undefined;
+
+/** Detener: abort locally AND cancel upstream at the gateway (fire-and-forget). */
+function stopBusy() {
+  const streamId = activeStreamId;
+  busy?.abort();
+  if (streamId) void cancelStream(streamId).catch(() => console.warn("No se pudo avisar la cancelación al gateway"));
+}
 let snapshot: Account | undefined;
 let today: UsageToday | undefined;
 let catalog: Model[] = [];
@@ -57,6 +69,8 @@ let allowCent = false;
 let gift: GiftCheckoutController | undefined;
 let pendingPayment: { stop(): void } | undefined;
 let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
+/** "Buscar en la web" toggle (T7): on = web tools (loop) or clabe402_web (prefetch). */
+let webOn = localStorage.getItem(WEB_STORE) !== "0";
 /** Model picked in the header selector, by id ("1" = the always-on model, from older versions of the chat). */
 let selectedId = localStorage.getItem(PRO_STORE) ?? "";
 /** Last GPU status from /v1/gpu/status, and when it arrived (to count elapsed time without trusting the local clock). */
@@ -287,7 +301,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key !== "Escape") return;
   if (!modal.hidden) return closeModal();
-  if (busy) return busy.abort();
+  if (busy) return stopBusy();
   for (const name of Object.keys(panels) as PanelName[]) if (!pinned(name) && isOpen(name)) setPanel(name, false);
 });
 
@@ -397,6 +411,7 @@ function renderConversation(opts: { staggerMessages?: boolean } = {}) {
   const last = thread?.messages.at(-1);
   if (last?.role === "user") list.append(retryNode());
   if (!home.hidden) playHomeEnter();
+  updateEstimate();
   scrollDown(false);
 }
 
@@ -598,6 +613,7 @@ function messageNode(message: Message) {
     replayEnter(isApi ? apiView : bubble, "x");
   });
   li.append(head, bubble, apiView);
+  if (message.sources?.length) li.append(renderSources(message.sources));
   const receipt = receiptNode(message);
   if (receipt) li.append(receipt);
   return li;
@@ -670,6 +686,21 @@ async function submit(text: string) {
   await respond();
 }
 
+/** After the first reply: ask the same model for the thread title (T9). Never blocks or errors out. */
+async function generateThreadTitle(thread: Thread, model: Model, firstPrompt: string) {
+  let title: string | undefined;
+  try {
+    title = cleanGeneratedTitle(await threadTitle(model, firstPrompt)) || undefined;
+  } catch {
+    title = undefined; // no balance or upstream hiccup: fall back below, silently
+  }
+  if (!threads.includes(thread)) return;
+  thread.title = title ?? fallbackTitle(firstPrompt);
+  thread.updatedAt = Date.now();
+  saveThreads(threads);
+  renderThreadList();
+}
+
 /** Answers the last user message of the open thread. Also used to retry after a payment. */
 async function respond() {
   const thread = active();
@@ -690,11 +721,15 @@ async function respond() {
   bubble.innerHTML = "<i></i><i></i><i></i>";
   const counter = document.createElement("p");
   counter.className = "stream-count font-digits";
+  const toolStatus = document.createElement("p");
+  toolStatus.className = "tool-status";
+  toolStatus.hidden = true;
+  toolStatus.setAttribute("aria-live", "polite");
   const track = document.createElement("div");
   track.className = "md-linear-track";
   track.setAttribute("aria-hidden", "true");
   track.innerHTML = '<div class="md-linear-bar"></div>';
-  li.append(head, track, bubble, counter);
+  li.append(head, track, bubble, toolStatus, counter);
   list.append(li);
   replayEnter(li, "y");
   scrollDown();
@@ -705,18 +740,27 @@ async function respond() {
     const model = currentModel();
     if (!model) throw new Error("El servicio no tiene modelos disponibles ahora.");
     head.querySelector(".stream-model")!.textContent = model.id;
-    // Images ride only on the newest user turn (resending every past image would blow the body limit
-    // and the token budget); older turns keep a text placeholder.
-    const history: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
-      if (m.role === "user" && m.images?.length && m.id === [...thread.messages].reverse().find((u) => u.role === "user")?.id) {
+    // Images ride on every user turn in the window; if that body would pass the server's size
+    // limit, trimOldImages replaces the oldest ones with a placeholder (never the current turn's).
+    const rawHistory: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
+      if (m.role === "user" && m.images?.length) {
         const parts: ContentPart[] = [
           ...(m.text ? [{ type: "text" as const, text: m.text }] : []),
           ...m.images.map((url) => ({ type: "image_url" as const, image_url: { url } })),
         ];
         return { role: m.role, content: parts };
       }
-      return { role: m.role, content: m.role === "user" && m.images?.length ? m.text + "\n[imagen adjunta]" : m.text };
+      return { role: m.role, content: m.text };
     });
+    const { messages: history, trimmed: trimmedImages } = trimOldImages(rawHistory);
+    if (trimmedImages > 0) {
+      const note = document.createElement("li");
+      note.className = "msg notice image-trim-note";
+      const noteText = document.createElement("span");
+      noteText.textContent = "Se quitó una imagen anterior para no exceder el límite de tamaño.";
+      note.append(noteText);
+      list.insertBefore(note, li);
+    }
     // Taximeter: while it streams, the counter and the balance pill move with an estimate of what this
     // message costs (≈4 characters per token); the exact charge replaces it when the reply ends.
     const estIn = Math.ceil((SYSTEM_PROMPT.length + history.reduce((sum, m) =>
@@ -724,6 +768,7 @@ async function respond() {
     const startBalance = snapshot ? Number(snapshot.balance_mxn) : undefined;
     setStatus("", "Respondiendo…", "busy");
     const result = await streamChat(model, [{ role: "system", content: SYSTEM_PROMPT }, ...history], (partial) => {
+      toolStatus.hidden = true;
       text = partial;
       track.remove(); // first chunk: the indeterminate bar has done its job
       bubble.classList.remove("typing");
@@ -739,7 +784,16 @@ async function respond() {
         $("open-wallet").dataset.live = "true";
       }
       if (nearBottom()) scrollDown(false);
-    }, controller.signal, usedDepth);
+    }, controller.signal, usedDepth, (event) => {
+      if (event.type !== "tool_start") return;
+      toolStatus.hidden = false;
+      toolStatus.textContent = event.name === "web_fetch"
+        ? "Leyendo: " + (event.domain || event.url || "una página") + "…"
+        : event.name === "web_search"
+          ? "Buscando: " + (event.query || "…")
+          : event.name + "…";
+      if (nearBottom()) scrollDown(false);
+    }, { webOn, onStreamId: (id) => { activeStreamId = id; } });
     if (result.kind === "payment") {
       li.remove();
       setStatus("402", "Payment Required · recarga con CoDi", "pay");
@@ -752,12 +806,16 @@ async function respond() {
     const answer: Message = {
       id: uid(), role: "assistant", text: result.text || "…", model: model.id, at: Date.now(),
       prompt: promptText, inTokens, outTokens, costMxn,
+      sources: result.sources.length ? result.sources : undefined,
       balanceAfter: startBalance !== undefined && costMxn !== undefined ? Math.max(0, startBalance - costMxn) : undefined,
       maxTokens: Math.min(usedDepth, model.maxOutput),
     };
+    const firstReply = thread.messages.filter((m) => m.role === "assistant").length === 0;
     thread.messages.push(answer);
     thread.updatedAt = Date.now();
     saveThreads(threads);
+    updateEstimate();
+    if (firstReply && promptText) void generateThreadTitle(thread, model, promptText);
     li.replaceWith(messageNode(answer));
     renderThreadList();
     setStatus("200", "OK" + (inTokens !== undefined && outTokens !== undefined
@@ -795,6 +853,7 @@ async function respond() {
     void refreshBalance();
   } finally {
     if (busy === controller) busy = undefined;
+    activeStreamId = undefined;
     delete $("open-wallet").dataset.live;
     setBusy(false);
     scrollDown();
@@ -1284,7 +1343,7 @@ input.addEventListener("keydown", (event) => {
 });
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (busy) return busy.abort();
+  if (busy) return stopBusy();
   const text = input.value;
   if (!text.trim() && !pendingImages.length) return input.focus();
   input.value = "";
@@ -1332,6 +1391,40 @@ function updateEstimate() {
   $("estimate").textContent = estIn
     ? `~${(estIn + maxOut).toLocaleString("es-MX")} tok · ~$${estCost.toFixed(4)} MXN`
     : `Est. ~$${estCost.toFixed(4)} MXN`;
+  updateContextMeter(m);
+  updateWebToggle();
+}
+
+/** Web toggle state for the current model: disabled when the model has web access off (T7). */
+function updateWebToggle() {
+  const toggle = $<HTMLButtonElement>("web-toggle");
+  const off = (displayModel().serverTools ?? "loop") === "off";
+  toggle.disabled = off;
+  toggle.dataset.mode = displayModel().serverTools ?? "loop";
+  toggle.setAttribute("aria-pressed", String(webOn && !off));
+  toggle.title = off ? "Este modelo no busca en la web" : "Buscar en la web";
+}
+$("web-toggle").addEventListener("click", () => {
+  webOn = !webOn;
+  try { localStorage.setItem(WEB_STORE, webOn ? "1" : "0"); } catch { /* private mode */ }
+  updateWebToggle();
+});
+
+/** "Contexto: N%" against the model's context_length, only when it exposes one (T11). */
+function updateContextMeter(m: Model) {
+  const meter = $("context-meter");
+  if (!m.contextLength) {
+    meter.hidden = true;
+    return;
+  }
+  const thread = active();
+  const last = thread ? [...thread.messages].reverse().find((msg) => msg.role === "assistant" && msg.inTokens !== undefined) : undefined;
+  const base = last?.inTokens ?? (last ? 0 : Math.ceil((SYSTEM_PROMPT.length + input.value.length) / 4));
+  const tokens = estimateContextTokens(base, last ? input.value : "", pendingImages.length);
+  const pct = Math.min(999, Math.round((tokens / m.contextLength) * 100));
+  meter.hidden = false;
+  meter.textContent = "Contexto: " + pct + "%";
+  meter.dataset.warn = String(pct >= 80);
 }
 
 /* ─── Balance and the "Tu saldo" rail ─────────────────────────────────────── */

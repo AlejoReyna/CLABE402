@@ -96,6 +96,7 @@ const models = catalog(settings.fx, settings.markup, {
       inputUsd: settings.UPSTREAM_SECONDARY_INPUT_USD,
       outputUsd: settings.UPSTREAM_SECONDARY_OUTPUT_USD,
       ...(settings.UPSTREAM_SECONDARY_LABEL ? { label: settings.UPSTREAM_SECONDARY_LABEL } : {}),
+      serverTools: settings.UPSTREAM_SECONDARY_SERVER_TOOLS,
       ...(secondaryOwn ? {
         runtime: {
           hosting: "managed" as const,
@@ -116,6 +117,7 @@ const models = catalog(settings.fx, settings.markup, {
     outputUsd: extra.outputUsd,
     ...(extra.label ? { label: extra.label } : {}),
     ...(extra.maxContext ? { maxContext: extra.maxContext } : {}),
+    serverTools: extra.serverTools,
     runtime: {
       hosting: "dedicated" as const,
       provider: extra.provider ?? "Google Cloud Run",
@@ -137,13 +139,19 @@ const runtime = {
   gpu: settings.GPU_MODEL ?? (inferredProvider ? "NVIDIA L40S 48 GB" : undefined),
   region: settings.GPU_AWS_REGION ?? (settings.GPU_INSTANCE_ID ? process.env.AWS_REGION ?? "us-east-2" : undefined),
   visionEnabled: settings.UPSTREAM_VISION_ENABLED,
-  searchEnabled: settings.WEB_SEARCH_ENABLED,
+  // No Tavily key → web tools are off entirely (the identity block says there is no internet).
+  searchEnabled: settings.WEB_SEARCH_ENABLED && Boolean(settings.WEB_SEARCH_API_KEY),
 };
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
   return charges.create(account, { method: "qr", amount_mxn: settings.ALLOW_TEST_CENT ? 0.01 : 20 });
 }, settings.fx, settings.markup, settings.minReservation, runtime,
-settings.WEB_SEARCH_ENABLED ? new HttpWebSearch({ apiKey: settings.WEB_SEARCH_API_KEY }) : undefined);
+settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
+  ? new HttpWebSearch({ apiKey: settings.WEB_SEARCH_API_KEY }) : undefined,
+{ webSearchMaxPerRequest: settings.WEB_SEARCH_MAX_PER_REQUEST,
+  webToolPriceUsdMicros: settings.webToolPriceUsdMicros,
+  resumableMaxRecords: settings.RESUMABLE_STREAMS_MAX,
+  resumableMaxBytes: settings.RESUMABLE_STREAM_MAX_BYTES });
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(

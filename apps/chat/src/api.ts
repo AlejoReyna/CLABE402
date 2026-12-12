@@ -11,6 +11,10 @@ const VOUCHER_STORE = "rfl.voucher";
 export type Model = {
   id: string; tier: "normal" | "pro" | "extra"; name: string; input: number; output: number; maxOutput: number;
   servedOn?: string; textOnly?: boolean;
+  /** /v1/models context_length when the model exposes it (drives the context meter). */
+  contextLength?: number;
+  /** /v1/models server_tools: how this model reaches the web (default loop). */
+  serverTools?: "loop" | "prefetch" | "off";
 };
 export type ApiError = Error & { status: number; code?: string };
 
@@ -49,6 +53,14 @@ export function apiError(status: number, data: any): ApiError {
   error.status = status;
   error.code = data?.error?.code;
   return error;
+}
+
+/** HTTP status equivalent for an error code that arrives inside the live SSE (F1). */
+export function statusForStreamCode(code?: string): number {
+  if (code === "gpu_warming_up" || code === "upstream_unavailable" || code === "upstream_timeout") return 503;
+  if (code === "gpu_busy") return 429;
+  if (code === "payment_required") return 402;
+  return 502;
 }
 
 function friendly(status: number, code?: string, message?: string) {
@@ -136,6 +148,8 @@ export function models(): Promise<Model[]> {
       input: Number(m.pricing_mxn_per_million?.input ?? 0),
       output: Number(m.pricing_mxn_per_million?.output ?? 0),
       maxOutput: Number(m.max_output_tokens ?? 2048),
+      ...(typeof m.context_length === "number" && m.context_length > 0 ? { contextLength: m.context_length } : {}),
+      ...(m.server_tools === "prefetch" || m.server_tools === "off" ? { serverTools: m.server_tools } : {}),
     } satisfies Model));
   })().catch((error) => {
     modelCache = undefined;
@@ -155,8 +169,16 @@ export type ContentPart =
   | { type: "image_url"; image_url: { url: string } };
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string | ContentPart[] };
 export type StreamResult =
-  | { kind: "done"; text: string; usage?: { prompt_tokens: number; completion_tokens: number } }
+  | { kind: "done"; text: string; usage?: { prompt_tokens: number; completion_tokens: number }; sources: Source[] }
   | { kind: "payment"; charge: Charge | null; balance?: string };
+
+/** A web source the gateway found while answering (T5 live events). */
+export type Source = { title: string; url: string };
+
+/** Live gateway events (only with X-Clabe402-Events: 1, which only this chat sends). */
+export type Clabe402Event =
+  | { object: "clabe402.event"; type: "tool_start"; name: string; query?: string; url?: string; domain?: string }
+  | { object: "clabe402.event"; type: "sources"; items: Source[] };
 
 /** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge.
  *  `maxTokens` is the composer's depth selector, capped at the model's real server-side maximum. */
@@ -186,16 +208,81 @@ export const SERVER_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "current_time",
+      description: "Hora actual según el servidor (zona IANA opcional, por defecto America/Mexico_City).",
+      parameters: {
+        type: "object",
+        properties: { timezone: { type: "string" } },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "calculate",
+      description: "Calculadora aritmética segura (+ - * / % ^, paréntesis y funciones sqrt/abs/round/floor/ceil/min/max/log/ln/exp).",
+      parameters: {
+        type: "object",
+        properties: { expression: { type: "string" } },
+        required: ["expression"],
+      },
+    },
+  },
 ];
 
-export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
-  signal: AbortSignal, maxTokens = 1024): Promise<StreamResult> {
+/**
+ * Asks the same model for a short thread title (T9). Plain non-streaming request: no tools
+ * and deliberately no X-Clabe402-Events header. Billed like any other completion; callers
+ * fall back silently when it fails (e.g. no balance).
+ */
+export async function threadTitle(model: Model, firstPrompt: string): Promise<string> {
   const response = await fetch(endpoint("/v1/chat/completions"), {
     method: "POST",
     headers: authHeaders(true),
     body: JSON.stringify({
+      model: model.id,
+      messages: [
+        { role: "system", content: "Responde solo con un título breve en español (máximo 8 palabras) para esta conversación, sin comillas ni punto final." },
+        { role: "user", content: firstPrompt.slice(0, 500) },
+      ],
+      stream: false,
+      max_tokens: Math.min(24, model.maxOutput),
+    }),
+    referrerPolicy: "no-referrer", credentials: "omit",
+  });
+  const data = await reply(response) as { choices?: Array<{ message?: { content?: string | null } }> };
+  return data.choices?.[0]?.message?.content ?? "";
+}
+
+/** Tells the gateway the user pressed Detener (F2): abort the upstream for that stream. */
+export async function cancelStream(streamId: string): Promise<void> {
+  const response = await fetch(endpoint(`/v1/chat/streams/${streamId}/cancel`), {
+    method: "POST",
+    headers: authHeaders(),
+    referrerPolicy: "no-referrer", credentials: "omit",
+  });
+  if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
+}
+
+export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
+  signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void,
+  options: { webOn?: boolean; onStreamId?: (id: string) => void } = {}): Promise<StreamResult> {
+  const mode = model.serverTools ?? "loop";
+  const webOn = options.webOn ?? true;
+  const isWebTool = (name: string) => name === "web_search" || name === "web_fetch";
+  const response = await fetch(endpoint("/v1/chat/completions"), {
+    method: "POST",
+    headers: { ...authHeaders(true), "X-Clabe402-Events": "1" },
+    body: JSON.stringify({
       model: model.id, messages, stream: true, stream_options: { include_usage: true },
-      tools: SERVER_TOOLS, tool_choice: "auto",
+      // loop: toggle on declares the web tools. prefetch: toggle on sends clabe402_web instead.
+      // off (or toggle off): only the free local tools are declared.
+      tools: SERVER_TOOLS.filter((tool) => !isWebTool(tool.function.name) || (webOn && mode === "loop")),
+      tool_choice: "auto",
+      ...(webOn && mode === "prefetch" ? { clabe402_web: true } : {}),
       max_tokens: Math.min(maxTokens, model.maxOutput),
     }),
     signal, referrerPolicy: "no-referrer", credentials: "omit",
@@ -206,32 +293,95 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
     return { kind: "payment", charge: parsed.success ? parsed.data : null, balance: body.error?.balance_mxn };
   }
   if (!response.ok || !response.body) throw apiError(response.status, await response.json().catch(() => null));
-  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = "";
   let text = "";
   let usage: { prompt_tokens: number; completion_tokens: number } | undefined;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    buffer += value;
-    let cut: number;
-    while ((cut = buffer.indexOf("\n\n")) !== -1) {
-      const frame = buffer.slice(0, cut);
-      buffer = buffer.slice(cut + 2);
-      for (const raw of frame.split("\n")) {
-        if (!raw.startsWith("data:")) continue;
-        const data = raw.slice(5).trim();
-        if (!data || data === "[DONE]") continue;
-        const chunk = JSON.parse(data);
-        if (chunk.error) throw apiError(502, chunk);
-        if (chunk.usage) usage = chunk.usage;
-        const delta = chunk.choices?.[0]?.delta?.content;
-        if (delta) {
-          text += delta;
-          onText(text);
+  let sources: Source[] = [];
+  let sawDone = false;
+  let lastId = 0;
+  const streamId = response.headers.get("X-Clabe402-Stream-Id");
+  if (streamId) options.onStreamId?.(streamId);
+  const handleData = (data: string) => {
+    if (!data) return;
+    if (data === "[DONE]") { sawDone = true; return; }
+    const chunk = JSON.parse(data);
+    if (chunk.object === "clabe402.event") {
+      if (chunk.type === "sources" && Array.isArray(chunk.items)) sources = chunk.items;
+      onEvent?.(chunk as Clabe402Event);
+      return;
+    }
+    if (chunk.error) throw apiError(statusForStreamCode(chunk.error.code), chunk);
+    if (chunk.usage) usage = chunk.usage;
+    const delta = chunk.choices?.[0]?.delta?.content;
+    if (delta) {
+      text += delta;
+      onText(text);
+    }
+  };
+  const pump = async (body: ReadableStream<Uint8Array>) => {
+    const reader = body.pipeThrough(new TextDecoderStream() as unknown as TransformStream<Uint8Array, string>).getReader();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (value) buffer += value;
+      let cut: number;
+      while ((cut = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, cut);
+        buffer = buffer.slice(cut + 2);
+        for (const raw of frame.split("\n")) {
+          if (raw.startsWith("id:")) {
+            const id = Number(raw.slice(3).trim());
+            if (Number.isFinite(id)) lastId = Math.max(lastId, id);
+            continue;
+          }
+          if (!raw.startsWith("data:")) continue;
+          handleData(raw.slice(5).trim());
         }
       }
+      if (done) break;
     }
+    // Any trailing partial frame at close (no final blank line) still counts.
+    for (const raw of buffer.split("\n")) {
+      if (raw.startsWith("data:")) handleData(raw.slice(5).trim());
+    }
+  };
+  // An explicit ApiError from the gateway (e.g. gpu_warming_up, F1) is terminal: it must reach
+  // the caller as-is, never be swallowed by the resume loop below. Only transport failures resume.
+  const isTerminalApiError = (error: unknown) => error instanceof Error && "status" in error;
+  try {
+    await pump(response.body);
+  } catch (error) {
+    if (signal.aborted || isTerminalApiError(error)) throw error;
+    // A dropped connection falls through to the resumable reconnect below (T8).
   }
-  return { kind: "done", text, usage };
+  // Resumable streams (T8): if the connection dropped before [DONE], reconnect with growing
+  // backoff and continue the same message from the last frame id instead of starting over.
+  if (!sawDone && streamId) {
+    const sleepAbortable = (ms: number) => new Promise<void>((resolve, reject) => {
+      if (signal.aborted) return reject(signal.reason ?? new Error("Aborted"));
+      const timer = setTimeout(() => { signal.removeEventListener("abort", onAbort); resolve(); }, ms);
+      const onAbort = () => { clearTimeout(timer); reject(signal.reason ?? new Error("Aborted")); };
+      signal.addEventListener("abort", onAbort, { once: true });
+    });
+    for (let attempt = 1; attempt <= 10 && !sawDone; attempt++) {
+      await sleepAbortable(Math.min(500 * 2 ** (attempt - 1), 5_000));
+      let resumed: Response;
+      try {
+        resumed = await fetch(endpoint(`/v1/chat/streams/${streamId}?after=${lastId}`), {
+          headers: authHeaders(), signal, referrerPolicy: "no-referrer", credentials: "omit",
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        continue;
+      }
+      if (resumed.status === 404 || resumed.status === 410) break; // 410: superó el límite guardado (F4)
+      if (!resumed.ok || !resumed.body) continue;
+      try {
+        await pump(resumed.body);
+      } catch (error) {
+        if (signal.aborted || isTerminalApiError(error)) throw error;
+      }
+    }
+    if (!sawDone) throw apiError(502, { error: { message: "Se cortó la conexión y no se pudo reanudar la respuesta." } });
+  }
+  return { kind: "done", text, usage, sources };
 }

@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Usage } from "@refillmx/shared";
 import type { ChatRequest } from "../ports/services.js";
 import { defaultMaxCompletionTokens, isAllowedImageUrl } from "./chat.js";
-import { serverToolDefinitions } from "./web-tools.js";
+import { webToolDefinitions } from "./web-tools.js";
 
 const inputTextPart = z.discriminatedUnion("type", [
   z.object({ type: z.literal("input_text"), text: z.string() }).passthrough(),
@@ -198,7 +198,7 @@ export function toChatRequest(request: ResponsesRequest): ChatRequest {
   for (const tool of request.tools ?? []) {
     if (tool.type === "web_search") {
       // Hosted web search (OpenAI semantics: the server runs it) maps to the gateway-executed tools.
-      for (const def of serverToolDefinitions) {
+      for (const def of webToolDefinitions) {
         if (!tools.some((t) => t.function.name === def.function.name)) tools.push(def);
       }
       continue;
