@@ -25,7 +25,8 @@ async function setup(t: import("node:test").TestContext, cliNpxEnabled: boolean)
   async function open(width: number, height: number, key?: string): Promise<BrowserContext> {
     const context = await browser.newContext({ viewport: { width, height }, reducedMotion: "reduce", hasTouch: width < 600, isMobile: width < 600 });
     const ip = `198.18.${Math.floor(Math.random() * 250)}.${Math.floor(Math.random() * 250) + 1}`;
-    if (key) await context.addInitScript((value) => { localStorage.setItem("rfl.k", value); }, key);
+    // Init scripts also run on about:blank, where localStorage throws; only the app's pages get the key.
+    if (key) await context.addInitScript((value) => { if (location.protocol === "https:") localStorage.setItem("rfl.k", value); }, key);
     await context.route(ORIGIN + "/**", async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname.startsWith("/v1/")) {
