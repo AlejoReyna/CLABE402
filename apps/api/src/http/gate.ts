@@ -5,9 +5,11 @@ import { apiError } from "../application/chat.js";
 export const gateCookie = "c402";
 // The early-access routes are how a guest gets in from the home page, like redeeming a voucher.
 const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt",
-  "/v1/early-access/status", "/v1/early-access/codi"]);
+  "/v1/early-access/status", "/v1/early-access/codi",
+  // Terminal linking: the terminal has no key yet. Rate limited, and it only works once someone approves it.
+  "/v1/device/authorize", "/v1/device/token", "/v1/device/cancel"]);
 const CACHE_MS = 30_000;
-const publicPages = /^\/(?:$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$)/;
+const publicPages = /^\/(?:$|vincular$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$)/;
 
 /**
  * Hides the whole site behind a redeemed voucher. A request passes with a valid API key, sent either as the

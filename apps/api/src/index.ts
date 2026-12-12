@@ -171,7 +171,7 @@ const app = createApp({
   },
   ...(readGpuStatus ? { gpuStatus: readGpuStatus } : {}),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
-  maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
+  maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT, cliNpxEnabled: settings.CLI_NPX_ENABLED,
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
   adminApiKey: settings.ADMIN_API_KEY, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
@@ -195,6 +195,12 @@ app.get("/install.sh", serveStatic({
 // Home = early access (apps/ui/acceso.html): voucher, QR CoDi and push CoDi. The hero in dots (eagle, Arco, ajolote,
 // Sor Juana) stays at /portada, unlisted and noindex, while it is reworked. The old web panel is /demo, behind the voucher.
 app.get("/", serveStatic({ path: ui + "acceso.html" }));
+// Approval page for `clabe402` in a terminal (device linking). Opening it approves nothing.
+app.get("/vincular", (c, next) => {
+  c.header("X-Robots-Tag", "noindex, nofollow");
+  c.header("Cache-Control", "no-store");
+  return serveStatic({ path: ui + "vincular.html" })(c, next);
+});
 app.get("/portada", (c, next) => {
   c.header("X-Robots-Tag", "noindex, nofollow");
   return serveStatic({ path: ui + "home.html" })(c, next);

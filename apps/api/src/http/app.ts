@@ -54,6 +54,8 @@ type Deps = {
   /** Max voucher redemptions per network (hashed IP) in 24 h. */
   voucherPerIpDaily?: number;
   allowTestCent?: boolean;
+  /** Offer `npx clabe402 <app>` on the home page (only once the npm package is published). */
+  cliNpxEnabled?: boolean;
   /** Hide the site behind a redeemed voucher (see gate.ts). Off by default. */
   inviteRequired?: boolean;
   /** Secret for /v1/admin/*. Without it those routes answer 404. */
@@ -100,7 +102,7 @@ function clientIp(c: Context) {
 }
 
 export function createApp({
-  store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false,
+  store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
   earlyAccessPerIpDaily = 3,
@@ -189,11 +191,15 @@ export function createApp({
     }
     return c.json(await gpuStatus());
   });
-  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent }));
+  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled }));
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
   const maxOutputTokens = Math.min(maxCompletionTokens ?? defaultMaxCompletionTokens, 4096);
   app.get("/v1/models", (c) => c.json({
-    object: "list", data: models.map((m) => ({ ...m.public, max_output_tokens: maxOutputTokens })),
+    // default and interfaces are optional metadata for clients such as `clabe402` (see apps/cli/README.md): the
+    // first model is the default, and every model is served on the three coding APIs.
+    object: "list", data: models.map((m, index) => ({
+      ...m.public, max_output_tokens: maxOutputTokens, default: index === 0, interfaces: ["chat_completions", "responses", "messages"],
+    })),
   }));
   // Probes the GPU (and starts the EC2 instance when it does not answer). Debounced: a probe at most every 30 s.
   // checked_at tells clients how fresh `status` is, since a GPU that was ready may have shut itself down since.
@@ -263,6 +269,62 @@ export function createApp({
       api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance),
       expires_at: outcome.expires_at?.toISOString() ?? null,
     }, 201);
+  });
+
+  // Vinculación de terminal (RFC 8628): `clabe402` pide un código, la persona lo aprueba en /vincular con la
+  // sesión de su navegador, y la terminal recibe su propia llave revocable. El secreto del dispositivo solo viaja
+  // en el cuerpo de POST /v1/device/token; el código corto no basta para obtener la llave.
+  const DEVICE_INTERVAL_SECONDS = 5;
+  const deviceStartInput = z.object({ client: z.string().regex(/^[a-z0-9-]{1,20}$/).optional() }).strict();
+  const deviceCodeInput = z.object({ device_code: z.string().regex(/^[\w-]{43}$/) }).strict();
+  const userCodeInput = z.object({
+    user_code: z.string().max(20).transform((value) => value.toUpperCase().replace(/[^A-Z]/g, ""))
+      .pipe(z.string().regex(/^[BCDFGHJKLMNPQRSTVWXZ]{8}$/)).transform((value) => value.slice(0, 4) + "-" + value.slice(4)),
+  }).strict();
+  app.post("/v1/device/authorize", async (c) => {
+    const ip = clientIp(c);
+    if (!await store.rate("device-start:ip:" + ip, 10, 600) || !await store.rate("device-start:global", 120)) return limit();
+    const input = deviceStartInput.safeParse(await c.req.json().catch(() => ({})));
+    if (!input.success) return apiError(400, "invalid_request", "Solicitud de vinculación inválida.");
+    const started = await store.createDeviceAuthorization(ip, input.data.client ?? "cli");
+    const origin = publicOrigin ?? new URL(c.req.url).origin;
+    c.header("Cache-Control", "no-store");
+    return c.json({
+      device_code: started.deviceCode,
+      user_code: started.userCode,
+      verification_uri: origin + "/vincular",
+      // Fragment: the short code is never sent to the server in a URL, and visiting it approves nothing.
+      verification_uri_complete: origin + "/vincular#" + started.userCode,
+      expires_in: started.expiresIn,
+      interval: DEVICE_INTERVAL_SECONDS,
+    }, 201);
+  });
+  app.post("/v1/device/token", async (c) => {
+    if (!await store.rate("device-poll:ip:" + clientIp(c), 60) || !await store.rate("device-poll:global", 1200)) return limit();
+    const input = deviceCodeInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_grant", "Código de dispositivo inválido.");
+    const outcome = await store.pollDeviceAuthorization(input.data.device_code, DEVICE_INTERVAL_SECONDS);
+    c.header("Cache-Control", "no-store");
+    if (outcome.status === "approved") {
+      const account = await store.snapshot(outcome.account);
+      return c.json({ api_key: outcome.api_key, handle: account.handle, balance_mxn: account.balance_mxn });
+    }
+    const errors = {
+      pending: [400, "authorization_pending", "Esperando que apruebes la vinculación en tu navegador."],
+      slow_down: [400, "slow_down", "Espera unos segundos entre consultas."],
+      denied: [400, "access_denied", "La vinculación se rechazó."],
+      expired: [400, "expired_token", "El código de vinculación venció o ya se usó."],
+      invalid: [400, "invalid_grant", "Código de dispositivo inválido."],
+    } as const;
+    const [status, code, message] = errors[outcome.status];
+    return apiError(status, code, message);
+  });
+  app.post("/v1/device/cancel", async (c) => {
+    if (!await store.rate("device-cancel:ip:" + clientIp(c), 30)) return limit();
+    const input = deviceCodeInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_grant", "Código de dispositivo inválido.");
+    await store.cancelDeviceAuthorization(input.data.device_code);
+    return c.json({ ok: true });
   });
 
   // Acceso anticipado (portada /). GET status: cupo del día y, con la llave del navegador, qué método ya se usó
@@ -437,6 +499,39 @@ export function createApp({
       status: warmupStatus, model: primary.public.id, checked_at: warmupCheckedAt,
       ...(warmupStatus !== "ready" && !canPay ? { needs_balance: true } : {}),
     }, 202);
+  });
+  // Aprobar o rechazar una terminal: la sesión del navegador viaja como Bearer (no hay cookie que un sitio ajeno
+  // pueda reutilizar) y, si el navegador manda Origin, tiene que ser este sitio.
+  const sameSite = (c: Context) => {
+    const origin = c.req.header("Origin");
+    return !origin || origin === publicOrigin || origin === new URL(c.req.url).origin;
+  };
+  const deviceDecision = async (c: Context<{ Variables: { account: string } }>, decide?: boolean) => {
+    const account = c.get("account");
+    if (!sameSite(c)) return apiError(403, "forbidden_origin", "Aprueba la vinculación desde Clabe402.");
+    if (!await store.rate("device-decide:" + account, 10) || !await store.rate("device-decide:ip:" + clientIp(c), 20)) return limit();
+    const input = userCodeInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_user_code", "Escribe el código de 8 letras que ves en tu terminal.");
+    c.header("Cache-Control", "no-store");
+    if (decide === undefined) {
+      const found = await store.lookupDeviceAuthorization(input.data.user_code);
+      return found ? c.json({ user_code: input.data.user_code, ...found })
+        : apiError(404, "device_code_not_found", "Ese código no existe, ya se usó o venció. Pide uno nuevo en tu terminal.");
+    }
+    if (!await store.decideDeviceAuthorization(input.data.user_code, account, decide)) {
+      return apiError(404, "device_code_not_found", "Ese código no existe, ya se usó o venció. Pide uno nuevo en tu terminal.");
+    }
+    return c.json({ status: decide ? "approved" : "denied" });
+  };
+  authenticated.post("/device/lookup", (c) => deviceDecision(c));
+  authenticated.post("/device/approve", (c) => deviceDecision(c, true));
+  authenticated.post("/device/deny", (c) => deviceDecision(c, false));
+  authenticated.post("/account/keys/current/revoke", async (c) => {
+    const key = bearerKey(c)!;
+    if (!await store.revokeTerminalKey(key)) {
+      return apiError(409, "not_terminal_key", "Esta llave no es de una terminal; ciérrala desde donde la creaste.");
+    }
+    return c.json({ revoked: true });
   });
   authenticated.get("/account/balance", async (c) => c.json(await store.snapshot(c.get("account"))));
   authenticated.get("/account/usage/today", async (c) => {
