@@ -177,7 +177,8 @@ export type Source = { title: string; url: string };
 
 /** Live gateway events (only with X-Clabe402-Events: 1, which only this chat sends). */
 export type Clabe402Event =
-  | { object: "clabe402.event"; type: "tool_start"; name: string; query?: string; url?: string; domain?: string }
+  | { object: "clabe402.event"; type: "tool_start"; id?: number; name: string; query?: string; url?: string; domain?: string; expression?: string }
+  | { object: "clabe402.event"; type: "tool_end"; id: number; name: string; ok: boolean; results: number; live: boolean; ms: number }
   | { object: "clabe402.event"; type: "sources"; items: Source[] };
 
 /** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge.
@@ -269,7 +270,7 @@ export async function cancelStream(streamId: string): Promise<void> {
 
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
   signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void,
-  options: { webOn?: boolean; onStreamId?: (id: string) => void } = {}): Promise<StreamResult> {
+  options: { webOn?: boolean; onStreamId?: (id: string) => void; onReasoning?: (text: string) => void } = {}): Promise<StreamResult> {
   const mode = model.serverTools ?? "loop";
   const webOn = options.webOn ?? true;
   const isWebTool = (name: string) => name === "web_search" || name === "web_fetch";
@@ -294,6 +295,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
   }
   if (!response.ok || !response.body) throw apiError(response.status, await response.json().catch(() => null));
   let text = "";
+  let reasoning = "";
   let usage: { prompt_tokens: number; completion_tokens: number } | undefined;
   let sources: Source[] = [];
   let sawDone = false;
@@ -311,6 +313,12 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
     }
     if (chunk.error) throw apiError(statusForStreamCode(chunk.error.code), chunk);
     if (chunk.usage) usage = chunk.usage;
+    // The model's own reasoning, when it sends any (reasoning_content). Never invented here.
+    const thought = chunk.choices?.[0]?.delta?.reasoning_content;
+    if (typeof thought === "string" && thought) {
+      reasoning += thought;
+      options.onReasoning?.(reasoning);
+    }
     const delta = chunk.choices?.[0]?.delta?.content;
     if (delta) {
       text += delta;

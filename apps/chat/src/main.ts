@@ -12,6 +12,8 @@ import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
 import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
 import { renderReply, renderSources } from "./render";
+import { LiveActivity, renderActivity, splitThinking } from "./activity";
+import type { Activity } from "./activity";
 import {
   cleanGeneratedTitle, clearThreads, estimateContextTokens, fallbackTitle, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when,
 } from "./threads";
@@ -612,7 +614,9 @@ function messageNode(message: Message) {
     apiBtn.setAttribute("aria-pressed", String(isApi));
     replayEnter(isApi ? apiView : bubble, "x");
   });
-  li.append(head, bubble, apiView);
+  li.append(head);
+  if (message.activity) li.append(renderActivity(message.activity));
+  li.append(bubble, apiView);
   if (message.sources?.length) li.append(renderSources(message.sources));
   const receipt = receiptNode(message);
   if (receipt) li.append(receipt);
@@ -721,15 +725,15 @@ async function respond() {
   bubble.innerHTML = "<i></i><i></i><i></i>";
   const counter = document.createElement("p");
   counter.className = "stream-count font-digits";
-  const toolStatus = document.createElement("p");
-  toolStatus.className = "tool-status";
-  toolStatus.hidden = true;
-  toolStatus.setAttribute("aria-live", "polite");
+  // Live agent activity ("Pensando…", "Buscando «…»") replaces the typing dots until text arrives.
+  const activity = new LiveActivity();
+  bubble.hidden = true;
+  let activitySnapshot: Activity | undefined;
   const track = document.createElement("div");
   track.className = "md-linear-track";
   track.setAttribute("aria-hidden", "true");
   track.innerHTML = '<div class="md-linear-bar"></div>';
-  li.append(head, track, bubble, toolStatus, counter);
+  li.append(head, track, activity.el, bubble, counter);
   list.append(li);
   replayEnter(li, "y");
   scrollDown();
@@ -768,8 +772,13 @@ async function respond() {
     const startBalance = snapshot ? Number(snapshot.balance_mxn) : undefined;
     setStatus("", "Respondiendo…", "busy");
     const result = await streamChat(model, [{ role: "system", content: SYSTEM_PROMPT }, ...history], (partial) => {
-      toolStatus.hidden = true;
+      // Models that think inline (<think>…</think>) feed the timeline, not the bubble.
+      const split = splitThinking(partial);
+      if (split.thinking) activity.reasoning(split.thinking);
       text = partial;
+      if (!split.answer.trim()) return;
+      activity.writing();
+      bubble.hidden = false;
       track.remove(); // first chunk: the indeterminate bar has done its job
       bubble.classList.remove("typing");
       bubble.innerHTML = "";
@@ -785,15 +794,15 @@ async function respond() {
       }
       if (nearBottom()) scrollDown(false);
     }, controller.signal, usedDepth, (event) => {
-      if (event.type !== "tool_start") return;
-      toolStatus.hidden = false;
-      toolStatus.textContent = event.name === "web_fetch"
-        ? "Leyendo: " + (event.domain || event.url || "una página") + "…"
-        : event.name === "web_search"
-          ? "Buscando: " + (event.query || "…")
-          : event.name + "…";
+      if (event.type === "tool_start") activity.toolStart(event);
+      else if (event.type === "tool_end") activity.toolEnd(event);
+      else return;
       if (nearBottom()) scrollDown(false);
-    }, { webOn, onStreamId: (id) => { activeStreamId = id; } });
+    }, {
+      webOn, onStreamId: (id) => { activeStreamId = id; },
+      onReasoning: (reasoning) => { activity.reasoning(reasoning); if (nearBottom()) scrollDown(false); },
+    });
+    activitySnapshot = activity.finish();
     if (result.kind === "payment") {
       li.remove();
       setStatus("402", "Payment Required · recarga con CoDi", "pay");
@@ -807,6 +816,7 @@ async function respond() {
       id: uid(), role: "assistant", text: result.text || "…", model: model.id, at: Date.now(),
       prompt: promptText, inTokens, outTokens, costMxn,
       sources: result.sources.length ? result.sources : undefined,
+      activity: activitySnapshot,
       balanceAfter: startBalance !== undefined && costMxn !== undefined ? Math.max(0, startBalance - costMxn) : undefined,
       maxTokens: Math.min(usedDepth, model.maxOutput),
     };
@@ -826,8 +836,12 @@ async function respond() {
     const status = (error as { status?: number }).status;
     if (controller.signal.aborted) setStatus("", "Respuesta detenida", "idle");
     else setStatus(status ? String(status) : "ERR", (error as { code?: string }).code ?? "sin respuesta", status === 503 ? "warn" : "err");
+    const stoppedActivity = activity.finish(controller.signal.aborted ? "stopped" : "done");
     if (controller.signal.aborted && text) {
-      const answer: Message = { id: uid(), role: "assistant", text: text + " …", at: Date.now(), prompt: promptText, maxTokens: usedDepth };
+      const answer: Message = {
+        id: uid(), role: "assistant", text: text + " …", at: Date.now(), prompt: promptText, maxTokens: usedDepth,
+        activity: stoppedActivity,
+      };
       thread.messages.push(answer);
       saveThreads(threads);
       li.replaceWith(messageNode(answer));

@@ -74,6 +74,25 @@ test("T5 con X-Clabe402-Events: tool_start, sources y luego los frames normales"
   assert.match(text, /\[DONE\]/);
 });
 
+test("Actividad: cada tool_start se cierra con un tool_end del mismo id, sin el resultado de la herramienta", async () => {
+  const response = await unitGateway().run("acct", model, ask(true),
+    { clabe402Events: true, liveEligible: true });
+  const events = (await response.text()).split("\n")
+    .filter((line) => line.startsWith("data: {") && line.includes("clabe402.event"))
+    .map((line) => JSON.parse(line.slice(6)) as Record<string, unknown>);
+  const start = events.find((e) => e.type === "tool_start");
+  const end = events.find((e) => e.type === "tool_end");
+  assert.ok(start && end, "tool_start y tool_end presentes");
+  assert.equal(end.id, start.id);
+  assert.equal(end.name, "web_search");
+  assert.equal(end.ok, true);
+  assert.equal(end.results, 1);
+  assert.equal(end.live, true);
+  assert.equal(typeof end.ms, "number");
+  assert.ok(events.indexOf(end) < events.findIndex((e) => e.type === "sources"), "tool_end antes de sources");
+  assert.ok(!JSON.stringify(end).includes("Soleado"), "tool_end no lleva el contenido del resultado");
+});
+
 test("T5 sin cabecera: comportamiento idéntico al actual, sin frames clabe402", async () => {
   const response = await unitGateway().run("acct", model, ask(true), {});
   assert.equal(response.status, 200);
