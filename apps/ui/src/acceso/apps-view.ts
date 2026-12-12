@@ -70,7 +70,14 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
   const intro = view.querySelector(".apps-intro p")!;
   const manualIntro = intro.textContent ?? "";
 
+  // The npx command only exists on the page once the package is published, not even hidden.
+  function renderQuickCommand() {
+    get("apps-quick-code").textContent = quick ? quickCommand(apps[selected]!.id) : "";
+    get("apps-quick-copy").setAttribute("aria-label", `Copiar el comando de ${tabs[selected]!.textContent}`);
+  }
+
   function renderMode() {
+    renderQuickCommand();
     get("apps-quick").hidden = !quick;
     manual.classList.toggle("is-flat", !quick);
     if (!quick) manual.open = true;
@@ -124,8 +131,7 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
     get("apps-reset-provider").textContent = app.provider;
     get("apps-reset-note").textContent = app.reset;
     get("apps-endpoint").textContent = origin + (app.id === "claude" ? "" : "/v1");
-    get("apps-quick-code").textContent = quickCommand(app.id);
-    get("apps-quick-copy").setAttribute("aria-label", `Copiar el comando de ${tabs[selected]!.textContent}`);
+    renderQuickCommand();
     get("apps-tab-pill").style.setProperty("--active-tab", String(selected));
     tabs.forEach((tab, index) => {
       const active = index === selected;

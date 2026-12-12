@@ -103,9 +103,8 @@ test("configurar en otra app: un comando por app, copiar solo el comando y la co
     const denied = await open(1280, 820);
     const page = await denied.newPage();
     await page.goto(ORIGIN + "/");
-    await page.evaluate(() => {
-      Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) } });
-    });
+    // A string, so the test runner's transpiler adds no helpers that do not exist in the page.
+    await page.evaluate(`Object.defineProperty(navigator, "clipboard", { value: { writeText() { return Promise.reject(new Error("denied")); } } })`);
     await page.getByRole("button", { name: "Configurar en otra app" }).click();
     await page.locator("#apps-quick").waitFor();
     await page.getByRole("button", { name: "Copiar el comando de OpenCode" }).click();
@@ -175,10 +174,11 @@ test("/vincular: el código llega en el enlace, nada se aprueba sin un clic y la
     await page.getByText("Rechazaste la vinculación", { exact: false }).waitFor();
     assert.equal(await status(rejected.user_code), "denied");
 
-    // An unknown code and a browser without a session.
-    await page.goto(ORIGIN + "/vincular#BBBB-BBBB");
-    await page.getByRole("button", { name: "Revisar" }).click();
-    await page.getByText("Ese código no existe", { exact: false }).waitFor();
+    // An unknown code and a browser without a session. A new page: changing only the hash keeps the finished one.
+    const unknown = await context.newPage();
+    await unknown.goto(ORIGIN + "/vincular#BBBB-BBBB");
+    await unknown.getByRole("button", { name: "Revisar" }).click();
+    await unknown.getByText("Ese código no existe", { exact: false }).waitFor();
     await context.close();
     const anonymous = await open(375, 812);
     const blank = await anonymous.newPage();
