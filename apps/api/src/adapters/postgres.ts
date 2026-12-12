@@ -111,12 +111,15 @@ async function promoRoom(tx: Tx, policy: PromoPolicy, amount: bigint) {
     && BigInt(row?.total ?? 0) + amount <= policy.budgetTotalMicros;
 }
 
+// El corte libera cupos de la portada sin borrar canjes ni reiniciar los presupuestos o límites por persona.
+const slotInPeriod = sql`taken_at >= COALESCE((SELECT started_at FROM admin_period), '-infinity')`;
+
 /** Takes one of the card's total slots (serialized with the promo lock). False when the card is already gone. */
 async function slotFree(tx: Tx, policy: PromoPolicy, method: SlotMethod) {
   if (policy.slotsPerMethod <= 0) return true;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('promo-budget'))`);
   const { rows: [row] } = await tx.execute<{ n: string }>(sql`
-    SELECT count(*) AS n FROM early_access_slots WHERE method = ${method}`);
+    SELECT count(*) AS n FROM early_access_slots WHERE method = ${method} AND ${slotInPeriod}`);
   return Number(row?.n ?? 0) < policy.slotsPerMethod;
 }
 async function recordSlot(tx: Tx, method: SlotMethod, account: string) {
@@ -362,6 +365,47 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       WHERE rate_limits.hits < ${maximum}
       RETURNING hits`);
     return Boolean(row);
+  }
+
+  // ---- Admin Console 2FA por correo (codigos de un solo uso + sesiones cortas) ----
+
+  /** Invalida cualquier codigo vivo previo para el correo y guarda el nuevo (solo el hash HMAC). */
+  async createAdminOtp(email: string, codeHash: string, expiresAt: Date) {
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(381498923)`);
+      await tx.execute(sql`UPDATE admin_login_codes SET used_at = now() WHERE email = ${email} AND used_at IS NULL`);
+      await tx.execute(sql`INSERT INTO admin_login_codes (email, code_hash, expires_at) VALUES (${email}, ${codeHash}, ${expiresAt})`);
+    });
+  }
+
+  // El mismo UPDATE serializa intentos concurrentes e invalida el código al acertar o al quinto fallo.
+  async consumeAdminOtp(email: string, codeHash: string): Promise<boolean> {
+    const { rows } = await this.db.execute<{ accepted: boolean }>(sql`
+      UPDATE admin_login_codes SET attempts = attempts + 1,
+        used_at = CASE WHEN code_hash = ${codeHash} OR attempts >= 4 THEN now() ELSE NULL END
+      WHERE email = ${email} AND used_at IS NULL AND attempts < 5 AND expires_at > now()
+      RETURNING code_hash = ${codeHash} AS accepted`);
+    return rows[0]?.accepted === true;
+  }
+
+  async createAdminSession(tokenHash: string, expiresAt: Date) {
+    await this.db.execute(sql`
+      INSERT INTO admin_sessions (token_hash, expires_at) VALUES (${tokenHash}, ${expiresAt})`);
+  }
+
+  async adminSessionValid(tokenHash: string): Promise<boolean> {
+    const { rows } = await this.db.execute<{ id: string }>(sql`
+      SELECT id FROM admin_sessions
+      WHERE token_hash = ${tokenHash} AND revoked_at IS NULL AND expires_at > now() LIMIT 1`);
+    if (!rows.length) return false;
+    void this.db.execute(sql`
+      UPDATE admin_sessions SET last_seen_at = now() WHERE id = ${rows[0]!.id}`).catch(() => undefined);
+    return true;
+  }
+
+  async revokeAdminSession(tokenHash: string) {
+    await this.db.execute(sql`
+      UPDATE admin_sessions SET revoked_at = now() WHERE token_hash = ${tokenHash} AND revoked_at IS NULL`);
   }
 
   /** Balance minus live reservations, in micro-pesos. Read-only: no row lock. */
@@ -740,7 +784,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     const cap = this.promo.slotsPerMethod;
     if (cap <= 0) return out;
     const { rows } = await this.db.execute<{ method: SlotMethod; n: string }>(sql`
-      SELECT method, count(*) AS n FROM early_access_slots GROUP BY method`);
+      SELECT method, count(*) AS n FROM early_access_slots WHERE ${slotInPeriod} GROUP BY method`);
     for (const row of rows) out[row.method] = Number(row.n) >= cap;
     return out;
   }
@@ -967,10 +1011,16 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
 
   // ---- Admin Console (append-only ledger: only INSERT into ledger_entries, never UPDATE/DELETE) ----
 
-  async adminListAccounts(input: { search?: string; limit: number; offset: number }): Promise<AdminListResult<AdminAccount>> {
+  async adminPeriod() {
+    const { rows } = await this.db.execute<{ started_at: string }>(sql`SELECT started_at FROM admin_period`);
+    return rows[0]?.started_at ?? null;
+  }
+
+  async adminListAccounts(input: { current?: boolean; search?: string; limit: number; offset: number }): Promise<AdminListResult<AdminAccount>> {
     const term = input.search?.trim() ? `%${input.search.trim().toLowerCase()}%` : undefined;
-    const where = term ? sql`WHERE lower(a.handle) LIKE ${term} OR lower(COALESCE(a.email,'')) LIKE ${term}
-      OR lower(COALESCE(a.display_name,'')) LIKE ${term} OR a.id::text = ${input.search!.trim()}` : sql``;
+    const where = sql`WHERE (${term ? sql`lower(a.handle) LIKE ${term} OR lower(COALESCE(a.email,'')) LIKE ${term}
+      OR lower(COALESCE(a.display_name,'')) LIKE ${term} OR a.id::text = ${input.search!.trim()}` : sql`TRUE`})
+      AND (${input.current ? sql`a.created_at >= COALESCE((SELECT started_at FROM admin_period), '-infinity')` : sql`TRUE`})`;
     const { rows } = await this.db.execute<AdminAccountRow>(sql`
       SELECT a.*, (SELECT key_prefix FROM api_keys k WHERE k.account_id = a.id AND k.revoked_at IS NULL
         ORDER BY created_at DESC LIMIT 1) AS key_prefix
@@ -1062,9 +1112,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     });
   }
 
-  async adminListVouchers(input: { search?: string; status?: string; campaign?: string; limit: number; offset: number }): Promise<AdminListResult<AdminVoucher>> {
+  async adminListVouchers(input: { current?: boolean; search?: string; status?: string; campaign?: string; limit: number; offset: number }): Promise<AdminListResult<AdminVoucher>> {
     const term = input.search?.trim() ? `%${input.search.trim().toLowerCase()}%` : undefined;
-    const combined = sql`WHERE (${term ? sql`lower(v.campaign) LIKE ${term} OR lower(v.code_hash) LIKE ${term}` : sql`TRUE`})
+    const combined = sql`WHERE (${input.current ? sql`v.created_at >= COALESCE((SELECT started_at FROM admin_period), '-infinity')` : sql`TRUE`}) AND (${term ? sql`lower(v.campaign) LIKE ${term} OR lower(v.code_hash) LIKE ${term}` : sql`TRUE`})
       AND (${input.status ? sql`v.status = ${input.status}` : sql`TRUE`})
       AND (${input.campaign ? sql`v.campaign = ${input.campaign}` : sql`TRUE`})`;
     const { rows } = await this.db.execute<AdminVoucherRow>(sql`
@@ -1115,19 +1165,20 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     });
   }
 
-  async adminListCharges(input: { status?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminCharge>> {
+  async adminListCharges(input: { current?: boolean; status?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminCharge>> {
+    const effective = sql`CASE WHEN c.status = 'PENDING' AND c.expires_at <= now() THEN 'EXPIRED' ELSE c.status END`;
+    const where = sql`WHERE (${input.status === "OPEN" ? sql`${effective} IN ('PENDING', 'CREATING')`
+        : input.status ? sql`${effective} = ${input.status}` : sql`TRUE`})
+      AND (${input.type ? sql`c.kind = ${input.type}` : sql`TRUE`})
+      AND (${input.current ? sql`GREATEST(c.created_at, c.paid_at) >= COALESCE((SELECT started_at FROM admin_period), '-infinity')` : sql`TRUE`})`;
     const { rows } = await this.db.execute<AdminCharge & { created_at: string | null }>(sql`
       SELECT c.id, c.account_id, a.handle, c.pey_charge_id, c.method, c.kind, c.kind AS type,
-        c.amount_micros, c.status, c.supporter_name, c.supporter_note,
+        c.amount_micros, ${effective} AS status, c.supporter_name, c.supporter_note,
         c.created_at, c.paid_at
-      FROM codi_charges c LEFT JOIN accounts a ON a.id = c.account_id
-      WHERE (${input.status ? sql`c.status = ${input.status}` : sql`TRUE`})
-        AND (${input.type ? sql`c.kind = ${input.type}` : sql`TRUE`})
+      FROM codi_charges c LEFT JOIN accounts a ON a.id = c.account_id ${where}
       ORDER BY c.created_at DESC LIMIT ${input.limit} OFFSET ${input.offset}`);
     const { rows: [count] } = await this.db.execute<{ total: string }>(sql`
-      SELECT count(*) AS total FROM codi_charges c
-      WHERE (${input.status ? sql`c.status = ${input.status}` : sql`TRUE`})
-        AND (${input.type ? sql`c.kind = ${input.type}` : sql`TRUE`})`);
+      SELECT count(*) AS total FROM codi_charges c ${where}`);
     return {
       rows: rows.map((r) => ({ ...r, amount_mxn: money(BigInt(r.amount_micros)),
         created_at: r.created_at ? new Date(r.created_at).toISOString() : null,
@@ -1136,18 +1187,20 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     };
   }
 
-  async adminListLedger(input: { account?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminLedgerEntry>> {
+  async adminListLedger(input: { current?: boolean; account?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminLedgerEntry>> {
     const isUuid = input.account ? /^[0-9a-f-]{36}$/i.test(input.account) : false;
     const { rows } = await this.db.execute<AdminLedgerEntry>(sql`
       SELECT l.id, l.account_id, a.handle, l.type, l.amount_micros, l.balance_after_micros,
         l.idempotency_key, l.metadata_json AS metadata, l.created_at
       FROM ledger_entries l LEFT JOIN accounts a ON a.id = l.account_id
-      WHERE (${input.type ? sql`l.type = ${input.type}` : sql`TRUE`})
+      WHERE (${input.current ? sql`l.created_at >= COALESCE((SELECT started_at FROM admin_period), '-infinity')` : sql`TRUE`})
+        AND (${input.type ? sql`l.type = ${input.type}` : sql`TRUE`})
         AND (${input.account ? (isUuid ? sql`l.account_id = ${input.account}::uuid` : sql`a.handle = ${input.account.replace(/^@/, "")}`) : sql`TRUE`})
       ORDER BY l.id DESC LIMIT ${input.limit} OFFSET ${input.offset}`);
     const { rows: [count] } = await this.db.execute<{ total: string }>(sql`
       SELECT count(*) AS total FROM ledger_entries l LEFT JOIN accounts a ON a.id = l.account_id
-      WHERE (${input.type ? sql`l.type = ${input.type}` : sql`TRUE`})
+      WHERE (${input.current ? sql`l.created_at >= COALESCE((SELECT started_at FROM admin_period), '-infinity')` : sql`TRUE`})
+        AND (${input.type ? sql`l.type = ${input.type}` : sql`TRUE`})
         AND (${input.account ? (isUuid ? sql`l.account_id = ${input.account}::uuid` : sql`a.handle = ${input.account.replace(/^@/, "")}`) : sql`TRUE`})`);
     return {
       rows: rows.map((r) => ({ ...r, id: String(r.id),

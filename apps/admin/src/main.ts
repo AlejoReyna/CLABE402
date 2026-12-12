@@ -8,7 +8,7 @@ import "./style.css";
 import { ic } from "./icons";
 import type { IconName } from "./icons";
 import {
-  api, ApiError, clearKey, getKey, hasKey, setKey,
+  api, ApiError, currentPeriod, clearKey, clearSession, hasCredential, setSessionToken,
 } from "./api";
 import type {
   AdminAccount, AdminCharge, AdminConfig, AdminErrors, AdminLedger, AdminVoucher,
@@ -225,18 +225,19 @@ const NAV: { view: View; label: string; icon: IconName }[] = [
 /* Cuentas fijadas: el backend no tiene campo "pinned"; la selección vive solo en
    este navegador (localStorage). Sin selección guardada se fijan las primeras 5
    cuentas cargadas, como hasta ahora. */
-const PINNED_STORE = "clabe402.admin_pinned_accounts";
+const PINNED_STORE = currentPeriod ? "clabe402.pins.current" : "clabe402.admin_pinned_accounts";
 type PinnedStore = { ids: string[]; snaps: Record<string, AdminAccount>; initialized: boolean };
 function loadPinnedStore(): PinnedStore {
   try {
-    const raw = JSON.parse(localStorage.getItem(PINNED_STORE) ?? "") as Partial<PinnedStore>;
+    const raw = JSON.parse(sessionStorage.getItem(PINNED_STORE) ?? "") as Partial<PinnedStore>;
     if (Array.isArray(raw.ids)) return { ids: raw.ids, snaps: raw.snaps ?? {}, initialized: Boolean(raw.initialized) };
   } catch { /* storage corrupto: se reinicia abajo */ }
   return { ids: [], snaps: {}, initialized: false };
 }
+localStorage.removeItem("clabe402.admin_pinned_accounts");
 const pinnedStore = loadPinnedStore();
 function savePinnedStore() {
-  try { localStorage.setItem(PINNED_STORE, JSON.stringify(pinnedStore)); } catch { /* sin storage */ }
+  try { sessionStorage.setItem(PINNED_STORE, JSON.stringify(pinnedStore)); } catch { /* sin storage */ }
 }
 function refreshPinnedSnaps(accounts: AdminAccount[]) {
   let changed = false;
@@ -310,9 +311,10 @@ function toast(message: string) {
 }
 function toastError(error: unknown) {
   if (error instanceof ApiError && error.status === 401) {
+    clearSession();
     clearKey();
     state.detail = null; state.detailMounted = false;
-    renderLogin("Tu clave de administración ya no es válida. Ingresa de nuevo.");
+    renderLogin("Tu sesión expiró o ya no es válida. Inicia sesión de nuevo.");
     return;
   }
   if (error instanceof ApiError && error.status === 404) {
@@ -382,6 +384,7 @@ async function loadData() {
   try {
     if (state.view === "config") {
       const [cfg, errors] = await Promise.all([api.config(), api.errors().catch(() => null)]);
+      if (seq !== state.refreshSeq) return;
       state.config = cfg; state.errors = errors;
     } else if (state.view === "accounts") {
       const res = await api.accounts(state.search);
@@ -395,19 +398,29 @@ async function loadData() {
       if (seq !== state.refreshSeq) return;
       state.rows = res.data; state.total = res.total; state.counts.vouchers = res.total;
     } else if (state.view === "charges") {
-      const res = await api.charges();
+      const status = state.filter === "PENDING" ? "OPEN"
+        : ["PAID", "EXPIRED"].includes(state.filter) ? state.filter : undefined;
+      const type = state.filter === "FUND_MY_TOKENS" ? state.filter : undefined;
+      const [res, open, all] = await Promise.all([
+        api.charges(status, type),
+        status === "OPEN" ? null : api.charges("OPEN", undefined, 1),
+        status || type ? api.charges(undefined, undefined, 1) : null,
+      ]);
       if (seq !== state.refreshSeq) return;
-      state.rows = res.data; state.total = res.total; state.counts.charges = res.total;
-      const pending = res.data.filter((c) => c.status === "PENDING" || c.status === "CREATING").length;
-      if (pending || res.total) state.pendingCharges = pending;
+      state.rows = res.data; state.total = res.total; state.counts.charges = all?.total ?? res.total;
+      state.pendingCharges = open?.total ?? res.total;
     } else {
       const res = await api.ledger();
       if (seq !== state.refreshSeq) return;
       state.rows = res.data; state.total = res.total; state.counts.ledger = res.total;
     }
-    if (seq === state.refreshSeq) render();
+    if (seq === state.refreshSeq && hasCredential()) { state.loading = false; render(); }
   } catch (error) {
-    if (seq === state.refreshSeq) { toastError(error); render(); }
+    if (seq === state.refreshSeq) {
+      toastError(error);
+      // Un 401 ya pinto el login (toastError): re-renderizar remontaria el shell encima.
+      if (!(error instanceof ApiError && error.status === 401) && document.querySelector("[data-nav]")) render();
+    }
   } finally {
     if (seq === state.refreshSeq) state.loading = false;
   }
@@ -425,11 +438,17 @@ async function loadCounts() {
       initPinnedIfNeeded((await api.accounts("", 5)).data);
     }
     state.pinned = resolvePinned();
-    if (state.pendingCharges === null) {
-      try { state.pendingCharges = (await api.charges("PENDING", undefined, 1)).total; } catch { /* decorativo */ }
+    {
+      try { state.pendingCharges = (await api.charges("OPEN", undefined, 1)).total; } catch { /* decorativo */ }
     }
     if (document.querySelector("[data-nav]")) renderShell();
   } catch { /* counts are decorative; the active view surfaces real errors */ }
+}
+
+function gpuLabel(config: AdminConfig | null) {
+  const labels: Record<string, string> = { ready: "Lista", off: "Apagada", starting: "Encendiendo",
+    loading: "Cargando modelo", stuck: "Sin respuesta", stopping: "Apagando", unknown: "Desconocida" };
+  return labels[config?.gpu?.state ?? ""] ?? "Sin datos";
 }
 
 function navItem(item: { view: View; label: string; icon: IconName }) {
@@ -503,7 +522,7 @@ function renderShell() {
             <button type="button" data-quick="pending" class="nav-item md-ripple w-full h-9 px-2.5 rounded-[10px] flex items-center gap-2.5 text-[13px]">
               <span class="text-[#a1a1aa]">${ic("clock")}</span>
               <span class="flex-1 text-left">Cobros pendientes</span>
-              <span class="font-digits text-[11px] px-1.5 py-0.5 rounded-[6px] bg-[#eab308]/10 text-[#eab308] border border-[#eab308]/20">${state.pendingCharges ?? state.counts.charges ?? 0}</span>
+              <span class="font-digits text-[11px] px-1.5 py-0.5 rounded-[6px] bg-[#eab308]/10 text-[#eab308] border border-[#eab308]/20">${state.pendingCharges ?? "—"}</span>
             </button>
             <button type="button" data-quick="fund" class="nav-item md-ripple w-full h-9 px-2.5 rounded-[10px] flex items-center gap-2.5 text-[13px]">
               <span class="text-[#a1a1aa]">${ic("gift")}</span>
@@ -512,8 +531,8 @@ function renderShell() {
             </button>
             <button type="button" data-quick="gpu" class="nav-item md-ripple w-full h-9 px-2.5 rounded-[10px] flex items-center gap-2.5 text-[13px]">
               <span class="text-[#a1a1aa]">${ic("gpu")}</span>
-              <span class="flex-1 text-left">GPU vLLM (L40S)</span>
-              <span class="w-2 h-2 rounded-full ${state.config?.warmup_status === "ready" ? "bg-[#22c55e]" : "bg-[#eab308]"}" title="${state.config?.warmup_status === "ready" ? "Caliente" : "Fría / calentando"}"></span>
+              <span class="flex-1 text-left">GPU · ${gpuLabel(state.config)}</span>
+              <span class="w-2 h-2 rounded-full ${state.config?.gpu?.state === "ready" ? "bg-[#22c55e]" : state.config?.gpu?.state === "stuck" ? "bg-red-400" : "bg-zinc-500"}" title="${gpuLabel(state.config)}"></span>
             </button>
           </div>
         </div>
@@ -548,13 +567,14 @@ function renderShell() {
             <h1 class="text-[22px] sm:text-[24px] font-medium tracking-[-0.03em] text-[#f4f4f5]">${viewTitle}</h1>
             ${!isConfig() ? `<span class="font-digits text-[11.5px] px-2.5 py-0.5 rounded-full bg-[#121214] border border-white/[0.08] text-[#9a9aa2]">${displayRows.length} de ${state.total}</span>` : ""}
             <span class="hidden md:inline-flex items-center gap-1.5 font-digits text-[11.5px] px-2.5 py-0.5 rounded-full bg-[#121214] border border-white/[0.08] text-[#a1a1aa]">
-              <span class="text-[#71717a]">${ic("gpu")}</span><span>${esc(state.config?.model ?? "qwen3.6-35b-a3b")}</span>
+              <span class="text-[#71717a]">${ic("gpu")}</span><span>${esc(state.config?.model ?? "—")}</span>
             </span>
           </div>
           <div class="flex items-center gap-2">
+            <button type="button" data-period class="btn-ghost h-9 px-3 text-[13px]" title="Cambiar periodo de consulta">${currentPeriod ? "Desde el corte" : "Todo el historial"} ⇄</button>
             ${!isConfig() ? `<button type="button" data-action="export-csv" class="md-ripple btn-ghost h-9 px-3.5 text-[13px] font-medium inline-flex items-center gap-2"><span class="text-[#a1a1aa]">${ic("download")}</span><span class="hidden sm:inline">Exportar</span></button>` : ""}
             ${isConfig()
-              ? `<button type="button" data-action="warmup" class="md-ripple md-ripple-dark btn-platinum h-9 px-4 text-[13px] inline-flex items-center gap-1.5">${ic("flame")} Warmup GPU</button>`
+              ? `<button type="button" data-action="refresh" class="md-ripple md-ripple-dark btn-platinum h-9 px-4 text-[13px] inline-flex items-center gap-1.5">${ic("flame")} Actualizar</button>`
               : state.view === "charges"
                 ? `<button type="button" data-action="refresh" class="md-ripple btn-ghost h-9 px-3.5 text-[13px] font-medium inline-flex items-center gap-2"><span class="text-[#a1a1aa]">${ic("activity")}</span><span class="hidden sm:inline">Actualizar</span></button>`
                 : `<button type="button" data-action="cta" class="md-ripple md-ripple-dark btn-platinum h-9 px-4 text-[13px] inline-flex items-center gap-1.5"><span class="font-semibold">${ic("plus")}</span>${esc(VIEWS[state.view as Exclude<View, "config">].cta.replace("+ ", ""))}</button>`}
@@ -673,7 +693,7 @@ function positionDensityPill() {
 function renderConfig() {
   const cfg = state.config;
   const allow = cfg?.allow_test_cent;
-  const warm = cfg?.warmup_status === "ready";
+  const warm = cfg?.gpu?.state === "ready";
   const card = (iconName: IconName, label: string, body: string) => `
     <article class="bento-surface p-5 space-y-4">
       <p class="flex items-center gap-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#6e6e77]"><span class="text-[#71717a]">${ic(iconName)}</span>${label}</p>
@@ -688,11 +708,11 @@ function renderConfig() {
         </p>
         <p class="text-sm text-[#9a9aa2]">Entorno: <span class="font-digits text-[#e4e4e7]">${esc(cfg?.environment ?? "Lightsail · us-east-2")}</span></p>`)}
       ${card("gpu", "Modelo activo", `
-        <p><span class="pill-inner !text-[12px] !px-3 !py-1">${esc(cfg?.model ?? "qwen3.6-35b-a3b")}</span></p>
-        <p class="text-sm text-[#9a9aa2]">Sirviendo desde la GPU vLLM (L40S) bajo demanda.</p>`)}
-      ${card("flame", "GPU vLLM (L40S)", `
-        <p class="mt-2 flex items-center gap-2">${warm ? badge("green", "Caliente") : badge("amber", "Fría / calentando")}
-          <span class="text-xs text-[#71717a]">${cfg?.warmup_checked_at ? "última sonda " + fmtDate(cfg.warmup_checked_at) : "sin sonda aún"}</span></p>
+        <p><span class="pill-inner !text-[12px] !px-3 !py-1">${esc(cfg?.model ?? "—")}</span></p>
+        <p class="text-sm text-[#9a9aa2]">Corte operativo · ${cfg?.period_start ? fmtDate(cfg.period_start) : "Sin aplicar"}</p>`)}
+      ${card("flame", "Estado de GPU", `
+        <p class="mt-2 flex items-center gap-2">${badge(warm ? "green" : "amber", gpuLabel(cfg))}
+          <span class="text-xs text-[#71717a]">${cfg?.gpu?.checked_at ? "última sonda " + fmtDate(cfg.gpu.checked_at) : "sin sonda aún"}</span></p>
         <button type="button" data-action="warmup" class="md-ripple md-ripple-dark btn-platinum mt-3 inline-flex items-center gap-1.5 h-9 px-3.5 text-[13px]">${ic("flame")} Warmup GPU</button>`)}
       ${card("coins", "ALLOW_TEST_CENT", `
         <p class="mt-2">${allow === undefined ? badge("zinc", "—") : allow ? badge("amber", "Activado (pruebas)") : badge("green", "Desactivado")}</p>
@@ -701,7 +721,7 @@ function renderConfig() {
         <p class="mt-2 font-digits text-lg text-white">${cfg ? fmtMxn(cfg.min_chat_reserve_mxn) : "—"}</p>
         <p class="text-sm text-[#9a9aa2]">Retención mínima por solicitud de chat antes de llamar al modelo.</p>`)}
       ${card("lock", "Acceso al panel", `
-        <p class="text-sm text-[#9a9aa2]">La clave queda guardada en este navegador (<span class="font-digits text-[#d4d4d8]">localStorage</span>). Usa “Cerrar sesión” en el menú <span class="font-digits text-[#d4d4d8]">…</span> para borrarla.</p>`)}
+        <p class="text-sm text-[#9a9aa2]">Acceso por correo con código de un solo uso. La sesión dura 12 horas y se revoca al cerrar sesión.</p>`)}
     </div>
     ${renderErrors()}
   </section>`;
@@ -734,6 +754,7 @@ function render() {
 
 // ---------- Login ----------
 function renderLogin(message?: string) {
+  state.refreshSeq++; state.loading = false; state.menuOpen = false;
   closeModal();
   $("#app").innerHTML = `
   <div class="min-h-dvh grid place-items-center p-4">
@@ -742,38 +763,97 @@ function renderLogin(message?: string) {
         ${brandBlock()}
       </div>
       <form id="login-form" class="p-5 space-y-3" autocomplete="off">
-        <h1 class="text-[15px] font-medium text-white">Clave de administración</h1>
-        <p class="text-[13px] text-[#9a9aa2]">Ingresa la <span class="font-digits text-[#d4d4d8]">ADMIN_API_KEY</span> del servidor. Se queda guardada en este navegador: solo la pones una vez.</p>
+        <h1 class="text-[15px] font-medium text-white">Acceso al panel</h1>
+        <p class="text-[13px] text-[#9a9aa2]">Escribe tu correo para recibir un código de acceso.</p>
         ${message ? `<p role="alert" class="rounded-[10px] bg-[#f87171]/12 border border-[#f87171]/25 px-3 py-2 text-[13px] text-[#f87171]">${esc(message)}</p>` : ""}
-        <label class="block text-[12px] text-[#71717a]">ADMIN_API_KEY
-          <input id="login-key" type="password" required minlength="16" class="input mt-1.5 font-digits" placeholder="••••••••••••••••" autocomplete="current-password">
+        <label class="block text-[12px] text-[#71717a]">Correo de administración
+          <input id="login-email" type="email" required maxlength="254" class="input mt-1.5 font-digits" autocomplete="email">
         </label>
-        <button type="submit" class="md-ripple md-ripple-dark btn-platinum w-full h-10 text-[13px] inline-flex items-center justify-center gap-2">${ic("lock")} Entrar al panel</button>
-        <p class="text-[11px] text-[#6e6e77]">Nunca aparece en el bundle ni en el servidor: viaja como <span class="font-digits">Authorization: Bearer …</span> y se compara en tiempo constante.</p>
+        <button type="submit" class="md-ripple md-ripple-dark btn-platinum w-full h-10 text-[13px] inline-flex items-center justify-center gap-2">${ic("mail")} Enviarme el código</button>
+        <p class="text-[11px] text-[#6e6e77]">La sesión dura 12 horas en esta pestaña.</p>
       </form>
     </section>
   </div>`;
   bindBrandScramble();
   runLogoScramble();
   const form = $<HTMLFormElement>("#login-form");
-  const input = $<HTMLInputElement>("#login-key");
+  const input = $<HTMLInputElement>("#login-email");
   input.focus();
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const value = input.value.trim();
     if (!value) return;
-    setKey(value);
+    form.querySelector("button")!.disabled = true;
     try {
-      await api.validateKey();
-      state.rows = []; state.selected.clear(); state.detail = null; state.detailMounted = false;
-      void loadCounts();
-      await loadData();
-      toast("Sesión iniciada.");
+      const sent = await api.requestCode(value);
+      renderLoginOtp(sent.email_masked);
     } catch (error) {
+      renderLogin(error instanceof Error ? error.message : "No se pudo enviar el código.");
+    }
+  });
+}
+
+function enterPanel() {
+  state.rows = []; state.selected.clear(); state.detail = null; state.detailMounted = false;
+  void loadCounts();
+  void loadData();
+  toast("Sesión iniciada.");
+}
+
+// ---------- Login paso 2: código OTP por correo ----------
+function renderLoginOtp(emailMasked: string, message?: string) {
+  closeModal();
+  $("#app").innerHTML = `
+  <div class="min-h-dvh grid place-items-center p-4">
+    <section class="w-full max-w-sm rounded-[20px] bg-[#121214] border border-white/[0.1] shadow-2xl overflow-hidden reveal-item" aria-label="Verificación en dos pasos">
+      <div class="px-5 py-4 border-b border-white/[0.065]">
+        ${brandBlock()}
+      </div>
+      <form id="otp-form" class="p-5 space-y-3" autocomplete="off">
+        <h1 class="text-[15px] font-medium text-white">Código de verificación</h1>
+        <p class="text-[13px] text-[#9a9aa2]">Si el correo está autorizado, recibirás un código de 6 dígitos en <span class="font-digits text-[#d4d4d8]">${esc(emailMasked)}</span>. Expira en 10 minutos y solo sirve una vez.</p>
+        ${message ? `<p role="alert" class="rounded-[10px] bg-[#f87171]/12 border border-[#f87171]/25 px-3 py-2 text-[13px] text-[#f87171]">${esc(message)}</p>` : ""}
+        <label class="block text-[12px] text-[#71717a]">Código
+          <input id="otp-code" type="text" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"
+            class="input mt-1.5 font-digits text-center !text-[18px] tracking-[0.35em]" placeholder="000000">
+        </label>
+        <button type="submit" class="md-ripple md-ripple-dark btn-platinum w-full h-10 text-[13px] inline-flex items-center justify-center gap-2">${ic("lock")} Entrar al panel</button>
+        <div class="flex items-center justify-between pt-1">
+          <button type="button" id="otp-back" class="text-[12.5px] text-[#9a9aa2] hover:text-white transition-colors">← Usar otro correo</button>
+          <button type="button" id="otp-resend" class="md-ripple btn-ghost h-8 px-3 text-[12px] inline-flex items-center gap-1.5"><span class="text-[#a1a1aa]">${ic("mail")}</span> Reenviar código</button>
+        </div>
+        <p class="text-[11px] text-[#6e6e77]">Si no pediste este código, ignora el correo: nadie podrá entrar sin él.</p>
+      </form>
+    </section>
+  </div>`;
+  bindBrandScramble();
+  const form = $<HTMLFormElement>("#otp-form");
+  const input = $<HTMLInputElement>("#otp-code");
+  input.focus();
+  document.querySelector("#otp-back")?.addEventListener("click", () => { clearKey(); renderLogin(); });
+  document.querySelector("#otp-resend")?.addEventListener("click", async () => {
+    try {
+      const sent = await api.requestCode();
+      toast(`Código reenviado a ${sent.email_masked}.`);
+      input.value = "";
+      input.focus();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "No se pudo reenviar el código.");
+    }
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = input.value.trim();
+    if (!/^\d{6}$/.test(code)) return;
+    try {
+      const verified = await api.verifyCode(code);
+      setSessionToken(verified.session_token);
       clearKey();
-      renderLogin(error instanceof ApiError && error.status === 404
-        ? "El servidor no tiene ADMIN_API_KEY configurada."
-        : "Clave inválida. Revisa la ADMIN_API_KEY e intenta de nuevo.");
+      enterPanel();
+    } catch (error) {
+      renderLoginOtp(emailMasked, error instanceof ApiError
+        ? error.message
+        : "Código inválido o expirado. Revisa tu correo e intenta de nuevo.");
     }
   });
 }
@@ -1383,6 +1463,7 @@ function openVoucherModal(existing?: AdminVoucher) {
 
 // ---------- Shell bindings ----------
 function setView(view: View, patch: Partial<typeof state> = {}) {
+  if (state.view !== view) { state.rows = []; state.total = 0; }
   state.view = view;
   state.filter = patch.filter ?? "all";
   state.sort = patch.sort ?? "recent";
@@ -1395,6 +1476,10 @@ function setView(view: View, patch: Partial<typeof state> = {}) {
   void loadData();
 }
 function bindShell() {
+  document.querySelector("[data-period]")?.addEventListener("click", () => {
+    sessionStorage.setItem("clabe402.period", currentPeriod ? "all" : "current");
+    location.reload();
+  });
   bindBrandScramble();
   bindDetailDrawer();
   document.querySelectorAll<HTMLElement>("[data-nav]").forEach((btn) => {
@@ -1428,6 +1513,7 @@ function bindShell() {
   });
   document.querySelector("#filter-select")?.addEventListener("change", (e) => {
     state.filter = (e.target as HTMLSelectElement).value;
+    if (state.view === "charges") { void loadData(); return; }
     renderShell();
   });
   document.querySelector("#sort-select")?.addEventListener("change", (e) => {
@@ -1509,6 +1595,8 @@ function bindShell() {
       if (action === "export-csv") exportCsv();
       if (action === "export-json") { state.menuOpen = false; exportJson(); }
       if (action === "logout") {
+        try { await api.logout(); } catch { /* la sesión local se borra igual */ }
+        clearSession();
         clearKey();
         state.selected.clear();
         state.detail = null; state.detailMounted = false;
@@ -1516,8 +1604,8 @@ function bindShell() {
       }
       if (action === "warmup") {
         try {
-          const warm = await api.warmup();
-          toast(warm.status === "ready" ? "GPU vLLM caliente." : "Warmup disparado: la GPU está calentando…");
+          await api.warmup();
+          toast("Solicitud de calentamiento enviada.");
           await loadData();
         } catch (e) { toastError(e); }
       }
@@ -1559,7 +1647,7 @@ function bindShell() {
   if (!state.menuOpen) return;
   document.addEventListener("mousedown", function onOutside(e: MouseEvent) {
     const target = e.target as HTMLElement;
-    if (state.menuOpen && !target.closest("[data-action='menu']")) {
+    if (state.menuOpen && !target.closest("[data-action='menu'], [role='menu']")) {
       state.menuOpen = false;
       renderShell();
       document.removeEventListener("mousedown", onOutside);
@@ -1600,7 +1688,12 @@ document.addEventListener("pointerdown", (e) => {
 
 window.addEventListener("resize", positionDensityPill);
 
-if (hasKey()) {
+// En configuración la consulta es pasiva. Nunca invocar warmup desde el temporizador.
+setInterval(() => {
+  if (hasCredential() && isConfig() && !document.hidden && !state.loading && !state.menuOpen) void loadData();
+}, 45_000);
+
+if (hasCredential()) {
   state.pinned = resolvePinned();
   void loadCounts();
   void loadData();

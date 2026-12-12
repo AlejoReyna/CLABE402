@@ -3,16 +3,18 @@ const KEY_STORE = "clabe402.admin_key";
 // Legacy key from the RefillMX branding: read once so existing sessions survive the rename.
 const LEGACY_KEY_STORE = "refillmx.admin_key";
 
-export const getKey = () => localStorage.getItem(KEY_STORE) ?? localStorage.getItem(LEGACY_KEY_STORE) ?? "";
-export const setKey = (value: string) => {
-  localStorage.setItem(KEY_STORE, value);
-  localStorage.removeItem(LEGACY_KEY_STORE);
-};
 export const clearKey = () => {
   localStorage.removeItem(KEY_STORE);
   localStorage.removeItem(LEGACY_KEY_STORE);
 };
-export const hasKey = () => getKey().length > 0;
+clearKey();
+let email = "";
+const SESSION_STORE = "clabe402.admin_session";
+export const getSessionToken = () => sessionStorage.getItem(SESSION_STORE) ?? "";
+export const setSessionToken = (value: string) => sessionStorage.setItem(SESSION_STORE, value);
+export const clearSession = () => sessionStorage.removeItem(SESSION_STORE);
+export const hasSession = () => getSessionToken().length > 0;
+export const hasCredential = () => hasSession();
 
 export type AdminAccount = {
   id: string; handle: string; name: string | null; email: string | null;
@@ -43,6 +45,8 @@ export type AdminErrors = {
 };
 
 export type AdminConfig = {
+  period_start: string | null;
+  gpu: { state: string; checked_at: string; reason?: string } | null;
   health: string; status: string; model: string; active_model: string;
   allow_test_cent: boolean; min_chat_reserve_mxn: string;
   warmup_status: string; warmup_checked_at: string | null; environment: string;
@@ -56,7 +60,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(GATEWAY + path, {
     ...init,
-    headers: { Authorization: "Bearer " + getKey(), "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: { Authorization: "Bearer " + getSessionToken(), "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
   const body = await res.json().catch(() => null) as { error?: { message?: string; code?: string } } | null;
   if (!res.ok) throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`, body);
@@ -70,9 +74,11 @@ const qs = (params: Record<string, string | number | undefined>) => {
   return s ? "?" + s : "";
 };
 
+export const currentPeriod = sessionStorage.getItem("clabe402.period") !== "all";
+const period = currentPeriod ? "current" : "all";
 export const api = {
   accounts: (search: string, limit = 100, offset = 0) =>
-    request<List<AdminAccount>>(`/v1/admin/accounts${qs({ search, limit, offset })}`),
+    request<List<AdminAccount>>(`/v1/admin/accounts${qs({ search, limit, offset, period })}`),
   createAccount: (input: Record<string, unknown>) =>
     request<{ account: AdminAccount; api_key: string }>("/v1/admin/accounts", { method: "POST", body: JSON.stringify(input) }),
   updateAccount: (id: string, patch: Record<string, unknown>) =>
@@ -80,7 +86,7 @@ export const api = {
   adjust: (id: string, input: Record<string, unknown>) =>
     request<{ balance_micros: string; balance_mxn: string }>(`/v1/admin/accounts/${encodeURIComponent(id)}/adjust`, { method: "POST", body: JSON.stringify(input) }),
   vouchers: (search: string, status?: string, limit = 100, offset = 0) =>
-    request<List<AdminVoucher>>(`/v1/admin/vouchers${qs({ search, status, limit, offset })}`),
+    request<List<AdminVoucher>>(`/v1/admin/vouchers${qs({ search, status, limit, offset, period })}`),
   createVoucher: (input: Record<string, unknown>) =>
     request<{ codes: string[] }>("/v1/admin/vouchers", { method: "POST", body: JSON.stringify(input) }),
   updateVoucher: (id: string, patch: Record<string, unknown>) =>
@@ -88,11 +94,18 @@ export const api = {
   resetVoucher: (id: string) =>
     request<AdminVoucher & { cleared_redemptions: number }>(`/v1/admin/vouchers/${encodeURIComponent(id)}/reset`, { method: "POST" }),
   charges: (status?: string, type?: string, limit = 100, offset = 0) =>
-    request<List<AdminCharge>>(`/v1/admin/charges${qs({ status, type, limit, offset })}`),
+    request<List<AdminCharge>>(`/v1/admin/charges${qs({ status, type, limit, offset, period })}`),
   ledger: (type?: string, limit = 100, offset = 0) =>
-    request<List<AdminLedger>>(`/v1/admin/ledger${qs({ type, limit, offset })}`),
+    request<List<AdminLedger>>(`/v1/admin/ledger${qs({ type, limit, offset, period })}`),
   config: () => request<AdminConfig>("/v1/admin/config"),
   errors: (hours = 24) => request<AdminErrors>(`/v1/admin/errors${qs({ hours })}`),
   warmup: () => request<{ status: string; model: string }>("/v1/admin/config/warmup", { method: "POST" }),
-  validateKey: () => request<unknown>("/v1/admin/config"),
+  requestCode: (address = email) => {
+    email = address;
+    return request<{ sent: boolean; email_masked: string; expires_in_minutes: number }>(
+      "/v1/admin/auth/request-code", { method: "POST", body: JSON.stringify({ email }) });
+  },
+  verifyCode: (code: string) => request<{ session_token: string; expires_at: string }>(
+    "/v1/admin/auth/verify-code", { method: "POST", body: JSON.stringify({ email, code }) }),
+  logout: () => request<{ ok: boolean }>("/v1/admin/auth/logout", { method: "POST" }),
 };
