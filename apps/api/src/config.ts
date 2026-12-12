@@ -98,6 +98,14 @@ const schema = z.object({
   // Admin Console key (Bearer). Falls back to ADMIN_TOKEN when unset. Unset = /v1/admin/* answers 404.
   ADMIN_API_KEY: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().min(16).optional()),
+  // 2FA por correo del Admin Console (estricto): con ADMIN_API_KEY configurada, la llave sola ya no
+  // autoriza datos; solo pide el codigo OTP a esta bandeja y crea una sesion corta. Sin este correo
+  // el servidor no arranca si hay llave (nada de panel abierto con un solo secreto).
+  ADMIN_2FA_EMAIL: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().email().max(254).optional()),
+  // Remitente SES verificado (identidad en SES de la misma region que GIFT_EMAIL_AWS_REGION).
+  ADMIN_2FA_FROM_EMAIL: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().email().max(254).optional()),
   // Comma-separated https origins of a standalone Admin Console build, allowed by CORS.
   ADMIN_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(https.transform((value) => new URL(value).origin))),
@@ -134,6 +142,12 @@ export function config(env: NodeJS.ProcessEnv) {
   if (!result.success) throw new Error("Configuración inválida: " +
     result.error.issues.map((issue) => issue.path.join(".")).join(", "));
   const values = result.data;
+  if ((values.ADMIN_API_KEY ?? values.ADMIN_TOKEN) && !values.ADMIN_2FA_EMAIL) {
+    throw new Error("Configuración inválida: ADMIN_2FA_EMAIL (el panel admin exige 2FA por correo; configúralo junto con ADMIN_2FA_FROM_EMAIL)");
+  }
+  if (values.ADMIN_2FA_EMAIL && !values.ADMIN_2FA_FROM_EMAIL) {
+    throw new Error("Configuración inválida: ADMIN_2FA_FROM_EMAIL (remitente SES verificado para el código OTP)");
+  }
   return {
     ...values,
     fx: decimal(values.USD_TO_MXN_RATE),

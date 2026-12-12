@@ -9,6 +9,7 @@
 // The charge expires in about 6 minutes; if it does, run the command again.
 import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
+import { createInterface } from "node:readline/promises";
 
 const { values } = parseArgs({ options: {
   origin: { type: "string" }, count: { type: "string", default: "5" }, amount: { type: "string", default: "10" },
@@ -21,7 +22,35 @@ if (!token || !values.origin?.startsWith("https://")) {
   process.exit(2);
 }
 const origin = new URL(values.origin).origin;
-const headers = { Authorization: "Bearer " + token, "Content-Type": "application/json" };
+
+// 2FA estricto: la llave sola ya no autoriza datos. Se pide el OTP por correo y se
+// cambia por una sesion corta; con el servidor en modo legado (sin 2FA) se usa la llave.
+let authToken = token;
+const codeResponse = await fetch(origin + "/v1/admin/auth/request-code", {
+  method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+}).catch(() => null);
+if (codeResponse?.status === 409) {
+  console.error("Servidor sin 2FA por correo: usando la llave directa (modo legado).");
+} else if (codeResponse?.ok) {
+  const { email_masked } = await codeResponse.json().catch(() => ({}));
+  console.error(`Te envié un código de 6 dígitos a ${email_masked ?? "tu correo"} (expira en 10 min).`);
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  const code = (await rl.question("Código: ")).trim();
+  rl.close();
+  const verifyResponse = await fetch(origin + "/v1/admin/auth/verify-code", {
+    method: "POST", headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!verifyResponse.ok) {
+    console.error("Código inválido o expirado. Vuelve a correr el comando.");
+    process.exit(1);
+  }
+  authToken = (await verifyResponse.json()).session_token;
+} else {
+  console.error("No se pudo pedir el código 2FA. Revisa ADMIN_API_KEY y el correo del panel.");
+  process.exit(1);
+}
+const headers = { Authorization: "Bearer " + authToken, "Content-Type": "application/json" };
 
 const response = await fetch(origin + "/v1/admin/vouchers", {
   method: "POST", headers,

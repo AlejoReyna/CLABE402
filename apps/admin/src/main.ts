@@ -8,7 +8,7 @@ import "./style.css";
 import { ic } from "./icons";
 import type { IconName } from "./icons";
 import {
-  api, ApiError, clearKey, getKey, hasKey, setKey,
+  api, ApiError, clearKey, clearSession, getKey, hasCredential, setKey, setSessionToken,
 } from "./api";
 import type {
   AdminAccount, AdminCharge, AdminConfig, AdminErrors, AdminLedger, AdminVoucher,
@@ -310,9 +310,10 @@ function toast(message: string) {
 }
 function toastError(error: unknown) {
   if (error instanceof ApiError && error.status === 401) {
+    clearSession();
     clearKey();
     state.detail = null; state.detailMounted = false;
-    renderLogin("Tu clave de administración ya no es válida. Ingresa de nuevo.");
+    renderLogin("Tu sesión expiró o ya no es válida. Inicia sesión de nuevo.");
     return;
   }
   if (error instanceof ApiError && error.status === 404) {
@@ -407,7 +408,11 @@ async function loadData() {
     }
     if (seq === state.refreshSeq) render();
   } catch (error) {
-    if (seq === state.refreshSeq) { toastError(error); render(); }
+    if (seq === state.refreshSeq) {
+      toastError(error);
+      // Un 401 ya pinto el login (toastError): re-renderizar remontaria el shell encima.
+      if (!(error instanceof ApiError && error.status === 401) && document.querySelector("[data-nav]")) render();
+    }
   } finally {
     if (seq === state.refreshSeq) state.loading = false;
   }
@@ -701,7 +706,7 @@ function renderConfig() {
         <p class="mt-2 font-digits text-lg text-white">${cfg ? fmtMxn(cfg.min_chat_reserve_mxn) : "—"}</p>
         <p class="text-sm text-[#9a9aa2]">Retención mínima por solicitud de chat antes de llamar al modelo.</p>`)}
       ${card("lock", "Acceso al panel", `
-        <p class="text-sm text-[#9a9aa2]">La clave queda guardada en este navegador (<span class="font-digits text-[#d4d4d8]">localStorage</span>). Usa “Cerrar sesión” en el menú <span class="font-digits text-[#d4d4d8]">…</span> para borrarla.</p>`)}
+        <p class="text-sm text-[#9a9aa2]">Acceso con dos factores: <span class="font-digits text-[#d4d4d8]">ADMIN_API_KEY</span> + código OTP por correo (10 min, un uso). Al entrar, la llave se descarta y queda una sesión de 12 h en <span class="font-digits text-[#d4d4d8]">sessionStorage</span> de esta pestaña. “Cerrar sesión” la revoca en el servidor.</p>`)}
     </div>
     ${renderErrors()}
   </section>`;
@@ -743,13 +748,13 @@ function renderLogin(message?: string) {
       </div>
       <form id="login-form" class="p-5 space-y-3" autocomplete="off">
         <h1 class="text-[15px] font-medium text-white">Clave de administración</h1>
-        <p class="text-[13px] text-[#9a9aa2]">Ingresa la <span class="font-digits text-[#d4d4d8]">ADMIN_API_KEY</span> del servidor. Se queda guardada en este navegador: solo la pones una vez.</p>
+        <p class="text-[13px] text-[#9a9aa2]">Ingresa la <span class="font-digits text-[#d4d4d8]">ADMIN_API_KEY</span> del servidor. Te enviaremos un código de verificación a tu correo; al confirmar, la llave se descarta y queda solo una sesión de 12 h en esta pestaña.</p>
         ${message ? `<p role="alert" class="rounded-[10px] bg-[#f87171]/12 border border-[#f87171]/25 px-3 py-2 text-[13px] text-[#f87171]">${esc(message)}</p>` : ""}
         <label class="block text-[12px] text-[#71717a]">ADMIN_API_KEY
           <input id="login-key" type="password" required minlength="16" class="input mt-1.5 font-digits" placeholder="••••••••••••••••" autocomplete="current-password">
         </label>
-        <button type="submit" class="md-ripple md-ripple-dark btn-platinum w-full h-10 text-[13px] inline-flex items-center justify-center gap-2">${ic("lock")} Entrar al panel</button>
-        <p class="text-[11px] text-[#6e6e77]">Nunca aparece en el bundle ni en el servidor: viaja como <span class="font-digits">Authorization: Bearer …</span> y se compara en tiempo constante.</p>
+        <button type="submit" class="md-ripple md-ripple-dark btn-platinum w-full h-10 text-[13px] inline-flex items-center justify-center gap-2">${ic("mail")} Enviarme el código</button>
+        <p class="text-[11px] text-[#6e6e77]">La llave solo sirve para pedir el código y se compara en tiempo constante; nunca viaja a datos sin el segundo factor.</p>
       </form>
     </section>
   </div>`;
@@ -764,16 +769,92 @@ function renderLogin(message?: string) {
     if (!value) return;
     setKey(value);
     try {
-      await api.validateKey();
-      state.rows = []; state.selected.clear(); state.detail = null; state.detailMounted = false;
-      void loadCounts();
-      await loadData();
-      toast("Sesión iniciada.");
+      const sent = await api.requestCode();
+      renderLoginOtp(sent.email_masked);
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        // Modo legado (servidor sin 2FA configurado; config() lo impide si hay llave en producción).
+        try {
+          await api.validateKey();
+          enterPanel();
+          return;
+        } catch {
+          clearKey();
+          renderLogin("Clave inválida. Revisa la ADMIN_API_KEY e intenta de nuevo.");
+          return;
+        }
+      }
       clearKey();
       renderLogin(error instanceof ApiError && error.status === 404
         ? "El servidor no tiene ADMIN_API_KEY configurada."
-        : "Clave inválida. Revisa la ADMIN_API_KEY e intenta de nuevo.");
+        : error instanceof ApiError && error.status === 401
+          ? "Clave inválida. Revisa la ADMIN_API_KEY e intenta de nuevo."
+          : error instanceof Error ? error.message : "No se pudo enviar el código. Intenta de nuevo.");
+    }
+  });
+}
+
+function enterPanel() {
+  state.rows = []; state.selected.clear(); state.detail = null; state.detailMounted = false;
+  void loadCounts();
+  void loadData();
+  toast("Sesión iniciada.");
+}
+
+// ---------- Login paso 2: código OTP por correo ----------
+function renderLoginOtp(emailMasked: string, message?: string) {
+  closeModal();
+  $("#app").innerHTML = `
+  <div class="min-h-dvh grid place-items-center p-4">
+    <section class="w-full max-w-sm rounded-[20px] bg-[#121214] border border-white/[0.1] shadow-2xl overflow-hidden reveal-item" aria-label="Verificación en dos pasos">
+      <div class="px-5 py-4 border-b border-white/[0.065]">
+        ${brandBlock()}
+      </div>
+      <form id="otp-form" class="p-5 space-y-3" autocomplete="off">
+        <h1 class="text-[15px] font-medium text-white">Código de verificación</h1>
+        <p class="text-[13px] text-[#9a9aa2]">Enviamos un código de 6 dígitos a <span class="font-digits text-[#d4d4d8]">${esc(emailMasked)}</span>. Expira en 10 minutos y solo sirve una vez.</p>
+        ${message ? `<p role="alert" class="rounded-[10px] bg-[#f87171]/12 border border-[#f87171]/25 px-3 py-2 text-[13px] text-[#f87171]">${esc(message)}</p>` : ""}
+        <label class="block text-[12px] text-[#71717a]">Código
+          <input id="otp-code" type="text" required inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}"
+            class="input mt-1.5 font-digits text-center !text-[18px] tracking-[0.35em]" placeholder="000000">
+        </label>
+        <button type="submit" class="md-ripple md-ripple-dark btn-platinum w-full h-10 text-[13px] inline-flex items-center justify-center gap-2">${ic("lock")} Entrar al panel</button>
+        <div class="flex items-center justify-between pt-1">
+          <button type="button" id="otp-back" class="text-[12.5px] text-[#9a9aa2] hover:text-white transition-colors">← Usar otra llave</button>
+          <button type="button" id="otp-resend" class="md-ripple btn-ghost h-8 px-3 text-[12px] inline-flex items-center gap-1.5"><span class="text-[#a1a1aa]">${ic("mail")}</span> Reenviar código</button>
+        </div>
+        <p class="text-[11px] text-[#6e6e77]">Si no pediste este código, ignora el correo: nadie podrá entrar sin él.</p>
+      </form>
+    </section>
+  </div>`;
+  bindBrandScramble();
+  const form = $<HTMLFormElement>("#otp-form");
+  const input = $<HTMLInputElement>("#otp-code");
+  input.focus();
+  document.querySelector("#otp-back")?.addEventListener("click", () => { clearKey(); renderLogin(); });
+  document.querySelector("#otp-resend")?.addEventListener("click", async () => {
+    try {
+      const sent = await api.requestCode();
+      toast(`Código reenviado a ${sent.email_masked}.`);
+      input.value = "";
+      input.focus();
+    } catch (error) {
+      toast(error instanceof Error ? error.message : "No se pudo reenviar el código.");
+    }
+  });
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = input.value.trim();
+    if (!/^\d{6}$/.test(code)) return;
+    try {
+      const verified = await api.verifyCode(code);
+      setSessionToken(verified.session_token);
+      clearKey();
+      enterPanel();
+    } catch (error) {
+      renderLoginOtp(emailMasked, error instanceof ApiError
+        ? error.message
+        : "Código inválido o expirado. Revisa tu correo e intenta de nuevo.");
     }
   });
 }
@@ -1509,6 +1590,8 @@ function bindShell() {
       if (action === "export-csv") exportCsv();
       if (action === "export-json") { state.menuOpen = false; exportJson(); }
       if (action === "logout") {
+        try { await api.logout(); } catch { /* la sesión local se borra igual */ }
+        clearSession();
         clearKey();
         state.selected.clear();
         state.detail = null; state.detailMounted = false;
@@ -1559,7 +1642,7 @@ function bindShell() {
   if (!state.menuOpen) return;
   document.addEventListener("mousedown", function onOutside(e: MouseEvent) {
     const target = e.target as HTMLElement;
-    if (state.menuOpen && !target.closest("[data-action='menu']")) {
+    if (state.menuOpen && !target.closest("[data-action='menu'], [role='menu']")) {
       state.menuOpen = false;
       renderShell();
       document.removeEventListener("mousedown", onOutside);
@@ -1600,7 +1683,7 @@ document.addEventListener("pointerdown", (e) => {
 
 window.addEventListener("resize", positionDensityPill);
 
-if (hasKey()) {
+if (hasCredential()) {
   state.pinned = resolvePinned();
   void loadCounts();
   void loadData();
