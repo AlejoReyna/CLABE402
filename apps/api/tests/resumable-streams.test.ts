@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ChatGateway } from "../src/application/chat.js";
+import { ChatGateway, ResumableStreams } from "../src/application/chat.js";
 import { catalog } from "../src/domain/catalog.js";
 import { serverToolDefinitions } from "../src/domain/web-tools.js";
 import { fixture } from "./fixture.js";
@@ -82,6 +82,56 @@ test("T8 desconexión a mitad: el upstream no se aborta, se reanuda sin duplicar
   assert.match(rest, /\[DONE\]/);
   assert.equal((rest.match(/Soleado hoy/g) ?? []).length, 1, "sin duplicar texto");
   assert.equal(gateway.resumeStream("no-existe", "acct-1", 0), null);
+});
+
+test("F4 límites: expulsa la respuesta más vieja al pasar el máximo", () => {
+  const store = new ResumableStreams(60_000, 2, 1_024, () => 1_000);
+  const a = store.create("acct");
+  store.create("acct");
+  const c = store.create("acct");
+  assert.equal(store.get(a.id), undefined, "la más vieja fue expulsada");
+  assert.ok(store.get(c.id));
+});
+
+test("F4 TTL: cuenta desde el último frame, no desde la creación", () => {
+  let now = 0;
+  const store = new ResumableStreams(300_000, 200, 1_024, () => now);
+  const encoder = new TextEncoder();
+  const record = store.create("acct");
+  now = 240_000; // 4 min después: llega un frame
+  store.append(record, "data: hola\n\n", encoder);
+  now = 360_000; // 6 min desde la creación, 2 min desde el último frame: sigue viva
+  assert.ok(store.get(record.id));
+  now = 240_000 + 300_001; // 5 min desde el último frame: expiró
+  assert.equal(store.get(record.id), undefined);
+});
+
+test("F4 corte por tamaño: reanudar devuelve 410 stream_not_resumable, no un hueco silencioso", async () => {
+  const provider: LlmProvider = {
+    async complete() {
+      return Response.json({
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "x".repeat(5_000) } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    },
+  };
+  const ledger: UsageLedger = {
+    reserve: async () => null, emit: async () => undefined, release: async () => undefined,
+    settle: async () => undefined,
+  };
+  const gateway = new ChatGateway(ledger, provider, async () => null, fx, 1_200_000n, 100_000n,
+    { searchEnabled: true }, web, { resumableMaxBytes: 300 });
+  const response = await gateway.run("acct-1", model, {
+    model: model.public.id, stream: true,
+    messages: [{ role: "user", content: "hola" }],
+    tools: serverToolDefinitions,
+  }, { clabe402Events: true, liveEligible: true });
+  const streamId = response.headers.get("X-Clabe402-Stream-Id")!;
+  await response.text();
+  const resumed = gateway.resumeStream(streamId, "acct-1", 0);
+  assert.ok(resumed);
+  assert.equal(resumed.status, 410);
+  assert.match(await resumed.text(), /stream_not_resumable/);
 });
 
 test("F2 cancelar: aborta el upstream y no liquida el uso completo aunque el proveedor termine", async () => {

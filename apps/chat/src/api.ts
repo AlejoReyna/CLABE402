@@ -373,7 +373,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
         if (signal.aborted) throw error;
         continue;
       }
-      if (resumed.status === 404) break;
+      if (resumed.status === 404 || resumed.status === 410) break; // 410: superó el límite guardado (F4)
       if (!resumed.ok || !resumed.body) continue;
       try {
         await pump(resumed.body);

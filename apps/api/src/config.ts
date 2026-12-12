@@ -87,6 +87,9 @@ const schema = z.object({
   WEB_SEARCH_MAX_PER_REQUEST: z.coerce.number().int().min(0).max(100).default(5),
   // Price per executed web_search/web_fetch call (Tavily), in USD. Cache hits and duplicates excluded.
   WEB_SEARCH_PRICE_USD: decimalSetting.default("0.008"),
+  // Resumable live streams (F4): memory caps for the in-RAM frame store on small instances.
+  RESUMABLE_STREAMS_MAX: z.coerce.number().int().min(1).max(1_000).default(50),
+  RESUMABLE_STREAM_MAX_BYTES: z.coerce.number().int().min(1_024).max(10_000_000).default(512 * 1024),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
   // Smallest hold per chat request. Lower it to 0.01 only to prove a 0.01 MXN top-up end to end.

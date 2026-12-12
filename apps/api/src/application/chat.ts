@@ -71,6 +71,9 @@ const streamChoice = z.object({
 export type HarnessOptions = {
   /** Max web tool executions per request across all rounds (default 5). */
   webSearchMaxPerRequest?: number;
+  /** Resumable-stream memory caps (F4): records kept and bytes stored per response. */
+  resumableMaxRecords?: number;
+  resumableMaxBytes?: number;
   /** Price per executed web call in USD micros (default 0.008 USD = 8000). */
   webToolPriceUsdMicros?: bigint;
   /** Injectable delay for upstream retries (tests pass an instant sleep). */
@@ -131,15 +134,15 @@ export class ResumableStreams {
   private readonly map = new Map<string, StreamRecord>();
   constructor(
     private readonly ttlMs = 5 * 60_000,
-    private readonly maxRecords = 200,
-    private readonly maxBytes = 2 * 1024 * 1024,
+    private readonly maxRecords = 50,
+    private readonly maxBytes = 512 * 1024,
     private readonly now: () => number = () => Date.now(),
   ) {}
 
   private prune() {
     const cutoff = this.now() - this.ttlMs;
     for (const [id, record] of this.map) {
-      if (record.createdAt < cutoff) this.map.delete(id);
+      if (record.lastAt < cutoff) this.map.delete(id);
     }
     while (this.map.size > this.maxRecords) {
       const oldest = this.map.keys().next().value as string;
@@ -166,11 +169,14 @@ export class ResumableStreams {
   /** Stores (until the 2 MB cap) and fan-outs one framed chunk to every live subscriber. */
   append(record: StreamRecord, chunk: string, encoder: TextEncoder): void {
     if (record.done) return;
+    record.lastAt = this.now();
     const frame: StreamFrame = { id: ++record.seq, text: `id: ${record.seq}\n${chunk}` };
     const size = encoder.encode(frame.text).byteLength;
     if (record.bytes + size <= this.maxBytes) {
       record.frames.push(frame);
       record.bytes += size;
+    } else {
+      record.truncated = true;
     }
     for (const controller of [...record.subscribers]) {
       try {
@@ -331,8 +337,8 @@ function parseStreamChunk(data: string) {
 }
 
 export class ChatGateway {
-  /** In-memory resumable streams (T8); single-instance only, see README. */
-  readonly streams = new ResumableStreams();
+  /** In-memory resumable streams (T8/F4); single-instance only, see README. */
+  readonly streams: ResumableStreams;
 
   constructor(
     private readonly ledger: UsageLedger,
@@ -344,7 +350,13 @@ export class ChatGateway {
     private readonly runtime: RuntimeContext = {},
     private readonly webSearch?: WebSearchProvider,
     private readonly harness: HarnessOptions = {},
-  ) {}
+  ) {
+    this.streams = new ResumableStreams(
+      5 * 60_000,
+      harness.resumableMaxRecords ?? 50,
+      harness.resumableMaxBytes ?? 512 * 1024,
+    );
+  }
 
   async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
     return this.execute(account, model, input, options, {}, async ({
@@ -977,6 +989,12 @@ export class ChatGateway {
   resumeStream(id: string, account: string, after: number): Response | null {
     const record = this.streams.get(id);
     if (!record || record.account !== account || record.cancelled) return null;
+    if (record.truncated && after < record.seq) {
+      // Frames past the byte cap were never stored: resuming would silently skip text (F4).
+      return Response.json({
+        error: { message: "Esta respuesta superó el límite de memoria y no se puede reanudar.", type: "server_error", code: "stream_not_resumable", param: null },
+      }, { status: 410 });
+    }
     const encoder = new TextEncoder();
     let self: ReadableStreamDefaultController<Uint8Array> | undefined;
     const stream = new ReadableStream<Uint8Array>({
