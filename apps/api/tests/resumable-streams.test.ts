@@ -134,7 +134,7 @@ test("F4 corte por tamaño: reanudar devuelve 410 stream_not_resumable, no un hu
   assert.match(await resumed.text(), /stream_not_resumable/);
 });
 
-test("F2 cancelar: aborta el upstream y no liquida el uso completo aunque el proveedor termine", async () => {
+test("F2/G1 cancelar: aborta el upstream y cobra lo ya generado, nunca el uso completo del proveedor", async () => {
   let releaseFinal: () => void = () => undefined;
   const finalGate = new Promise<void>((resolve) => { releaseFinal = () => resolve(undefined as void); });
   let providerSignal: AbortSignal | undefined;
@@ -174,12 +174,13 @@ test("F2 cancelar: aborta el upstream y no liquida el uso completo aunque el pro
   assert.equal(gateway.cancelStream(streamId, "acct-1"), true);
   assert.equal(providerSignal?.aborted, true, "el proveedor recibió el abort");
   releaseFinal();
-  for (let i = 0; i < 100 && releases === 0; i++) await new Promise((r) => setTimeout(r, 10));
-  assert.equal(settles, 0, "nunca liquida el uso completo tras cancelar");
-  assert.equal(releases, 1, "la reserva se libera una sola vez");
+  for (let i = 0; i < 100 && settles === 0 && releases === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(settles, 1, "cobra lo ya generado (estimación), nunca gratis");
+  assert.equal(releases, 0);
   assert.equal(gateway.resumeStream(streamId, "acct-1", 0), null, "una respuesta detenida no se reanuda");
   assert.equal(gateway.cancelStream(streamId, "acct-1"), true, "cancelar de nuevo es no-op");
-  assert.equal(releases, 1);
+  assert.equal(settles, 1);
+  assert.equal(releases, 0);
 });
 
 test("F2 cancelar después de terminar no hace nada (sin doble cobro)", async () => {
@@ -324,7 +325,7 @@ test("F2 HTTP: POST /v1/chat/streams/:id/cancel solo para el dueño (404 para ot
   await response.text().catch(() => "");
   const { rows } = await f.store.pool.query(
     "SELECT count(*) AS n FROM ledger_entries WHERE account_id = $1 AND type = 'USAGE_LLM'", [user.id]);
-  assert.equal(Number(rows[0].n), 0, "cancelado: sin cargo");
+  assert.equal(Number(rows[0].n), 1, "G1: cancelado cobra lo ya generado (la búsqueda y la estimación), una sola vez");
   const resume = await fetch(`${f.url}/v1/chat/streams/${streamId}?after=0`, { headers: user.headers });
   assert.equal(resume.status, 404, "una respuesta detenida no se reanuda");
 });
