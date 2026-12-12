@@ -1,4 +1,5 @@
 import type { ChatRequest, WebSearchProvider } from "../ports/services.js";
+import { redactSecrets } from "./secrets.js";
 
 type ToolDef = NonNullable<ChatRequest["tools"]>[number];
 
@@ -106,10 +107,10 @@ export async function executeServerToolDetailed(
         ? await provider.searchDetailed(query.slice(0, 400), count)
         : { results: await provider.search(query.slice(0, 400), count), charged: true };
       return {
-        text: JSON.stringify({
+        text: redactSecrets(JSON.stringify({
           query,
           results: detailed.results.map((r) => ({ title: r.title, url: r.url, snippet: truncate(r.snippet, 500) })),
-        }),
+        })),
         charged: detailed.charged,
         webExecuted: true,
         sources: detailed.results.map((r) => ({ title: r.title, url: r.url })),
@@ -124,9 +125,9 @@ export async function executeServerToolDetailed(
         : { page: await provider.fetch(url), charged: true };
       const page = detailed.page;
       return {
-        text: JSON.stringify({
+        text: redactSecrets(JSON.stringify({
           url: page.url, ...(page.title ? { title: page.title } : {}), text: truncate(page.text, 8_000),
-        }),
+        })),
         charged: detailed.charged,
         webExecuted: true,
         sources: [{ title: page.title ?? page.url, url: page.url }],
@@ -136,7 +137,7 @@ export async function executeServerToolDetailed(
     }
     return errorExecution(`Herramienta no soportada por el servidor: ${name}`);
   } catch (error) {
-    console.error("web tool falló:", name, error instanceof Error ? error.name : "error");
+    console.error("web tool falló:", redactSecrets(name), error instanceof Error ? redactSecrets(error.name) : "error");
     return {
       text: JSON.stringify({ error: "La herramienta web no pudo completar la petición. Responde con lo que sabes y di que no pudiste verificarlo en internet." }),
       charged: false, webExecuted: true, sources: [], failed: true,
