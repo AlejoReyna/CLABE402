@@ -144,6 +144,21 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       assert.equal((await panel.innerText()).includes(sessionKey), false);
       await panel.getByText("Volver a la normalidad").click();
       assert.ok(await panel.getByText("codex", { exact: true }).last().isVisible());
+
+      await page.getByRole("button", { name: "Siguiente app" }).click();
+      assert.equal(await page.getByRole("tab", { name: "Grok Build" }).getAttribute("aria-selected"), "true");
+      const grokSetup = await page.locator("#apps-setup-code").innerText();
+      assert.ok(grokSetup.includes(`model = "${model}"`));
+      assert.match(grokSetup, /\[model\.clabe402\][\s\S]*base_url = "https:\/\/clabe402\.example\/v1"[\s\S]*api_backend = "chat_completions"/);
+      await eye.click();
+      const grokRun = await page.locator("#apps-run-code").innerText();
+      assert.ok(grokRun.includes(sessionKey) && grokRun.endsWith("grok --model clabe402"));
+      await panel.getByText("Volver a la normalidad").click();
+      assert.equal(await page.locator("#apps-reset-code").innerText(), "grok");
+      await page.getByRole("button", { name: "Siguiente app" }).click();
+      assert.equal(await page.getByRole("tab", { name: "OpenCode" }).getAttribute("aria-selected"), "true");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
       await page.getByRole("button", { name: "Volver a acceso anticipado" }).click();
       assert.equal(await panel.isVisible(), false);
       assert.ok(await page.locator('[data-card="voucher"].is-redeemed').isVisible());
