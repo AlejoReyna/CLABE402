@@ -30,9 +30,10 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
 }
 
 export type FixtureAppOptions = {
-  inviteRequired?: boolean; adminToken?: string; adminApiKey?: string;
   webSearch?: import("../src/ports/services.js").WebSearchProvider;
   harness?: import("../src/application/chat.js").HarnessOptions;
+  inviteRequired?: boolean; adminToken?: string; adminApiKey?: string; adminOtpEmail?: string;
+  adminOtpNotifier?: import("../src/ports/services.js").AdminOtpNotifier;
   priorityCampaigns?: string[]; publicGpuInflight?: { total: number; perAccount: number }; priorityRatePerMinute?: number;
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   gpuStatus?: () => Promise<import("../src/domain/gpu-status.js").GpuStatus>;
@@ -124,10 +125,15 @@ export async function fixture(
     appOptions.webSearch ? { searchEnabled: true } : {}, appOptions.webSearch, appOptions.harness);
   const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
   const indexPage = serveStatic({ path: ui + "index.html" });
+  // OTP del panel: con adminOtpEmail y sin notifier propio, uno falso captura los codigos en env.otpSent.
+  const otpSent: { to: string; code: string; expiresMinutes: number }[] = [];
+  const appOptionsWithOtp = appOptions.adminOtpEmail && !appOptions.adminOtpNotifier
+    ? { ...appOptions, adminOtpNotifier: { async sendAdminOtp(p: { to: string; code: string; expiresMinutes: number }) { otpSent.push({ ...p }); return true; } } }
+    : appOptions;
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined, minChatReserveMxn: "0.100000",
-    terminalOrigins: ["https://terminal.example"], ...appOptions });
+    terminalOrigins: ["https://terminal.example"], ...appOptionsWithOtp });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/logo.png", serveStatic({ root: ui }));
@@ -209,7 +215,8 @@ export async function fixture(
     return chargeSchema.parse(await response.json());
   };
 
-  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, close: async () => {
+  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, otpSent,
+    lastOtpCode: () => otpSent[otpSent.length - 1]?.code, close: async () => {
     server.close();
     upstream.close();
     await store.pool.end();

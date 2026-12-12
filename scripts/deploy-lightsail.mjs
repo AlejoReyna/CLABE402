@@ -8,7 +8,7 @@ const defaultModelId = "Qwen/Qwen3.6-35B-A3B-FP8";
 const [region, image] = process.argv.slice(2);
 const secretNames = ["PEY_API_KEY", "PEY_WEBHOOK_SECRET", "DATABASE_URL", "UPSTREAM_LLM_API_KEY"];
 // Optional secrets are passed through when set, and kept out of the aws CLI environment like the required ones.
-const optionalSecretNames = ["ADMIN_TOKEN", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY", "UPSTREAM_EXTRA_MODELS"];
+const optionalSecretNames = ["ADMIN_TOKEN", "ADMIN_2FA_EMAIL", "ADMIN_2FA_FROM_EMAIL", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY", "UPSTREAM_EXTRA_MODELS"];
 
 function aws(args) {
   const env = { ...process.env, AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off" };
@@ -26,6 +26,9 @@ async function deploy() {
     throw new Error("Uso: node --env-file=.env.production scripts/deploy-lightsail.mjs <región> <:refillmx.etiqueta.versión>");
   }
   const missing = secretNames.filter((name) => !process.env[name]?.trim());
+  if (process.env.ADMIN_TOKEN) {
+    for (const name of ["ADMIN_2FA_EMAIL", "ADMIN_2FA_FROM_EMAIL"]) if (!process.env[name]?.trim()) missing.push(name);
+  }
   if (missing.length) throw new Error("Variables sin configurar: " + missing.join(", ") + ".");
   const upstreamUrl = process.env.UPSTREAM_LLM_BASE_URL?.trim().replace(/\/$/, "");
   if (!upstreamUrl || !upstreamUrl.startsWith("https://")) {
@@ -103,7 +106,7 @@ async function deploy() {
     // Acceso anticipado: vencimiento, topes de saldo regalado y límites de cuentas de prueba (todas opcionales).
     "VOUCHER_ACCESS_HOURS", "PROMO_BUDGET_MXN_DAY", "PROMO_BUDGET_MXN_TOTAL", "EARLY_ACCESS_ENABLED", "EARLY_ACCESS_BONUS_MXN",
     "EARLY_ACCESS_DAILY", "EARLY_ACCESS_SLOTS", "TRIAL_MAX_INFLIGHT", "TRIAL_RATE_PER_MINUTE", "TRIAL_MAX_COMPLETION_TOKENS", "TRIAL_WAKES_GPU", "VOUCHER_MAX_PER_IP_DAY",
-    ...optionalSecretNames,
+    "ADMIN_CUTOVER", ...optionalSecretNames,
   ]) {
     if (process.env[name]) environment[name] = process.env[name];
   }
