@@ -12,7 +12,7 @@ import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
 import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
 import { renderReply, renderSources } from "./render";
-import { clearThreads, loadThreads, saveThreads, titleFrom, uid, when } from "./threads";
+import { clearThreads, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when } from "./threads";
 import type { Message, Thread } from "./threads";
 
 const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español de México, salvo que te escriban en otro " +
@@ -710,18 +710,27 @@ async function respond() {
     const model = currentModel();
     if (!model) throw new Error("El servicio no tiene modelos disponibles ahora.");
     head.querySelector(".stream-model")!.textContent = model.id;
-    // Images ride only on the newest user turn (resending every past image would blow the body limit
-    // and the token budget); older turns keep a text placeholder.
-    const history: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
-      if (m.role === "user" && m.images?.length && m.id === [...thread.messages].reverse().find((u) => u.role === "user")?.id) {
+    // Images ride on every user turn in the window; if that body would pass the server's size
+    // limit, trimOldImages replaces the oldest ones with a placeholder (never the current turn's).
+    const rawHistory: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
+      if (m.role === "user" && m.images?.length) {
         const parts: ContentPart[] = [
           ...(m.text ? [{ type: "text" as const, text: m.text }] : []),
           ...m.images.map((url) => ({ type: "image_url" as const, image_url: { url } })),
         ];
         return { role: m.role, content: parts };
       }
-      return { role: m.role, content: m.role === "user" && m.images?.length ? m.text + "\n[imagen adjunta]" : m.text };
+      return { role: m.role, content: m.text };
     });
+    const { messages: history, trimmed: trimmedImages } = trimOldImages(rawHistory);
+    if (trimmedImages > 0) {
+      const note = document.createElement("li");
+      note.className = "msg notice image-trim-note";
+      const noteText = document.createElement("span");
+      noteText.textContent = "Se quitó una imagen anterior para no exceder el límite de tamaño.";
+      note.append(noteText);
+      list.insertBefore(note, li);
+    }
     // Taximeter: while it streams, the counter and the balance pill move with an estimate of what this
     // message costs (≈4 characters per token); the exact charge replaces it when the reply ends.
     const estIn = Math.ceil((SYSTEM_PROMPT.length + history.reduce((sum, m) =>
