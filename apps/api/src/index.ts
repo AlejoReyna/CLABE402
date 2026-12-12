@@ -77,7 +77,7 @@ const secondaryRegion = settings.UPSTREAM_SECONDARY_REGION ?? /\.([a-z]{2}-[a-z]
 // zero, so the first request (or /v1/warmup) starts it; nothing here keeps it on.
 const extraClients = settings.UPSTREAM_EXTRA_MODELS.map((extra) => ({
   extra,
-  client: new UpstreamHttp(extra.baseUrl, extra.apiKey, settings.UPSTREAM_TIMEOUT_MS),
+  client: new UpstreamHttp(extra.baseUrl, extra.apiKey, settings.UPSTREAM_EXTRA_TIMEOUT_MS),
 }));
 const routes = new Map<string, UpstreamHttp>([
   ...(secondaryOwn ? [[settings.UPSTREAM_SECONDARY_MODEL_ID!, new UpstreamHttp(

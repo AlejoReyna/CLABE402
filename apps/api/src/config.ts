@@ -80,6 +80,9 @@ const schema = z.object({
   PUBLIC_GPU_MAX_INFLIGHT: z.coerce.number().int().min(0).max(1000).default(40),
   PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: z.coerce.number().int().min(1).max(100).default(3),
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(180_000),
+  // On-demand models (UPSTREAM_EXTRA_MODELS, e.g. Gemma on Cloud Run with min instances 0) wait out a cold start:
+  // ~8 min from zero, so the first request after idle is answered instead of failing at 180 s.
+  UPSTREAM_EXTRA_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(900_000).default(600_000),
   // Runtime facts injected into the model's system prompt (domain/identity.ts). Free text on
   // purpose: the right values depend on the deployment (Modal vs AWS EC2), not the binary.
   INFERENCE_PROVIDER: optionalString,
