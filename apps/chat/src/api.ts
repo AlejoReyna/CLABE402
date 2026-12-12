@@ -55,6 +55,14 @@ export function apiError(status: number, data: any): ApiError {
   return error;
 }
 
+/** HTTP status equivalent for an error code that arrives inside the live SSE (F1). */
+export function statusForStreamCode(code?: string): number {
+  if (code === "gpu_warming_up" || code === "upstream_unavailable" || code === "upstream_timeout") return 503;
+  if (code === "gpu_busy") return 429;
+  if (code === "payment_required") return 402;
+  return 502;
+}
+
 function friendly(status: number, code?: string, message?: string) {
   if (code === "gpu_busy") return "La GPU está atendiendo a mucha gente en este momento. Reintenta en un momento.";
   if (status === 429) return "Vas muy rápido. Espera un momento y vuelve a intentar.";
@@ -290,7 +298,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
       onEvent?.(chunk as Clabe402Event);
       return;
     }
-    if (chunk.error) throw apiError(502, chunk);
+    if (chunk.error) throw apiError(statusForStreamCode(chunk.error.code), chunk);
     if (chunk.usage) usage = chunk.usage;
     const delta = chunk.choices?.[0]?.delta?.content;
     if (delta) {
@@ -303,8 +311,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
     let buffer = "";
     for (;;) {
       const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
+      if (value) buffer += value;
       let cut: number;
       while ((cut = buffer.indexOf("\n\n")) !== -1) {
         const frame = buffer.slice(0, cut);
@@ -319,16 +326,20 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
           handleData(raw.slice(5).trim());
         }
       }
+      if (done) break;
     }
     // Any trailing partial frame at close (no final blank line) still counts.
     for (const raw of buffer.split("\n")) {
       if (raw.startsWith("data:")) handleData(raw.slice(5).trim());
     }
   };
+  // An explicit ApiError from the gateway (e.g. gpu_warming_up, F1) is terminal: it must reach
+  // the caller as-is, never be swallowed by the resume loop below. Only transport failures resume.
+  const isTerminalApiError = (error: unknown) => error instanceof Error && "status" in error;
   try {
     await pump(response.body);
   } catch (error) {
-    if (signal.aborted) throw error;
+    if (signal.aborted || isTerminalApiError(error)) throw error;
     // A dropped connection falls through to the resumable reconnect below (T8).
   }
   // Resumable streams (T8): if the connection dropped before [DONE], reconnect with growing
@@ -356,7 +367,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
       try {
         await pump(resumed.body);
       } catch (error) {
-        if (signal.aborted) throw error;
+        if (signal.aborted || isTerminalApiError(error)) throw error;
       }
     }
     if (!sawDone) throw apiError(502, { error: { message: "Se cortó la conexión y no se pudo reanudar la respuesta." } });
