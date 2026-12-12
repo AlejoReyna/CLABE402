@@ -31,6 +31,8 @@ import { decimal } from "../domain/money.js";
 import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
 import type { catalog } from "../domain/catalog.js";
 import type { TrialInfo } from "../domain/promo.js";
+import { chatCatalog, chatVisible } from "../domain/chat-catalog.js";
+import type { ChatModelPolicy } from "../domain/chat-catalog.js";
 
 type Model = ReturnType<typeof catalog>[number];
 import type { ChatRequest } from "../ports/services.js";
@@ -87,6 +89,8 @@ type Deps = {
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   /** Cuentas de acceso anticipado por CoDi que puede abrir una red al día. */
   earlyAccessPerIpDaily?: number;
+  /** Models the web chat shows (CHAT_VISIBLE_MODELS / CHAT_DEFAULT_MODEL). Empty = the whole catalog. */
+  chatModels?: ChatModelPolicy;
 };
 
 const defaultTrial = { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: false };
@@ -109,7 +113,7 @@ export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
-  earlyAccessPerIpDaily = 3,
+  earlyAccessPerIpDaily = 3, chatModels = { visible: [] },
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -198,6 +202,13 @@ export function createApp({
   app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled }));
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
   const maxOutputTokens = Math.min(maxCompletionTokens ?? defaultMaxCompletionTokens, 4096);
+  // The chat's model list, public so a visitor can read it before getting access. Built from this gateway's own
+  // catalog only: it never asks an upstream (/health, /v1/models), so opening the chat starts no GPU.
+  const chatModelList = chatCatalog(models, chatModels, maxOutputTokens);
+  app.get("/v1/public/chat-models", (c) => {
+    c.header("Cache-Control", "public, max-age=60");
+    return c.json(chatModelList);
+  });
   app.get("/v1/models", (c) => c.json({
     // default and interfaces are optional metadata for clients such as `clabe402` (see apps/cli/README.md): the
     // first model is the default, and every model is served on the three coding APIs.
@@ -340,8 +351,9 @@ export function createApp({
     const key = bearerKey(c);
     // Without a saved key, the device cookie still shows "Redimido" for the trial this browser already took.
     const device = deviceAccount(c);
-    const account = (key ? await store.authenticate(key) : undefined)
-      ?? (device && await store.trialUsed(device) ? device : undefined);
+    const authorized = key ? await store.authenticate(key) : undefined;
+    const account = authorized ?? (device && await store.trialUsed(device) ? device : undefined);
+    const state = account ? await store.earlyAccessState(account) : null;
     return c.json({
       codi_open: await store.earlyAccessOpen(),
       // Cards whose total slots are gone: they show as "Redimido" for everyone.
@@ -349,7 +361,10 @@ export function createApp({
       bonus_mxn: money(store.promo.earlyAccess.bonusMicros),
       price_mxn: money(store.promo.earlyAccess.priceMicros),
       access_hours: store.promo.earlyAccess.accessHours,
-      account: account ? await store.earlyAccessState(account) : null,
+      // A trial seen only through the device cookie keeps its card "Redimido" (one trial per browser), but it is not
+      // a session: its balance and charge stay private, e.g. an account paused by the admin's cutoff.
+      account: state && (authorized ? { ...state, authorized: true }
+        : { ...state, balance_mxn: "0.00", charge: null, authorized: false }),
     });
   });
   // Both methods ask for the phone: the bonus is one per phone number, whichever way it is paid.
@@ -538,6 +553,25 @@ export function createApp({
     return c.json({ revoked: true });
   });
   authenticated.get("/account/balance", async (c) => c.json(await store.snapshot(c.get("account"))));
+  // What this key may do right now, for the chat's state (exploration, active, no balance, expired). Reading it
+  // validates the key against the database: a paused account or revoked key gets 401 here, like every route.
+  authenticated.get("/account/access", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("access:" + account, 60)) return limit();
+    // Read fresh (and refresh the inference lane's cache): this is what the chat asks right after a payment or a redeem.
+    const [block, info, spendable] = await Promise.all([accessBlock(account), trialFor(account, true), store.spendableMicros(account)]);
+    const expired = info?.expiresAt ? info.expiresAt.getTime() <= Date.now() : false;
+    const state = block === "payment_pending" ? "pending" : block === "not_granted" ? "not_granted"
+      : expired ? "expired" : spendable < minSpendToWake ? "insufficient_balance" : "active";
+    return c.json({
+      state,
+      balance_mxn: money(spendable > 0n ? spendable : 0n),
+      trial: info ? { method: info.method, expires_at: info.expiresAt?.toISOString() ?? null } : null,
+      can_chat: state === "active",
+      // An expired trial can still top up: a CoDi payment of $10 or more turns it into a normal account.
+      can_topup: state === "active" || state === "insufficient_balance" || state === "expired",
+    });
+  });
   authenticated.get("/account/usage/today", async (c) => {
     const account = c.get("account");
     if (!await store.rate("usage-today:" + account, 60)) return limit();
@@ -555,6 +589,17 @@ export function createApp({
     return c.json(input.data);
   });
   async function prepareInference(c: Context, account: string, request: Pick<ChatRequest, "model" | "messages"> & Partial<ChatRequest>) {
+    const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
+    if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
+    // A model the chat shows answers itself or fails honestly: no routing mode and no long-context handoff.
+    const asked = models.find((m) => m.public.id === request.model);
+    if (asked && chatVisible(chatModels, asked.public.id)) {
+      if (asked !== models[0] && !fitsContext(request, asked.maxContext)) {
+        return { error: apiError(400, "context_length_exceeded",
+          "Esta conversación ya es demasiado larga para este modelo. Abre un hilo nuevo para seguir.") };
+      }
+      return { model: asked, sessionId: session.data, fallbackModel: undefined };
+    }
     const mode = await store.routingMode(account);
     const primary = models[0]!;
     const secondary = models[1];
@@ -568,8 +613,6 @@ export function createApp({
       console.log("Contexto largo para", model.public.id, "→", primary.public.id);
       model = primary;
     }
-    const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
-    if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
     const fallbackModel = mode === "auto_saver" && secondary && selected === secondary.public.id
       ? primary : undefined;
     return { model, sessionId: session.data, fallbackModel };
@@ -589,13 +632,36 @@ export function createApp({
 
   // Trial accounts (early access): looked up briefly cached per account.
   const trialCache = new Map<string, { value: TrialInfo | null; until: number }>();
-  async function trialFor(account: string) {
+  async function trialFor(account: string, fresh = false) {
     const cached = trialCache.get(account);
-    if (cached && cached.until > Date.now()) return cached.value;
+    if (!fresh && cached && cached.until > Date.now()) return cached.value;
     const value = await store.trialInfo(account);
     if (trialCache.size > 10_000) trialCache.clear();
     trialCache.set(account, { value, until: Date.now() + 30_000 });
     return value;
+  }
+  // Early-access accounts whose $0.01 bonus is not credited are not an access: no inference, no top-ups, no gifts.
+  // Only "not blocked" is cached (a block can only lift, when the webhook grants the bonus).
+  const unblocked = new Map<string, number>();
+  async function accessBlock(account: string) {
+    const until = unblocked.get(account);
+    if (until && until > Date.now()) return null;
+    const block = await store.earlyAccessBlock(account);
+    if (!block) {
+      if (unblocked.size > 10_000) unblocked.clear();
+      unblocked.set(account, Date.now() + 30_000);
+    }
+    return block;
+  }
+  async function blockedAccess(account: string) {
+    const block = await accessBlock(account);
+    if (block === "payment_pending") {
+      return apiError(403, "access_pending", "Tu acceso anticipado aún no se activa: falta confirmar tu pago de $0.01.");
+    }
+    if (block === "not_granted") {
+      return apiError(403, "access_not_granted", "Ese pago de $0.01 no activó un acceso anticipado. Canjea un voucher válido para entrar.");
+    }
+    return undefined;
   }
   const trialGate = new InflightGate(10_000, trial.maxInflight);
   const trialExpired = () => apiError(403, "trial_expired",
@@ -612,6 +678,14 @@ export function createApp({
    */
   async function trialModel(model: Model): Promise<Model | Response> {
     const primary = models[0]!;
+    // A model the chat shows is served exactly as asked, never swapped for another one. An on-demand GPU (Cloud Run)
+    // starts with the request; the primary GPU keeps the no-wake rule and says so instead of switching models.
+    if (chatVisible(chatModels, model.public.id)) {
+      if (model !== primary || trial.wakesGpu || !gpuStatus) return model;
+      const status = await gpuStatus().catch(() => undefined);
+      return status?.state === "ready" ? model : apiError(503, "gpu_paused",
+        "La GPU está en pausa. El acceso anticipado la usa cuando ya está encendida; intenta más tarde.");
+    }
     const managed = secondaryModel?.runtime?.hosting === "managed" ? secondaryModel : undefined;
     let chosen = model === primary || model === managed ? model : primary;
     if (chosen === primary && !trial.wakesGpu && gpuStatus) {
@@ -698,6 +772,8 @@ export function createApp({
   });
   authenticated.post("/chat/completions", async (c) => {
     const account = c.get("account");
+    const blocked = await blockedAccess(account);
+    if (blocked) return blocked;
     const priority = await isPriority(account);
     if (!await checkChatRateLimit(c, account, priority)) return limit();
     const input = chatInput.safeParse(await c.req.json().catch(() => null));
@@ -716,6 +792,8 @@ export function createApp({
 
   authenticated.post("/responses", async (c) => {
     const account = c.get("account");
+    const blocked = await blockedAccess(account);
+    if (blocked) return blocked;
     const priority = await isPriority(account);
     if (!await checkChatRateLimit(c, account, priority)) return limit();
     const input = responsesInput.safeParse(await c.req.json().catch(() => null));
@@ -744,6 +822,8 @@ export function createApp({
   // id outside the catalog, run on the primary open model so a missing setting does not break the session.
   authenticated.post("/messages", async (c) => {
     const account = c.get("account");
+    const blocked = await blockedAccess(account);
+    if (blocked) return toAnthropicError(blocked);
     const priority = await isPriority(account);
     if (!await checkChatRateLimit(c, account, priority)) return toAnthropicError(limit());
     const input = messagesInput.safeParse(await c.req.json().catch(() => null));
@@ -782,12 +862,16 @@ export function createApp({
     return c.json({ input_tokens: Math.ceil(raw.length / 3.5) });
   });
   authenticated.post("/charges/codi", async (c) => {
+    const blocked = await blockedAccess(c.get("account"));
+    if (blocked) return blocked;
     const input = chargeInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_charge", "Elige un método, un monto y un teléfono válido si usas Push.");
     return createCharge(c.get("account"), input.data);
   });
   authenticated.post("/gifts", async (c) => {
     const account = c.get("account");
+    const blocked = await blockedAccess(account);
+    if (blocked) return blocked;
     if (!await store.rate("gift:" + account, 12)) return limit();
     const input = giftCertificateInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_gift", "Revisa el correo, el monto, el destinatario y la nota.");
@@ -806,6 +890,8 @@ export function createApp({
   // Turns balance into a gift voucher (code CLBE-XXXX-XXXX). The code is in this response only.
   authenticated.post("/gifts/vouchers", async (c) => {
     const account = c.get("account");
+    const blocked = await blockedAccess(account);
+    if (blocked) return blocked;
     if (!await store.rate("giftv:" + account, 12)) return limit();
     const input = giftVoucherInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_gift", "Revisa el correo, el monto, tu nombre y la nota.");
