@@ -25,7 +25,7 @@ Un solo comando abre Codex, Claude Code, OpenCode o Grok Build contra el gateway
 - La llave nueva pertenece a la misma cuenta (no crea saldo ni cuentas) y se guarda como hash, igual que las demás (`api_keys.created_via = 'terminal'`).
 - La página `/vincular` recibe el código en el fragmento (`#XXXX-XXXX`), que el navegador no envía al servidor, lo borra de la barra de direcciones y no decide nada hasta que la persona elige Aprobar o Rechazar.
 - La CLI arma la dirección con su propio servidor configurado; nunca abre una URL que mande el servidor.
-- Migración: `apps/api/db/013_device_authorizations.sql` (se aplica sola al arrancar el contenedor).
+- Migración: `apps/api/db/014_device_authorizations.sql` (se aplica sola al arrancar el contenedor).
 
 ## Página "Configurar en otra app"
 

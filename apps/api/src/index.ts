@@ -5,6 +5,7 @@ import { config } from "./config.js";
 import { PostgresStore } from "./adapters/postgres.js";
 import { PeyHttp } from "./adapters/pey.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
+import { SesAdminOtpAdapter } from "./adapters/ses-otp-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
 import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
@@ -159,6 +160,16 @@ const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
     settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
   )
   : undefined;
+const adminOtpNotifier = settings.ADMIN_2FA_FROM_EMAIL
+  ? new SesAdminOtpAdapter(
+    settings.ADMIN_2FA_FROM_EMAIL,
+    settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+    undefined,
+    settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_SECRET_ACCESS_KEY
+      ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
+      : undefined,
+  )
+  : undefined;
 const gifts = new GiftCertificates(store, giftEmail, settings.PUBLIC_ORIGIN);
 const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
@@ -173,7 +184,7 @@ const app = createApp({
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT, cliNpxEnabled: settings.CLI_NPX_ENABLED,
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
-  adminApiKey: settings.ADMIN_API_KEY, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
+  adminApiKey: settings.ADMIN_API_KEY, adminOtpEmail: settings.ADMIN_2FA_EMAIL, adminOtpNotifier, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
   trial: {
     maxInflight: settings.TRIAL_MAX_INFLIGHT, ratePerMinute: settings.TRIAL_RATE_PER_MINUTE,
@@ -220,7 +231,7 @@ app.get("/chat/privacidad.html", serveStatic({ path: chatDist + "privacidad.html
 app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (path) => path.replace(/^\/chat/, "") }));
 app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
 app.get("/pay/:id", indexPage);
-// Admin Console (apps/admin built with ADMIN_BASE=/admin/). Same origin as /v1, the API key is remembered in localStorage.
+// Admin Console (apps/admin built with ADMIN_BASE=/admin/). Same origin as /v1; login is email OTP, then a 12h session in sessionStorage.
 const adminDist = fileURLToPath(new URL("../../admin/dist/", import.meta.url));
 const adminPage = serveStatic({ path: adminDist + "index.html" });
 app.get("/admin", (c) => c.redirect("/admin/"));

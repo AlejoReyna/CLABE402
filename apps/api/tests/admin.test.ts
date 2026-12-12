@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import { SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { SesAdminOtpAdapter } from "../src/adapters/ses-otp-email.js";
 import { fixture } from "./fixture.js";
 
 const adminKey = "a".repeat(40);
 let env: Awaited<ReturnType<typeof fixture>>;
+let sessionToken = "";
 
 before(async () => {
-  env = await fixture(false, undefined, undefined, { adminApiKey: adminKey });
+  env = await fixture(false, undefined, undefined, { adminApiKey: adminKey, adminOtpEmail: "admin@clabe402.test" });
+  // La base exclusiva de pruebas puede reutilizarse para varias ejecuciones locales en una hora.
+  await env.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'admin-otp:%' OR scope LIKE 'admin-otp-verify:%'");
+  sessionToken = await loginWithOtp();
 });
 
 after(async () => { await env.close(); });
@@ -16,16 +22,116 @@ const admin = (extra: Record<string, string> = {}) => ({
   Authorization: "Bearer " + adminKey, "Content-Type": "application/json", ...extra,
 });
 const call = (path: string, init: RequestInit = {}) =>
-  fetch(env.url + path, { ...init, headers: { ...admin(), ...(init.headers as object) } });
+  fetch(env.url + path, { ...init, headers: { Authorization: "Bearer " + sessionToken, "Content-Type": "application/json", ...(init.headers as object) } });
+const email = "admin@clabe402.test";
+const keyCall = (path: string, init: RequestInit = {}) =>
+  fetch(env.url + path, { ...init, ...(path.includes("/auth/") ? {
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, ...JSON.parse(String(init.body ?? "{}")) }),
+  } : { headers: admin() }) });
 
-test("admin routes reject missing and invalid ADMIN_API_KEY with 401", async () => {
+/** Login por correo: codigo OTP capturado por el notifier falso -> sesion. */
+async function loginWithOtp(): Promise<string> {
+  const requested = await keyCall("/v1/admin/auth/request-code", { method: "POST" });
+  assert.equal(requested.status, 202);
+  const sent = await requested.json() as { sent: boolean; email_masked: string };
+  assert.equal(sent.sent, true);
+  assert.equal(sent.email_masked, "a***@clabe402.test");
+  const code = env.lastOtpCode();
+  assert.ok(code && /^\d{6}$/.test(code));
+  const verified = await keyCall("/v1/admin/auth/verify-code", {
+    method: "POST", body: JSON.stringify({ code }),
+  });
+  assert.equal(verified.status, 200);
+  const body = await verified.json() as { session_token: string; expires_at: string };
+  assert.ok(body.session_token.length >= 32);
+  assert.ok(new Date(body.expires_at).getTime() > Date.now());
+  return body.session_token;
+}
+
+test("admin routes reject missing, invalid and raw-key credentials with 401 (sesión por correo)", async () => {
   assert.equal((await fetch(env.url + "/v1/admin/accounts")).status, 401);
   assert.equal((await fetch(env.url + "/v1/admin/accounts", {
     headers: { Authorization: "Bearer " + "x".repeat(40) },
   })).status, 401);
+  // La llave sola ya no basta para datos: se requiere sesión.
+  assert.equal((await keyCall("/v1/admin/accounts")).status, 401);
   assert.equal((await fetch(env.url + "/v1/admin/ledger")).status, 401);
   assert.equal((await fetch(env.url + "/v1/admin/config")).status, 401);
   assert.equal((await call("/v1/admin/accounts")).status, 200);
+});
+
+test("OTP: solo el buzón autorizado recibe correo y el código se agota al quinto fallo", async () => {
+  const before = env.otpSent.length;
+  assert.equal((await keyCall("/v1/admin/auth/request-code", {
+    method: "POST", body: JSON.stringify({ email: "otro@example.com" }),
+  })).status, 202);
+  assert.equal(env.otpSent.length, before);
+
+  // Segundo codigo del archivo: 5 intentos malos lo invalidan y ni el correcto entra despues.
+  const requested = await keyCall("/v1/admin/auth/request-code", { method: "POST" });
+  assert.equal(requested.status, 202);
+  const code = env.lastOtpCode()!;
+  const wrong = code === "000000" ? "999999" : "000000";
+  for (let i = 0; i < 5; i++) {
+    const attempt = await keyCall("/v1/admin/auth/verify-code", {
+      method: "POST", body: JSON.stringify({ code: wrong }),
+    });
+    assert.equal(attempt.status, 401);
+  }
+  const burned = await keyCall("/v1/admin/auth/verify-code", {
+    method: "POST", body: JSON.stringify({ code }),
+  });
+  assert.equal(burned.status, 401);
+});
+
+test("OTP: sesion nueva sirve, su codigo no se reusa y logout la revoca", async () => {
+  const requested = await keyCall("/v1/admin/auth/request-code", { method: "POST" });
+  assert.equal(requested.status, 202);
+  const code = env.lastOtpCode()!;
+  const results = await Promise.all([1, 2].map(() => keyCall("/v1/admin/auth/verify-code", {
+    method: "POST", body: JSON.stringify({ code }),
+  })));
+  assert.deepEqual(results.map((res) => res.status).sort(), [200, 401]);
+  const verified = results.find((res) => res.ok)!;
+  const { session_token: second } = await verified.json() as { session_token: string };
+  // El mismo codigo, consumido, no crea otra sesion.
+  const reuse = await keyCall("/v1/admin/auth/verify-code", {
+    method: "POST", body: JSON.stringify({ code }),
+  });
+  assert.equal(reuse.status, 401);
+  const withSecond = (path: string) => fetch(env.url + path, { headers: { Authorization: "Bearer " + second } });
+  assert.equal((await withSecond("/v1/admin/config")).status, 200);
+  assert.equal((await fetch(env.url + "/v1/admin/auth/logout", {
+    method: "POST", headers: { Authorization: "Bearer " + second },
+  })).status, 200);
+  assert.equal((await withSecond("/v1/admin/config")).status, 401);
+  // La sesion principal sigue viva tras revocar la segunda.
+  assert.equal((await call("/v1/admin/config")).status, 200);
+});
+
+test("SES OTP adapter builds the email with the code and reports transport failure", async () => {
+  const sent: SendEmailCommand[] = [];
+  const adapter = new SesAdminOtpAdapter("panel@clabe402.mx", "us-east-2", {
+    send: async (command: SendEmailCommand) => { sent.push(command); return {}; },
+  });
+  assert.equal(await adapter.sendAdminOtp({ to: "admin@clabe402.test", code: "123456", expiresMinutes: 10 }), true);
+  const input = sent[0]!.input;
+  assert.equal(input.FromEmailAddress, "panel@clabe402.mx");
+  assert.deepEqual(input.Destination?.ToAddresses, ["admin@clabe402.test"]);
+  assert.ok(input.Content?.Simple?.Body?.Text?.Data?.includes("123456"));
+  const broken = new SesAdminOtpAdapter("panel@clabe402.mx", "us-east-2", {
+    send: async () => { throw new Error("ses down"); },
+  });
+  assert.equal(await broken.sendAdminOtp({ to: "admin@clabe402.test", code: "123456", expiresMinutes: 10 }), false);
+});
+
+test("legacy mode without ADMIN_2FA_EMAIL: raw key still works and request-code answers 409", async () => {
+  const legacy = await fixture(false, undefined, undefined, { adminApiKey: "b".repeat(40) });
+  try {
+    const headers = { Authorization: "Bearer " + "b".repeat(40), "Content-Type": "application/json" };
+    assert.equal((await fetch(legacy.url + "/v1/admin/accounts", { headers })).status, 200);
+    assert.equal((await fetch(legacy.url + "/v1/admin/auth/request-code", { method: "POST", headers })).status, 409);
+  } finally { await legacy.close(); }
 });
 
 test("admin routes answer 404 when ADMIN_API_KEY is not configured", async () => {
@@ -192,6 +298,9 @@ test("charges filter by status and Fund My Tokens type; config reports gateway s
   assert.ok(rows.total >= 1);
   assert.ok(rows.data.every((row) => row.kind === "FUND_MY_TOKENS" && row.type === "FUND_MY_TOKENS"));
 
+  for (const resource of ["accounts", "charges", "ledger", "vouchers"]) {
+    assert.equal((await call("/v1/admin/" + resource + "?period=current")).status, 200);
+  }
   const configRes = await call("/v1/admin/config");
   const config = await configRes.json() as { health: string; model: string; allow_test_cent: boolean; min_chat_reserve_mxn: string };
   assert.equal(config.health, "ok");

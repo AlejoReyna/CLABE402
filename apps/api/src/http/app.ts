@@ -62,6 +62,10 @@ type Deps = {
   adminToken?: string;
   /** ADMIN_API_KEY for the Admin Console; falls back to adminToken. */
   adminApiKey?: string;
+  /** ADMIN_2FA_EMAIL: correo autorizado para obtener sesión por OTP. */
+  adminOtpEmail?: string;
+  /** Envia el OTP del panel por correo (SES en producción, fake en tests). */
+  adminOtpNotifier?: import("../ports/services.js").AdminOtpNotifier;
   /** Extra browser origins allowed by CORS on /v1/admin/* (standalone admin build). */
   adminOrigins?: string[];
   minChatReserveMxn?: string;
@@ -103,7 +107,7 @@ function clientIp(c: Context) {
 
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
-  terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOrigins = [], minChatReserveMxn,
+  terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
   earlyAccessPerIpDaily = 3,
 }: Deps) {
@@ -414,7 +418,7 @@ export function createApp({
   // Admin Console API (/v1/admin/*): timing-safe ADMIN_API_KEY, 404 when unconfigured.
   // Includes the legacy paid-voucher mint (POST /vouchers with method) and charge lookup.
   app.route("/v1/admin", createAdminRouter({
-    store, charges, adminKey: adminApiKey ?? adminToken,
+    store, charges, gpuStatus, adminKey: adminApiKey ?? adminToken, adminOtpEmail, adminOtpNotifier,
     primaryModelId: models[0]!.public.id, allowTestCent,
     minChatReserveMxn: minChatReserveMxn ?? "0.100000",
     warmupStatus: () => ({ status: warmupStatus, checked_at: warmupCheckedAt }),
