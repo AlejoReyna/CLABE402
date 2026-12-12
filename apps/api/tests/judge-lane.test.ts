@@ -131,7 +131,11 @@ test("cold GPU: a judge gets the answer from the second model, the public is tol
   const answered = await ask(f, judge);
   assert.equal(answered.status, 200);
   assert.equal(((await answered.json()) as { model: string }).model, "qwen3.6-35b-a3b-pro");
-  assert.deepEqual(f.state.upstreamModels, ["Qwen/Qwen3.6-35B-A3B-FP8", "Qwen/Qwen3.6-35B-A3B-Pro"]);
+  // T13: un 503 con cuerpo (vLLM mismo, no el 503 vacío del warmup) se reintenta 2 veces
+  // antes de caer al modelo secundario.
+  assert.deepEqual(f.state.upstreamModels, [
+    "Qwen/Qwen3.6-35B-A3B-FP8", "Qwen/Qwen3.6-35B-A3B-FP8", "Qwen/Qwen3.6-35B-A3B-FP8", "Qwen/Qwen3.6-35B-A3B-Pro",
+  ]);
 
   const user = await f.session();
   await f.seed(user.id, 10_000_000n);

@@ -377,13 +377,40 @@ export class ChatGateway {
     return execution.text;
   }
 
+  /**
+   * Upstream retries (T13): at most 2 retries (500 ms, then 1 s) on 502/503/504 or a
+   * connection reset/timeout — only before the first byte of the response. 4xx are never
+   * retried, nor a stream that already started. The GPU-booting state is distinct: the
+   * WakingProvider answers 503 with an empty body, and those are left to the warmup path.
+   * The reservation is taken once in execute(), so a retry never double-books.
+   */
+  private async completeWithRetry(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal): Promise<Response> {
+    const sleep = this.harness.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+    const delays = [500, 1_000];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const response = await this.provider.complete(request, upstreamModel, maxTokens, signal);
+        const retryable = [502, 503, 504].includes(response.status) && response.body !== null;
+        if (!retryable || attempt >= delays.length) return response;
+        await response.body?.cancel().catch(() => undefined);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        const retryable = error instanceof Error && (
+          error.name === "TimeoutError" || error.name === "AbortError"
+          || /ECONNRESET|EPIPE|fetch failed|socket|network|connection/i.test(error.message));
+        if (!retryable || attempt >= delays.length) throw error;
+      }
+      await sleep(delays[attempt]!);
+    }
+  }
+
   private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal,
     loop?: LoopState, options: ChatOptions = {}): Promise<Response> {
     const searchEnabled = this.webSearch && this.webSearch.enabled !== false
       ? this.runtime.searchEnabled ?? true : false;
     const contextual = withRuntimeContext(input, model, { ...this.runtime, ...model.runtime, searchEnabled });
     if (!this.wantsServerTools(contextual)) {
-      return this.provider.complete(contextual, model.upstream, maxTokens, signal);
+      return this.completeWithRetry(contextual, model.upstream, maxTokens, signal);
     }
     const state = loop ?? newLoopState(this.effectiveWebMax(options));
     const maxToolRounds = 3;
@@ -392,7 +419,7 @@ export class ChatGateway {
     let final: Record<string, unknown> = {};
     for (let round = 0; round <= maxToolRounds; round++) {
       signal?.throwIfAborted();
-      const response = await this.provider.complete(current, model.upstream, maxTokens, signal);
+      const response = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
       if (!response.ok) return response;
       const raw = await response.json() as Record<string, unknown>;
       const body = providerReply.parse(raw);
