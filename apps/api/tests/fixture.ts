@@ -34,7 +34,7 @@ export type FixtureAppOptions = {
   harness?: import("../src/application/chat.js").HarnessOptions;
   inviteRequired?: boolean; adminToken?: string; adminApiKey?: string; adminOtpEmail?: string;
   adminOtpNotifier?: import("../src/ports/services.js").AdminOtpNotifier;
-  priorityCampaigns?: string[]; publicGpuInflight?: { total: number; perAccount: number }; priorityRatePerMinute?: number;
+  cliNpxEnabled?: boolean; priorityCampaigns?: string[]; publicGpuInflight?: { total: number; perAccount: number }; priorityRatePerMinute?: number;
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   gpuStatus?: () => Promise<import("../src/domain/gpu-status.js").GpuStatus>;
   earlyAccessPerIpDaily?: number;

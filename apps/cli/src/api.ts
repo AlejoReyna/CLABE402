@@ -1,3 +1,4 @@
+import { VERSION } from "./version.js";
 import type { Settings } from "./config.js";
 
 export type Charge = {
@@ -20,6 +21,28 @@ export type Account = {
 
 export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null; needs_balance?: boolean };
 
+/** GET /v1/gpu/status: read-only, it never starts the GPU. */
+export type GpuStatus = {
+  state: "off" | "starting" | "loading" | "ready" | "stuck" | "stopping" | "unknown";
+  since?: string | null; normal_seconds?: number; checked_at?: string; reason?: string; message?: string;
+};
+
+/**
+ * One entry of GET /v1/models. Only id and label are guaranteed; the rest is optional metadata the CLI uses
+ * when present (older gateways send less): context_length, max_output_tokens, always_on (managed models that
+ * need no GPU), interfaces (APIs that serve it) and default (the account's default model).
+ */
+export type CatalogModel = {
+  id: string; label: string; context_length?: number; max_output_tokens?: number; always_on?: boolean;
+  served_on?: string; interfaces?: string[]; supports_tools?: boolean; default?: boolean;
+};
+
+export type DeviceStart = {
+  device_code: string; user_code: string; verification_uri: string; verification_uri_complete?: string;
+  expires_in: number; interval: number;
+};
+export type DeviceToken = { api_key: string; handle: string; balance_mxn: string };
+
 export class ApiError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) {
     super(message);
@@ -35,7 +58,7 @@ export class Gateway {
 
   private headers(json = false): Record<string, string> {
     return {
-      "User-Agent": "clabe402-cli",
+      "User-Agent": "clabe402-cli/" + VERSION,
       ...(this.settings.api_key ? { Authorization: "Bearer " + this.settings.api_key } : {}),
       ...(json ? { "Content-Type": "application/json" } : {}),
     };
@@ -99,7 +122,36 @@ export class Gateway {
   }
 
   models() {
-    return this.request<{ data: { id: string; label: string }[] }>("/v1/models");
+    return this.request<{ data: CatalogModel[] }>("/v1/models");
+  }
+
+  gpuStatus() {
+    return this.request<GpuStatus>("/v1/gpu/status");
+  }
+
+  /** Same signup the home page uses: a new account plus a $0.01 CoDi charge (QR or push to a phone). */
+  earlyAccessCodi(method: "qr" | "push", phone: string) {
+    return this.request<{ api_key: string; charge: Charge }>("/v1/early-access/codi", {
+      method: "POST", body: { method, phone_mx: phone },
+    });
+  }
+
+  /** Device authorization (RFC 8628 style): the secret device_code only ever travels in POST bodies. */
+  deviceAuthorize(client: string) {
+    return this.request<DeviceStart>("/v1/device/authorize", { method: "POST", body: { client } });
+  }
+
+  deviceToken(deviceCode: string) {
+    return this.request<DeviceToken>("/v1/device/token", { method: "POST", body: { device_code: deviceCode } });
+  }
+
+  deviceCancel(deviceCode: string) {
+    return this.request<{ ok: true }>("/v1/device/cancel", { method: "POST", body: { device_code: deviceCode } });
+  }
+
+  /** Revokes the key this request is signed with. The gateway only allows it for terminal keys. */
+  revokeCurrentKey() {
+    return this.request<{ revoked: true }>("/v1/account/keys/current/revoke", { method: "POST" });
   }
 
   /**

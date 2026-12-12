@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="es-MX" class="dark">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta name="theme-color" content="#0a0a0b">
+    <meta name="robots" content="noindex">
+    <meta name="referrer" content="no-referrer">
+    <link rel="icon" href="/favicon.png" type="image/png">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+    <title>Clabe402 — Vincular terminal</title>
+  </head>
+  <body>
+    <div class="min-h-screen flex flex-col">
+      <header class="w-full max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center">
+        <a href="/" aria-label="CLABE402, ir al inicio" class="font-display text-[17px] font-semibold tracking-[0.04em] text-white">CLABE<span class="font-digits text-[#c9c9cf]">402</span></a>
+      </header>
+      <main class="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 pb-16 flex flex-col justify-center">
+        <section class="link-card" aria-labelledby="link-title">
+          <h1 id="link-title" tabindex="-1">Vincular tu terminal</h1>
+          <p id="link-lead" class="link-lead">Revisa que el código sea el mismo que ves en tu terminal. Nada cambia hasta que elijas Aprobar.</p>
+
+          <form id="link-form" class="link-form" novalidate>
+            <label for="link-code">Código de vinculación</label>
+            <div class="link-row">
+              <input id="link-code" class="font-digits" name="code" inputmode="text" autocomplete="off" autocapitalize="characters"
+                spellcheck="false" maxlength="9" placeholder="XXXX-XXXX" aria-describedby="link-status" required>
+              <button id="link-check" type="submit" class="link-button">Revisar</button>
+            </div>
+          </form>
+
+          <div id="link-login" class="link-login" hidden>
+            <p>Este navegador todavía no tiene tu acceso de Clabe402.</p>
+            <a class="link-button link-primary" href="/">Activar acceso anticipado</a>
+            <details>
+              <summary>Usar mi API key</summary>
+              <label for="link-key">API key (no se guarda en este navegador)</label>
+              <input id="link-key" class="font-digits" type="password" autocomplete="off" spellcheck="false" placeholder="sk-refill-…">
+            </details>
+          </div>
+
+          <div id="link-review" class="link-review" hidden>
+            <p>Una terminal pide usar tu cuenta <strong id="link-handle">—</strong> con tu saldo de <strong id="link-balance">—</strong>.</p>
+            <ul>
+              <li>Recibirá su propia llave; tu llave de este navegador no sale de aquí.</li>
+              <li>No se crea saldo ni otra cuenta.</li>
+              <li>Puedes cerrarla con <code class="font-digits">clabe402 logout</code>.</li>
+            </ul>
+            <p class="link-expiry" id="link-expiry"></p>
+            <div class="link-actions">
+              <button id="link-approve" type="button" class="link-button link-primary">Aprobar</button>
+              <button id="link-deny" type="button" class="link-button">Rechazar</button>
+            </div>
+          </div>
+
+          <p id="link-status" class="link-status" role="status" aria-live="polite"></p>
+        </section>
+      </main>
+    </div>
+    <script type="module" src="/src/vincular/main.ts"></script>
+  </body>
+</html>

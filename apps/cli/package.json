@@ -1,19 +1,48 @@
 {
-  "name": "@refillmx/cli",
-  "private": true,
+  "name": "clabe402",
+  "version": "0.1.0",
+  "description": "Abre Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402 en pesos mexicanos.",
   "type": "module",
-  "description": "clabe402: recarga con CoDi desde la terminal (o desde Codex con !clabe402) y retoma tu sesi\u00f3n de Codex con modelos abiertos.",
   "bin": {
     "clabe402": "dist/main.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "UNLICENSED",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AlejoReyna/CLABE402.git",
+    "directory": "apps/cli"
+  },
+  "keywords": [
+    "clabe402",
+    "codex",
+    "claude-code",
+    "opencode",
+    "grok",
+    "codi",
+    "mexico",
+    "cli"
+  ],
+  "publishConfig": {
+    "access": "public"
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "start": "node dist/main.js",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "prepack": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "qrcode": "^1.5.4"
+    "jsonc-parser": "3.3.1",
+    "qrcode": "^1.5.4",
+    "smol-toml": "1.9.1"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",
