@@ -1,9 +1,17 @@
 const GATEWAY = (import.meta.env.VITE_GATEWAY_URL as string | undefined)?.replace(/\/$/, "") ?? "";
-const KEY_STORE = "refillmx.admin_key";
+const KEY_STORE = "clabe402.admin_key";
+// Legacy key from the RefillMX branding: read once so existing sessions survive the rename.
+const LEGACY_KEY_STORE = "refillmx.admin_key";
 
-export const getKey = () => localStorage.getItem(KEY_STORE) ?? "";
-export const setKey = (value: string) => localStorage.setItem(KEY_STORE, value);
-export const clearKey = () => localStorage.removeItem(KEY_STORE);
+export const getKey = () => localStorage.getItem(KEY_STORE) ?? localStorage.getItem(LEGACY_KEY_STORE) ?? "";
+export const setKey = (value: string) => {
+  localStorage.setItem(KEY_STORE, value);
+  localStorage.removeItem(LEGACY_KEY_STORE);
+};
+export const clearKey = () => {
+  localStorage.removeItem(KEY_STORE);
+  localStorage.removeItem(LEGACY_KEY_STORE);
+};
 export const hasKey = () => getKey().length > 0;
 
 export type AdminAccount = {

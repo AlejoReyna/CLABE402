@@ -11,6 +11,7 @@
   "dependencies": {
     "@fontsource/inter": "^5.2.5",
     "@fontsource/jetbrains-mono": "^5.2.5",
+    "@fontsource/space-grotesk": "^5.3.1",
     "@refillmx/shared": "workspace:*",
     "lucide": "npm:lucide-static@^0.554.0"
   },
