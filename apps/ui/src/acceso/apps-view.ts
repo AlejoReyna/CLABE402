@@ -1,4 +1,4 @@
-import { modelListSchema } from "@refillmx/shared";
+import { modelListSchema, publicConfigSchema } from "@refillmx/shared";
 import { cliConfig } from "./cli-config";
 import "./apps-view.css";
 
@@ -40,6 +40,9 @@ const apps = [
 const mask = "••••••••••••";
 const get = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
+/** The one command each tab shows once the npm package is out: no `$`, no key, no trailing newline. */
+export const quickCommand = (app: string) => `npx clabe402 ${app}`;
+
 export function mountAppsView(storedKey: () => string | undefined, onReturn: () => void) {
   const view = get("apps-view");
   const access = get("early-access-view");
@@ -60,6 +63,45 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
   let request: AbortController | undefined;
   let motion: Animation | undefined;
   let toastTimer = 0;
+  // Off until the server says the package is published (CLI_NPX_ENABLED); the manual setup stays either way.
+  let quick = false;
+  let configLoaded = false;
+  const manual = get<HTMLDetailsElement>("apps-manual");
+  const intro = view.querySelector(".apps-intro p")!;
+  const manualIntro = intro.textContent ?? "";
+
+  // The npx command only exists on the page once the package is published, not even hidden.
+  function renderQuickCommand() {
+    get("apps-quick-code").textContent = quick ? quickCommand(apps[selected]!.id) : "";
+    get("apps-quick-copy").setAttribute("aria-label", `Copiar el comando de ${tabs[selected]!.textContent}`);
+  }
+
+  function renderMode() {
+    renderQuickCommand();
+    get("apps-quick").hidden = !quick;
+    manual.classList.toggle("is-flat", !quick);
+    if (!quick) manual.open = true;
+    intro.textContent = quick
+      ? "Usa tu saldo de Clabe402 en tu CLI. Elige una app y copia su comando."
+      : manualIntro;
+  }
+
+  async function loadConfig() {
+    if (configLoaded) return;
+    try {
+      const response = await fetch("/v1/public/config", { credentials: "omit" });
+      const config = publicConfigSchema.safeParse(response.ok ? await response.json() : null);
+      if (!config.success) return;
+      configLoaded = true;
+      if (config.data.cli_npx === true && !quick) {
+        quick = true;
+        manual.open = false;
+        renderMode();
+      }
+    } catch {
+      // Without the flag the page keeps the manual setup, which works today.
+    }
+  }
 
   function renderSnippets() {
     const displayKey = key ? (revealed ? key : mask) : "—";
@@ -89,6 +131,7 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
     get("apps-reset-provider").textContent = app.provider;
     get("apps-reset-note").textContent = app.reset;
     get("apps-endpoint").textContent = origin + (app.id === "claude" ? "" : "/v1");
+    renderQuickCommand();
     get("apps-tab-pill").style.setProperty("--active-tab", String(selected));
     tabs.forEach((tab, index) => {
       const active = index === selected;
@@ -98,7 +141,7 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
     });
     renderSnippets();
     if (direction) {
-      terminal.querySelector("details")!.open = false;
+      get<HTMLDetailsElement>("apps-reset").open = false;
       motion?.cancel();
       if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
         motion = terminal.animate([{ opacity: 0.35, transform: `translateX(${direction * 24}px)` },
@@ -172,6 +215,7 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
     toggle.querySelector("[data-toggle-label]")!.textContent = opening ? "Volver a acceso anticipado" : "Configurar en otra app";
     toggle.firstElementChild!.textContent = opening ? "←" : "↗";
     if (opening) {
+      void loadConfig();
       void loadSession();
       get("apps-title").focus();
     } else {
@@ -189,6 +233,9 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
   eye.addEventListener("click", () => {
     revealed = !revealed;
     renderSnippets();
+  });
+  get("apps-quick-copy").addEventListener("click", () => {
+    void copy(quickCommand(apps[selected]!.id), "Comando copiado.");
   });
   copyKey.addEventListener("click", () => { if (key) void copy(key, "API Key copiada."); });
   for (const button of copyButtons) {

@@ -96,6 +96,9 @@ const schema = z.object({
   MIN_CHAT_RESERVE_MXN: decimalSetting.default("0.10"),
   // "1" accepts 0.01 MXN self top-ups and shows the $0.01 option in the web demo. Testing only.
   ALLOW_TEST_CENT: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // 1 = la portada ofrece `npx clabe402 <app>` como forma principal de configurar las apps. Déjalo en 0 hasta que
+  // el paquete clabe402 esté publicado y verificado en npm; mientras tanto se muestra la configuración manual.
+  CLI_NPX_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   MAX_COMPLETION_TOKENS: maxCompletionTokensSetting,
   PUBLIC_ORIGIN: https.transform((value) => new URL(value).origin).optional(),
   // Comma-separated https origins of the static voucher terminal (apps/terminal), allowed by CORS.

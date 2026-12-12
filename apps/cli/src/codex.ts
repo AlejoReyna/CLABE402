@@ -1,32 +1,35 @@
-import { spawn } from "node:child_process";
-import { copyFile, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { readIfExists, updateFile } from "./fsutil.js";
 
 export const PROFILE = "clabe402";
-export const DEFAULT_MODEL = "qwen3.6-35b-a3b";
 
-export function codexHome() {
-  return process.env.CODEX_HOME ?? join(homedir(), ".codex");
+export function codexHome(env: NodeJS.ProcessEnv = process.env) {
+  return env.CODEX_HOME ?? join(homedir(), ".codex");
 }
 
+/** TOML basic string (the model id and URL come from the gateway: escape them, never paste them raw). */
+const tomlString = (value: string) => JSON.stringify(value);
+
 /**
- * Codex 0.134+ reads a profile from $CODEX_HOME/<name>.config.toml (`codex -p <name>`); the old
+ * Codex 0.134+ reads a profile from $CODEX_HOME/<name>.config.toml (`codex --profile <name>`); the old
  * [profiles.<name>] tables in config.toml are ignored. The provider lives in the same file, so the user's
- * own config.toml is never touched.
+ * own config.toml (and their usual provider) is never touched. The key is not in the file: Codex reads it
+ * from CLABE402_API_KEY, which only the child process gets.
  */
-export function profileToml(gatewayUrl: string, model = DEFAULT_MODEL, contextWindow = 16_384) {
-  return `# Perfil de Codex para Clabe402 (modelos abiertos, saldo en MXN con CoDi).
-# Úsalo con: clabe402 seguir   o   CLABE402_API_KEY=... codex -p ${PROFILE}
-model = "${model}"
+export function profileToml(gatewayUrl: string, model: string, contextWindow: number) {
+  return `# Perfil de Codex para Clabe402 (modelos abiertos, saldo en MXN con CoDi). Lo escribe \`clabe402 codex\`.
+# Úsalo con: clabe402 codex   o   clabe402 seguir
+model = ${tomlString(model)}
 model_provider = "${PROFILE}"
-# Ventana de la GPU (vLLM --max-model-len). Codex compacta antes de pasarse.
-model_context_window = ${contextWindow}
+# Ventana del modelo según el catálogo del gateway. Codex compacta antes de pasarse.
+model_context_window = ${Math.floor(contextWindow)}
 model_auto_compact_token_limit = ${Math.floor(contextWindow * 0.75)}
 
 [model_providers.${PROFILE}]
 name = "Clabe402"
-base_url = "${gatewayUrl}/v1"
+base_url = ${tomlString(gatewayUrl + "/v1")}
 env_key = "CLABE402_API_KEY"
 wire_api = "responses"
 # El primer pedido tras prender la GPU puede tardar; no cortar antes de 10 min.
@@ -35,20 +38,14 @@ request_max_retries = 2
 `;
 }
 
-export async function writeProfile(gatewayUrl: string, model?: string, contextWindow?: number) {
-  const home = codexHome();
-  await mkdir(home, { recursive: true });
-  const path = join(home, PROFILE + ".config.toml");
-  const content = profileToml(gatewayUrl, model, contextWindow);
-  let previous: string | undefined;
-  try {
-    previous = await readFile(path, "utf8");
-  } catch {
-    // New profile.
-  }
-  if (previous !== undefined && previous !== content) await copyFile(path, path + ".bak");
-  await writeFile(path, content);
-  return { path, backup: previous !== undefined && previous !== content ? path + ".bak" : undefined };
+export function profilePath(env: NodeJS.ProcessEnv = process.env) {
+  return join(codexHome(env), PROFILE + ".config.toml");
+}
+
+/** Writes the clabe402 profile only when it changes, backing up the previous one. Idempotent. */
+export async function writeProfile(gatewayUrl: string, model: string, contextWindow: number, env: NodeJS.ProcessEnv = process.env) {
+  const path = profilePath(env);
+  return updateFile(path, profileToml(gatewayUrl, model, contextWindow), await readIfExists(path));
 }
 
 type Item = { kind: "user" | "assistant" | "tool" | "output"; text: string };
@@ -160,13 +157,4 @@ export function fitsWindow(session: Session, contextWindow = 16_384) {
   const codexOverheadTokens = 8_500;
   const estimated = Math.ceil(session.chars / 3.5);
   return { estimated, fits: estimated + codexOverheadTokens < contextWindow * 0.8 };
-}
-
-export function launchCodex(args: string[], apiKey: string) {
-  const bin = process.env.CLABE402_CODEX_BIN ?? "codex";
-  return new Promise<number>((resolve, reject) => {
-    const child = spawn(bin, args, { stdio: "inherit", env: { ...process.env, CLABE402_API_KEY: apiKey } });
-    child.on("error", (error) => reject(error));
-    child.on("exit", (code) => resolve(code ?? 1));
-  });
 }

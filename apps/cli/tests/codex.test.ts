@@ -51,9 +51,12 @@ test("lastSession picks the newest rollout of this folder, like codex resume --l
   assert.equal(session?.path, join(day, "rollout-a.jsonl"));
   assert.equal(await lastSession("/nada"), null);
 
-  const written = await writeProfile("https://gw.example");
-  assert.equal(await readFile(written.path, "utf8"), profileToml("https://gw.example"));
-  assert.match(profileToml("https://gw.example"), /base_url = "https:\/\/gw\.example\/v1"\nenv_key = "CLABE402_API_KEY"\nwire_api = "responses"/);
+  const written = await writeProfile("https://gw.example", "modelo-de-prueba", 32768);
+  assert.equal(written.changed, true);
+  assert.equal(await readFile(written.path, "utf8"), profileToml("https://gw.example", "modelo-de-prueba", 32768));
+  assert.equal((await writeProfile("https://gw.example", "modelo-de-prueba", 32768)).changed, false, "idempotent");
+  assert.match(profileToml("https://gw.example", "m", 16384), /model = "m"/);
+  assert.match(profileToml("https://gw.example", "m", 16384), /base_url = "https:\/\/gw\.example\/v1"\nenv_key = "CLABE402_API_KEY"\nwire_api = "responses"/);
 });
 
 test("Claude Code: transcript parsing, project folder and the env that points it at the gateway", async () => {
@@ -70,10 +73,15 @@ test("Claude Code: transcript parsing, project folder and the env that points it
   assert.deepEqual(parsed.items.map((item) => item.kind), ["user", "assistant", "tool", "output"]);
   assert.match(projectDir("/Users/a/my.repo"), /projects[/\\]-Users-a-my-repo$/);
   process.env.ANTHROPIC_API_KEY = "sk-ant-should-not-leak";
-  const env = claudeEnv("https://gw.example", "sk-refill-x", 16384);
+  process.env.CLAUDE_CODE_USE_BEDROCK = "1";
+  const env = claudeEnv("https://gw.example", "sk-refill-x", 16384, "modelo-del-catalogo", 2048);
   assert.equal(env.ANTHROPIC_BASE_URL, "https://gw.example");
   assert.equal(env.ANTHROPIC_AUTH_TOKEN, "sk-refill-x");
-  assert.equal(env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "qwen3.6-35b-a3b");
+  assert.equal(env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "modelo-del-catalogo");
+  assert.equal(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, "2048");
+  assert.equal(env.CLAUDE_CODE_USE_BEDROCK, undefined);
+  assert.equal(process.env.CLAUDE_CODE_USE_BEDROCK, "1", "the parent environment is not changed");
+  delete process.env.CLAUDE_CODE_USE_BEDROCK;
   assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, "16384");
   assert.equal(env.ANTHROPIC_API_KEY, undefined);
 });

@@ -8,3 +8,4 @@ target/
 test-results/
 playwright-report/
 apps/desktop/src-tauri/gen/
+__pycache__/
