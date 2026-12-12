@@ -84,6 +84,11 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
         assert.ok(boxes.every((b) => JSON.stringify(b) === JSON.stringify(boxes[0])), JSON.stringify(boxes));
       }
       await shot(page, `${width}-1-inicio`);
+      await page.getByRole("button", { name: "Configurar en otra app" }).click();
+      assert.equal(await page.locator("#early-access-view").isVisible(), false);
+      assert.match(await page.locator("#apps-session-status").innerText(), /Activa tu acceso/);
+      assert.ok(await page.getByRole("button", { name: "Copiar API Key" }).isDisabled());
+      await page.getByRole("button", { name: "Volver a acceso anticipado" }).click();
 
       const code = newVoucherCode();
       await f.store.createVouchers({ codes: [code.normalized], campaign: "linkedin-test", amount: 20_000_000n, maxRedemptions: 1,
@@ -95,6 +100,68 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       assert.match(await page.locator('[data-card="voucher"] .redeemed-label').innerText(), /Redimido[\s\S]*vence en 2[34] h/);
       await page.waitForTimeout(400);
       await shot(page, `${width}-2-voucher-redimido`);
+
+      // CLI setup uses the actual voucher key, the gateway origin and the live catalog.
+      await page.getByRole("button", { name: "Configurar en otra app" }).click();
+      const sessionKey = await page.evaluate(() => localStorage.getItem("rfl.k"));
+      assert.ok(sessionKey);
+      const eye = page.locator("#apps-key-toggle");
+      await page.getByRole("button", { name: "Mostrar API Key" }).waitFor();
+      const panel = page.getByRole("tabpanel");
+      const model = await fetch(f.url + "/v1/models").then(async (response) => (await response.json()).data[0].id as string);
+      await page.getByText(`clabe402/${model}`, { exact: false }).waitFor();
+      assert.equal((await panel.innerText()).includes(sessionKey), false);
+      assert.match(await page.locator("#apps-setup-code").innerText(), /"providers"[\s\S]*"baseURL": "https:\/\/clabe402\.example\/v1"/);
+      await eye.click();
+      assert.equal((await panel.innerText()).includes(sessionKey), true);
+      await page.getByRole("tab", { name: "OpenCode" }).focus();
+      await page.keyboard.press("ArrowRight");
+      assert.equal(await page.getByRole("tab", { name: "Claude Code" }).getAttribute("aria-selected"), "true");
+      assert.match(await page.locator("#apps-setup-code").innerText(), /ANTHROPIC_BASE_URL='https:\/\/clabe402\.example'/);
+      assert.equal((await panel.innerText()).includes(sessionKey), true);
+      await eye.click();
+      assert.equal((await panel.innerText()).includes(sessionKey), false);
+
+      const header = await panel.locator(".apps-terminal-bar").boundingBox();
+      assert.ok(header);
+      if (width < 640) {
+        const cdp = await context.newCDPSession(page);
+        const y = header.y + header.height / 2;
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 210, y }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 100, y }] });
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await cdp.detach();
+      } else {
+        await page.getByRole("button", { name: "Siguiente app" }).click();
+      }
+      assert.equal(await page.getByRole("tab", { name: "Codex" }).getAttribute("aria-selected"), "true");
+      assert.match(await page.locator("#apps-setup-code").innerText(), /wire_api = "responses"/);
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await panel.locator('[data-copy="run"]').click();
+      await page.getByText("Configuración copiada.", { exact: true }).waitFor();
+      const copied = await page.evaluate(() => navigator.clipboard.readText());
+      assert.ok(copied.includes(sessionKey) && copied.endsWith("codex -p clabe402"), "copies the authenticated launch command");
+      assert.equal((await panel.innerText()).includes(sessionKey), false);
+      await panel.getByText("Volver a la normalidad").click();
+      assert.ok(await panel.getByText("codex", { exact: true }).last().isVisible());
+
+      await page.getByRole("button", { name: "Siguiente app" }).click();
+      assert.equal(await page.getByRole("tab", { name: "Grok Build" }).getAttribute("aria-selected"), "true");
+      const grokSetup = await page.locator("#apps-setup-code").innerText();
+      assert.ok(grokSetup.includes(`model = "${model}"`));
+      assert.match(grokSetup, /\[model\.clabe402\][\s\S]*base_url = "https:\/\/clabe402\.example\/v1"[\s\S]*api_backend = "chat_completions"/);
+      await eye.click();
+      const grokRun = await page.locator("#apps-run-code").innerText();
+      assert.ok(grokRun.includes(sessionKey) && grokRun.endsWith("grok --model clabe402"));
+      await panel.getByText("Volver a la normalidad").click();
+      assert.equal(await page.locator("#apps-reset-code").innerText(), "grok");
+      await page.getByRole("button", { name: "Siguiente app" }).click();
+      assert.equal(await page.getByRole("tab", { name: "OpenCode" }).getAttribute("aria-selected"), "true");
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
+      await page.getByRole("button", { name: "Volver a acceso anticipado" }).click();
+      assert.equal(await panel.isVisible(), false);
+      assert.ok(await page.locator('[data-card="voucher"].is-redeemed').isVisible());
       await context.close();
 
       // 2. QR CoDi de $0.01: QR real, pago por webhook, bono de $20 y Redimido.
