@@ -146,6 +146,7 @@ jobs:
           CLI_NPX_ENABLED: ${{ vars.CLI_NPX_ENABLED }}
           # Chat web: modelos que muestra (ids públicos, p. ej. gemma-4-26b) y el predeterminado. Vacío = todo el catálogo.
           CHAT_VISIBLE_MODELS: ${{ vars.CHAT_VISIBLE_MODELS }}
+          UPSTREAM_EXTRA_TIMEOUT_MS: ${{ vars.UPSTREAM_EXTRA_TIMEOUT_MS || '600000' }}
           CHAT_DEFAULT_MODEL: ${{ vars.CHAT_DEFAULT_MODEL }}
         run: |
           set -o pipefail

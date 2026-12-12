@@ -366,3 +366,16 @@ test("the chat build ships no secrets", async () => {
     assert.doesNotMatch(code, /sk-refill-[\w-]{43}|PEY_API_KEY|whsec_|UPSTREAM_LLM_API_KEY/, file);
   }
 });
+
+test("an on-demand model's cold start fits: its timeout, and a hold that outlives it so the answer is still billed", async () => {
+  const { randomUUID } = await import("node:crypto");
+  const { api_key: key } = await trialKey();
+  const id = (await env.store.authenticate(key))!;
+  const hold = randomUUID();
+  assert.equal(await env.store.reserve(hold, id, 1_000n), null);
+  const { rows: [row] } = await env.store.pool.query<{ seconds: number }>(
+    "SELECT extract(epoch FROM expires_at - now())::int AS seconds FROM reservations WHERE id = $1", [hold]);
+  // UPSTREAM_EXTRA_TIMEOUT_MS is capped at 900 s (15 min); the hold must still exist when such a request settles.
+  assert.ok(row!.seconds > 900, String(row!.seconds));
+  await env.store.release(hold, id);
+});

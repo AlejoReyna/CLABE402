@@ -545,8 +545,10 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       const balance = BigInt(row.balance_micros);
       await tx.execute(sql`DELETE FROM reservations WHERE account_id = ${account} AND expires_at <= now()`);
       if (balance - await outstanding(tx, account) < estimate) return balance;
+      // Outlives the longest upstream wait (UPSTREAM_EXTRA_TIMEOUT_MS, at most 15 min for an on-demand GPU's cold
+      // start): an expired hold would make settle() fail after the answer was already delivered.
       await tx.execute(sql`INSERT INTO reservations (id, account_id, amount_micros, expires_at)
-        VALUES (${id}, ${account}, ${estimate}, now() + interval '5 minutes')`);
+        VALUES (${id}, ${account}, ${estimate}, now() + interval '16 minutes')`);
       await event(tx, account, { type: "WORKING", request_id: id, model, reserved_mxn: money(estimate) });
       return null;
     });
