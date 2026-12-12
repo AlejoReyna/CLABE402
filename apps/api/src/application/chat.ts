@@ -93,6 +93,8 @@ export type LoopState = {
   webChargedCalls: number;
   /** Web tool executions attempted against the provider (counts toward the per-request cap). */
   webExecutedCalls: number;
+  /** Characters produced by completed tool rounds (tool args + results): G1 cancel estimate. */
+  producedChars: number;
   sources: ServerToolSource[];
   executions: Array<ServerToolExecution & { name: string }>;
   dedup: Map<string, ServerToolExecution>;
@@ -200,7 +202,7 @@ export class ResumableStreams {
 
 export function newLoopState(webMaxPerRequest: number, onToolStart?: LoopState["onToolStart"]): LoopState {
   return {
-    webChargedCalls: 0, webExecutedCalls: 0, sources: [], executions: [], dedup: new Map(),
+    webChargedCalls: 0, webExecutedCalls: 0, producedChars: 0, sources: [], executions: [], dedup: new Map(),
     webMaxPerRequest, onToolStart,
   };
 }
@@ -505,6 +507,7 @@ export class ChatGateway {
     } catch { /* the executor reports malformed arguments */ }
     loop.onToolStart?.({ name, query, url, domain: url ? safeDomain(url) : undefined });
     const execution = await executeServerToolDetailed(this.webSearch, name, rawArguments);
+    loop.producedChars += execution.text.length + rawArguments.length;
     if (execution.charged) loop.webChargedCalls++;
     loop.dedup.set(key, execution);
     loop.executions.push({ ...execution, name });
@@ -632,6 +635,7 @@ export class ChatGateway {
               ? serverCalls.filter((c) => isFreeServerToolName(c.function.name)) : serverCalls;
             if (serverCalls.length && executable.length === serverCalls.length
               && serverCalls.length === calls.length && round < 3) {
+              state.producedChars += message?.content?.length ?? 0;
               const results: ChatRequest["messages"] = [];
               for (const call of executable) {
                 results.push({ role: "tool", tool_call_id: call.id, content: await this.executeOneTool(state, call.function.name, call.function.arguments) });
@@ -808,6 +812,7 @@ export class ChatGateway {
         ? serverCalls.filter((call) => isFreeServerToolName(call.function.name))
         : serverCalls;
       if (!serverCalls.length || executableCalls.length !== serverCalls.length || serverCalls.length !== calls.length || round === maxToolRounds) break;
+      state.producedChars += message?.content?.length ?? 0;
       const results: ChatRequest["messages"] = [];
       for (const call of executableCalls) {
         results.push({
@@ -886,14 +891,28 @@ export class ChatGateway {
     const cancelledFrame = () =>
       "data: " + JSON.stringify({ error: { message: "Respuesta detenida por el usuario.", type: "invalid_request_error", code: "cancelled", param: null } }) + "\n\n" +
       "data: [DONE]\n\n";
-    // Exactly one billing decision (F2): the flag flips synchronously before any await, so a
+    // Exactly one billing decision (F2/G1): the flag flips synchronously before any await, so a
     // cancel racing the normal settlement can never double-charge or strand the reservation.
-    const finalizeOnce = async (usage?: Usage, settleModel?: Model) => {
+    // A cancel charges what was already produced — the provider usage if it arrived before the
+    // cancel was processed, otherwise the same streamed-chars estimate the plain route uses on
+    // abort (settleStreamUsage) — and only releases when nothing was produced at all.
+    let streamedChars = 0;
+    let usageBeforeCancel = false;
+    const finalizeOnce = async (usage?: Usage, settleModel?: Model, done = true) => {
       if (record.finalized) return;
       record.finalized = true;
-      if (record.cancelled) await release();
-      else if (usage) await settle(usage, settleModel);
-      else await release();
+      const producedChars = streamedChars + loop.producedChars;
+      const delivered = !!usage || producedChars > 0 || loop.webExecutedCalls > 0;
+      const effectiveUsage = usage && (!record.cancelled || usageBeforeCancel) ? usage : undefined;
+      await settleStreamUsage({
+        usage: effectiveUsage,
+        deliveredOutput: delivered,
+        done,
+        promptBudget,
+        streamedChars: producedChars,
+        settle: (u) => settle(u, settleModel),
+        release,
+      });
     };
     let started = false;
     let ping: ReturnType<typeof setInterval> | undefined;
@@ -928,7 +947,6 @@ export class ChatGateway {
             // until after settlement, then sources, usage and [DONE].
             let usage: Usage | undefined;
             let usageFrame: string | undefined;
-            let streamedChars = 0;
             let sawError = false;
             for await (const frame of readSse(response.body!)) {
               if (frame.data === "[DONE]") break;
@@ -943,6 +961,7 @@ export class ChatGateway {
                 const parsedUsage = usageSchema.safeParse(parsed.usage);
                 if (parsedUsage.success) {
                   usage = parsedUsage.data;
+                  if (!record.cancelled) usageBeforeCancel = true;
                   if (Array.isArray(parsed.choices) && parsed.choices.length === 0) {
                     usageFrame = frame.data; // held until settlement commits
                     continue;
@@ -958,19 +977,9 @@ export class ChatGateway {
               }
               send("data: " + frame.data + "\n\n");
             }
-            if (record.cancelled) {
-              // Stopped by the user (F2): never settle the full usage the provider reported.
-              await finalizeOnce();
-              send(cancelledFrame());
-              return;
-            }
-            let settleUsage = usage;
-            if (!settleUsage && streamedChars > 0) {
-              const prompt_tokens = Math.max(1, Math.ceil(promptBudget / 2));
-              const completion_tokens = Math.max(1, Math.ceil(streamedChars / 3));
-              settleUsage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
-            }
-            await finalizeOnce(settleUsage ?? undefined, resolved.model);
+            // G1: a cancel here still charges what was produced (real usage only if it arrived
+            // before the cancel was processed; otherwise the shared streamed-chars estimate).
+            await finalizeOnce(usage, resolved.model);
             if (record.cancelled) { send(cancelledFrame()); return; }
             if (sawError) return; // the error frame already went out with its F1 code
             send("data: " + JSON.stringify({
@@ -979,7 +988,7 @@ export class ChatGateway {
             if (usageFrame) send("data: " + usageFrame + "\n\n");
             send("data: [DONE]\n\n");
           } catch (error) {
-            await finalizeOnce().catch(() => undefined);
+            await finalizeOnce(undefined, undefined, false).catch(() => undefined);
             send(record.cancelled
               ? cancelledFrame()
               : this.failureFrame(this.failureForError(model, options, error)));
