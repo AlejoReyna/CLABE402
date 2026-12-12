@@ -96,6 +96,7 @@ const models = catalog(settings.fx, settings.markup, {
       inputUsd: settings.UPSTREAM_SECONDARY_INPUT_USD,
       outputUsd: settings.UPSTREAM_SECONDARY_OUTPUT_USD,
       ...(settings.UPSTREAM_SECONDARY_LABEL ? { label: settings.UPSTREAM_SECONDARY_LABEL } : {}),
+      serverTools: settings.UPSTREAM_SECONDARY_SERVER_TOOLS,
       ...(secondaryOwn ? {
         runtime: {
           hosting: "managed" as const,
@@ -116,6 +117,7 @@ const models = catalog(settings.fx, settings.markup, {
     outputUsd: extra.outputUsd,
     ...(extra.label ? { label: extra.label } : {}),
     ...(extra.maxContext ? { maxContext: extra.maxContext } : {}),
+    serverTools: extra.serverTools,
     runtime: {
       hosting: "dedicated" as const,
       provider: extra.provider ?? "Google Cloud Run",

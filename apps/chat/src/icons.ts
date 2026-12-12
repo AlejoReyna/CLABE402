@@ -29,6 +29,7 @@ import panelRightClose from "lucide/icons/panel-right-close.svg?raw";
 import panelRightOpen from "lucide/icons/panel-right-open.svg?raw";
 import scale from "lucide/icons/scale.svg?raw";
 import imagePlus from "lucide/icons/image-plus.svg?raw";
+import globe from "lucide/icons/globe.svg?raw";
 
-export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone, zap, copy, check, fileText, webhook, panelRight, panelLeftClose, panelLeftOpen, panelRightClose, panelRightOpen, scale, imagePlus };
+export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone, zap, copy, check, fileText, webhook, panelRight, panelLeftClose, panelLeftOpen, panelRightClose, panelRightOpen, scale, imagePlus, globe };
 export type IconName = keyof typeof icons;

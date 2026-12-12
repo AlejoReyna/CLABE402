@@ -165,6 +165,17 @@ export function usageFromSse(text: string): Usage | undefined {
   return usage;
 }
 
+/** Text of the last user message (string content or text parts), for gateway prefetch. */
+export function lastUserText(input: ChatRequest): string {
+  const message = [...input.messages].reverse().find((m) => m.role === "user");
+  if (!message) return "";
+  if (typeof message.content === "string") return message.content.trim();
+  if (Array.isArray(message.content)) {
+    return message.content.map((p) => ("text" in p ? p.text : "")).filter(Boolean).join("\n").trim();
+  }
+  return "";
+}
+
 export function safeDomain(url: string): string | undefined {
   try {
     return new URL(url).hostname;
@@ -314,7 +325,7 @@ export class ChatGateway {
    * equivalent). Web tools additionally need Tavily configured; free tools (current_time,
    * calculate) run locally either way.
    */
-  private wantsServerTools(input: ChatRequest): boolean {
+  private wantsServerTools(input: ChatRequest, model?: Model): boolean {
     const names = (input.tools ?? []).map((tool) => tool.function.name).filter(isServerToolName);
     if (!names.length || input.tool_choice === "none") return false;
     if (input.tool_choice && typeof input.tool_choice === "object"
@@ -322,10 +333,13 @@ export class ChatGateway {
     // Free tools always loop (they run locally); web tools loop when Tavily is configured.
     // With both declared and no Tavily, the model still gets calculated answers and an honest
     // "web unavailable" tool result for searches instead of promises it cannot keep.
-    return names.some(isFreeServerToolName) || this.wantsWebTools(input);
+    // Models with server_tools "off" never loop for web tools (free tools still run).
+    if (model?.serverTools === "off") return names.some(isFreeServerToolName);
+    return names.some(isFreeServerToolName) || this.wantsWebTools(input, model);
   }
 
-  private wantsWebTools(input: ChatRequest): boolean {
+  private wantsWebTools(input: ChatRequest, model?: Model): boolean {
+    if (model?.serverTools === "off") return false;
     if (!this.webSearch || this.webSearch.enabled === false || this.runtime.searchEnabled === false) return false;
     const names = (input.tools ?? []).map((tool) => tool.function.name).filter(isWebToolName);
     if (!names.length || input.tool_choice === "none") return false;
@@ -404,17 +418,44 @@ export class ChatGateway {
     }
   }
 
+  /** Gateway prefetch (T7): chat toggle on + a prefetch model + Tavily configured. */
+  private prefetchActive(model: Model, input: ChatRequest, options: ChatOptions): boolean {
+    return model.serverTools === "prefetch"
+      && (options.clabe402Web ?? input.clabe402_web) === true
+      && Boolean(this.webSearch && this.webSearch.enabled !== false && this.runtime.searchEnabled !== false);
+  }
+
   private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal,
     loop?: LoopState, options: ChatOptions = {}): Promise<Response> {
-    const searchEnabled = this.webSearch && this.webSearch.enabled !== false
+    // clabe402_web is our chat's toggle: consumed here, stripped before the upstream.
+    const { clabe402_web: _webFlag, ...withoutFlag } = input;
+    const searchEnabled = this.webSearch && this.webSearch.enabled !== false && model.serverTools !== "off"
       ? this.runtime.searchEnabled ?? true : false;
-    const contextual = withRuntimeContext(input, model, { ...this.runtime, ...model.runtime, searchEnabled });
-    if (!this.wantsServerTools(contextual)) {
+    let contextual = withRuntimeContext(withoutFlag, model, { ...this.runtime, ...model.runtime, searchEnabled });
+    if (model.serverTools === "off" && contextual.tools?.some((t) => isWebToolName(t.function.name))) {
+      const tools = contextual.tools.filter((t) => !isWebToolName(t.function.name));
+      contextual = { ...contextual, ...(tools.length ? { tools } : { tools: undefined }) };
+    }
+    const prefetch = this.prefetchActive(model, input, options);
+    if (!this.wantsServerTools(contextual, model) && !prefetch) {
       return this.completeWithRetry(contextual, model.upstream, maxTokens, signal);
     }
     const state = loop ?? newLoopState(this.effectiveWebMax(options));
     const maxToolRounds = 3;
     let current: ChatRequest = { ...contextual, stream: false, stream_options: undefined };
+    if (prefetch) {
+      const query = lastUserText(contextual);
+      if (query) {
+        const results = await this.executeOneTool(state, "web_search", JSON.stringify({ query }));
+        const prefetchMessage: ChatRequest["messages"][number] = {
+          role: "system",
+          content: "Resultados de búsqueda web obtenidos por el gateway antes de responder:\n" + results +
+            "\nSi usas estos datos, cita las URLs de las fuentes.",
+        };
+        const insertAt = current.messages[0]?.role === "system" ? 1 : 0;
+        current = { ...current, messages: [...current.messages.slice(0, insertAt), prefetchMessage, ...current.messages.slice(insertAt)] };
+      }
+    }
     let usage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
     let final: Record<string, unknown> = {};
     for (let round = 0; round <= maxToolRounds; round++) {
@@ -434,9 +475,13 @@ export class ChatGateway {
       const message = parsed.success ? parsed.data.message : undefined;
       const calls = message?.tool_calls ?? [];
       const serverCalls = calls.filter((call) => isServerToolName(call.function.name));
-      if (!serverCalls.length || serverCalls.length !== calls.length || round === maxToolRounds) break;
+      // server_tools "off": web calls are not executed here — they pass through untouched.
+      const executableCalls = model.serverTools === "off"
+        ? serverCalls.filter((call) => isFreeServerToolName(call.function.name))
+        : serverCalls;
+      if (!serverCalls.length || executableCalls.length !== serverCalls.length || serverCalls.length !== calls.length || round === maxToolRounds) break;
       const results: ChatRequest["messages"] = [];
-      for (const call of serverCalls) {
+      for (const call of executableCalls) {
         results.push({
           role: "tool", tool_call_id: call.id,
           content: await this.executeOneTool(state, call.function.name, call.function.arguments),
@@ -592,7 +637,8 @@ export class ChatGateway {
     const webUnitMxn = webToolUnitMxn(this.harness.webToolPriceUsdMicros ?? 8_000n, this.exchange, this.markup);
     // Worst case for web tools: every allowed execution actually hits Tavily. Cache hits and
     // duplicates are not charged at settle, but the reservation must cover the cap up front.
-    const webReserve = this.wantsWebTools(input) ? BigInt(this.effectiveWebMax(options)) * webUnitMxn : 0n;
+    const webReserve = this.wantsWebTools(input, model) || this.prefetchActive(model, input, options)
+      ? BigInt(this.effectiveWebMax(options)) * webUnitMxn : 0n;
     const required = (predicted > this.minReservation ? predicted : this.minReservation) + webReserve;
     const balance = await this.ledger.reserve(id, account, required, model.public.id);
     if (balance !== null) {
@@ -623,7 +669,8 @@ export class ChatGateway {
     // Live progress (T5): only our chat asks for it (X-Clabe402-Events: 1) on plain chat
     // completions with the server tool loop. The SSE opens now; tool_start frames, pings and
     // the sources frame are emitted while the loop runs, then the normal frames follow.
-    if (options.clabe402Events && options.liveEligible && input.stream && this.wantsServerTools(input)) {
+    if (options.clabe402Events && options.liveEligible && input.stream
+      && (this.wantsServerTools(input, model) || this.prefetchActive(model, input, options))) {
       return this.liveStream(model, input, maxTokens, signal, loop, options, settle, release, upstreamAbort, imageParts);
     }
     // Native web_search short-circuit (T6): Claude Code asks for a search directly, no model call.

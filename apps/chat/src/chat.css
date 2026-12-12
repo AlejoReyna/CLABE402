@@ -858,6 +858,11 @@ button.model-pill:hover { border-color: rgba(255, 255, 255, 0.14); background: v
 .context-meter { color: var(--text-secondary); font-size: .72rem; white-space: nowrap; }
 .context-meter[data-warn="true"] { color: var(--rose); font-weight: 600; }
 
+/* ─── Web toggle (T7) ─────────────────────────────────────────────────────── */
+.composer-web { color: var(--text-muted); flex: none; }
+.composer-web[aria-pressed="true"] { color: var(--platinum); background: var(--bg-inner); border-color: var(--border-strong); }
+.composer-web:disabled { opacity: .35; cursor: default; }
+
 /* ─── Privacy page ────────────────────────────────────────────────────────── */
 body.doc-page { overflow: auto; background: var(--bg-page); }
 .doc { max-width: 42rem; margin: 0 auto; padding: 2.5rem 1.2rem 4rem; display: grid; gap: .9rem; line-height: 1.6; }

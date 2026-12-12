@@ -13,6 +13,8 @@ export type Model = {
   servedOn?: string; textOnly?: boolean;
   /** /v1/models context_length when the model exposes it (drives the context meter). */
   contextLength?: number;
+  /** /v1/models server_tools: how this model reaches the web (default loop). */
+  serverTools?: "loop" | "prefetch" | "off";
 };
 export type ApiError = Error & { status: number; code?: string };
 
@@ -139,6 +141,7 @@ export function models(): Promise<Model[]> {
       output: Number(m.pricing_mxn_per_million?.output ?? 0),
       maxOutput: Number(m.max_output_tokens ?? 2048),
       ...(typeof m.context_length === "number" && m.context_length > 0 ? { contextLength: m.context_length } : {}),
+      ...(m.server_tools === "prefetch" || m.server_tools === "off" ? { serverTools: m.server_tools } : {}),
     } satisfies Model));
   })().catch((error) => {
     modelCache = undefined;
@@ -247,13 +250,21 @@ export async function threadTitle(model: Model, firstPrompt: string): Promise<st
 }
 
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
-  signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void): Promise<StreamResult> {
+  signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void,
+  options: { webOn?: boolean } = {}): Promise<StreamResult> {
+  const mode = model.serverTools ?? "loop";
+  const webOn = options.webOn ?? true;
+  const isWebTool = (name: string) => name === "web_search" || name === "web_fetch";
   const response = await fetch(endpoint("/v1/chat/completions"), {
     method: "POST",
     headers: { ...authHeaders(true), "X-Clabe402-Events": "1" },
     body: JSON.stringify({
       model: model.id, messages, stream: true, stream_options: { include_usage: true },
-      tools: SERVER_TOOLS, tool_choice: "auto",
+      // loop: toggle on declares the web tools. prefetch: toggle on sends clabe402_web instead.
+      // off (or toggle off): only the free local tools are declared.
+      tools: SERVER_TOOLS.filter((tool) => !isWebTool(tool.function.name) || (webOn && mode === "loop")),
+      tool_choice: "auto",
+      ...(webOn && mode === "prefetch" ? { clabe402_web: true } : {}),
       max_tokens: Math.min(maxTokens, model.maxOutput),
     }),
     signal, referrerPolicy: "no-referrer", credentials: "omit",

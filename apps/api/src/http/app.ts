@@ -599,6 +599,7 @@ export function createApp({
       sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
       clabe402Events: c.req.header("X-Clabe402-Events") === "1", liveEligible: true,
+      clabe402Web: input.data.clabe402_web === true,
     })));
   });
 

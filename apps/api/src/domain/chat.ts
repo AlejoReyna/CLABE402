@@ -66,6 +66,8 @@ const chatFields = z.object({
   user: z.string().max(128).optional(),
   // Sent by coding agents (Kimi Code, Codex-style clients) as a cache hint. Accepted and not forwarded.
   prompt_cache_key: z.string().max(256).optional(),
+  // Our chat's "Buscar en la web" toggle for prefetch models (T7). Consumed by the gateway, never forwarded.
+  clabe402_web: z.boolean().optional(),
 });
 
 export function createChatInput(maxCompletionTokens = defaultMaxCompletionTokens) {

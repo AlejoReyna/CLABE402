@@ -17,6 +17,8 @@ const extraModelSchema = z.object({
   inputUsd: decimalSetting.default("0.40"),
   outputUsd: decimalSetting.default("1.20"),
   vision: z.boolean().default(false),
+  /** Web access mode for this extra model: "loop" (tool loop), "prefetch" (gateway search first) or "off". */
+  serverTools: z.enum(["loop", "prefetch", "off"]).default("loop"),
   /** Context the vLLM was started with (--max-model-len). Longer requests go to the primary model. */
   maxContext: z.number().int().min(1024).max(10_000_000).optional(),
   provider: z.string().trim().min(1).max(60).optional(),
@@ -47,6 +49,7 @@ const schema = z.object({
     https.optional()),
   UPSTREAM_SECONDARY_API_KEY: optionalString,
   UPSTREAM_SECONDARY_LABEL: optionalString,
+  UPSTREAM_SECONDARY_SERVER_TOOLS: z.enum(["loop", "prefetch", "off"]).default("loop"),
   // Where the secondary runs, for its identity block. Defaults to "Amazon Bedrock" for a bedrock host.
   UPSTREAM_SECONDARY_PROVIDER: optionalString,
   UPSTREAM_SECONDARY_REGION: optionalString,
