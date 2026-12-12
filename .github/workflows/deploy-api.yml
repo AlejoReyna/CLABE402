@@ -142,6 +142,8 @@ jobs:
           TRIAL_MAX_COMPLETION_TOKENS: ${{ vars.TRIAL_MAX_COMPLETION_TOKENS }}
           TRIAL_WAKES_GPU: ${{ vars.TRIAL_WAKES_GPU }}
           VOUCHER_MAX_PER_IP_DAY: ${{ vars.VOUCHER_MAX_PER_IP_DAY }}
+          # Muestra `npx clabe402 <app>` en "Configurar en otra app" (paquete ya publicado en npm).
+          CLI_NPX_ENABLED: ${{ vars.CLI_NPX_ENABLED }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log
