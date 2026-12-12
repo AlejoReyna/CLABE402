@@ -582,10 +582,10 @@ export class ChatGateway {
   }
 
   /**
-   * Streaming tool loop (F3, option a): every round is requested with `stream: true`. Rounds
-   * that emit server tool calls are buffered and executed without reaching the client; the
-   * first round that produces content (or client tool calls) is forwarded chunk by chunk, so
-   * text shows live instead of arriving synthesized at the end. Usage is aggregated across
+   * Streaming tool loop (F3/G2): every round is requested with `stream: true`. Content streams
+   * live (including a preamble before tool calls), while tool-call deltas are deferred until
+   * the round ends: a round asking only for server tools is executed here and its deltas never
+   * reach the client; a final or mixed round replays them untouched. Usage is aggregated across
    * rounds and emitted as one final usage frame, so settlement stays exactly-once. The first
    * response is awaited before the stream opens: a failure there still surfaces as the plain
    * HTTP error (warmingUp/402/…) or, in live mode, the shared F1 error frame.
@@ -667,15 +667,17 @@ export class ChatGateway {
             return;
           }
 
+          // G2 option (a): preamble text streams live, but tool-call deltas are deferred until
+          // the round ends. A round asking only for server tools is then executed here and its
+          // tool deltas never reach the client; a final/mixed round replays them untouched.
           let content = "";
           const toolMap = new Map<number, { id: string; name: string; arguments: string }>();
-          let buffered: string[] = [];
-          let flushing = false;
-          const flush = () => {
-            if (flushing) return;
-            flushing = true;
-            for (const data of buffered) sendFrame(data);
-            buffered = [];
+          let preBuffer: string[] = [];
+          let toolFrames: string[] = [];
+          let contentSent = false;
+          const sendPreBuffer = () => {
+            for (const data of preBuffer) sendFrame(data);
+            preBuffer = [];
           };
           for await (const frame of readSse(response.body!)) {
             signal?.throwIfAborted();
@@ -687,17 +689,15 @@ export class ChatGateway {
               const { usage: _held, ...rest } = chunk as Record<string, unknown>;
               forwardData = JSON.stringify(rest);
             }
-            let sawServer = false;
-            let sawClient = false;
             let hasContent = false;
-            let finished = false;
+            let hasToolDelta = false;
             for (const choice of chunk.choices) {
-              if ((choice as { finish_reason?: string | null }).finish_reason) finished = true;
               const parsed = streamChoice.safeParse(choice);
               if (!parsed.success) continue;
               const { delta } = parsed.data;
               if (delta.content) { content += delta.content; hasContent = true; }
               for (const tc of delta.tool_calls ?? []) {
+                hasToolDelta = true;
                 const index = tc.index ?? 0;
                 let entry = toolMap.get(index);
                 if (!entry) {
@@ -706,16 +706,31 @@ export class ChatGateway {
                 }
                 if (tc.function?.name) entry.name += tc.function.name;
                 if (tc.function?.arguments) entry.arguments += tc.function.arguments;
-                if (isServerToolName(entry.name)) sawServer = true;
-                else if (entry.name) sawClient = true;
               }
             }
-            if (!flushing) {
-              if (sawServer && !sawClient) { /* tool round: keep buffering */ }
-              else if (hasContent || sawClient || (finished && toolMap.size === 0)) flush();
+            if (hasContent && hasToolDelta) {
+              const raw = JSON.parse(forwardData) as { choices?: Array<Record<string, unknown>> };
+              const contentVariant = { ...raw, choices: (raw.choices ?? []).map((c) => {
+                const d = (c.delta ?? {}) as Record<string, unknown>;
+                return { ...c, delta: { ...(d.role ? { role: d.role } : {}), ...(d.content ? { content: d.content } : {}) } };
+              }) };
+              const toolVariant = { ...raw, choices: (raw.choices ?? []).map((c) => {
+                const d = (c.delta ?? {}) as Record<string, unknown>;
+                return { ...c, delta: { tool_calls: d.tool_calls } };
+              }) };
+              if (!contentSent) { sendPreBuffer(); contentSent = true; }
+              sendFrame(JSON.stringify(contentVariant));
+              toolFrames.push(JSON.stringify(toolVariant));
+            } else if (hasContent) {
+              if (!contentSent) { sendPreBuffer(); contentSent = true; }
+              sendFrame(forwardData);
+            } else if (hasToolDelta) {
+              toolFrames.push(forwardData);
+            } else if (contentSent) {
+              sendFrame(forwardData);
+            } else {
+              preBuffer.push(forwardData);
             }
-            if (flushing) sendFrame(forwardData);
-            else buffered.push(forwardData);
           }
           const calls = [...toolMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({
             id: v.id, type: "function" as const, function: { name: v.name, arguments: v.arguments },
@@ -723,7 +738,7 @@ export class ChatGateway {
           const serverCalls = calls.filter((c) => isServerToolName(c.function.name));
           const executable = model.serverTools === "off"
             ? serverCalls.filter((c) => isFreeServerToolName(c.function.name)) : serverCalls;
-          if (!flushing && serverCalls.length && executable.length === serverCalls.length
+          if (serverCalls.length && executable.length === serverCalls.length
             && serverCalls.length === calls.length && round < 3) {
             const results: ChatRequest["messages"] = [];
             for (const call of executable) {
@@ -746,7 +761,10 @@ export class ChatGateway {
             await process(next, round + 1);
             return;
           }
-          flush(); // max-round tool calls / mixed passthrough: replay what was buffered
+          // Final or passthrough round (client tools / mixed / max round): replay the deferred
+          // frames untouched, preserving the non-streaming route's behaviour for client calls.
+          if (!contentSent) sendPreBuffer();
+          for (const data of toolFrames) sendFrame(data);
           sendUsageAndDone();
         };
         void (async () => {
