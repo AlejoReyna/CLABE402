@@ -27,6 +27,14 @@ const apps = [
     provider: "OpenAI",
     reset: "Sal de Codex y vuelve a abrirlo con el comando de abajo. Al omitir -p clabe402, Codex carga tu config.toml habitual. Usa codex login si te pide iniciar sesión con OpenAI. Puedes borrar clabe402.config.toml si ya no usarás el perfil.",
   },
+  {
+    id: "grok", name: "grok", file: "~/.grok/config.toml", format: "CLI / Chat Completions",
+    title: "Agrega el modelo de Clabe402",
+    note: "Agrega este bloque al archivo de Grok Build. Si definiste $GROK_HOME, usa el config.toml de ese directorio. Conserva tus demás ajustes.",
+    prompt: "grok ❯ ",
+    provider: "SpaceXAI",
+    reset: "Sal de la sesión y abre Grok sin --model clabe402 para usar tu modelo habitual. Puedes quitar el bloque [model.clabe402] para retirarlo del selector. Usa grok login si te pide iniciar sesión.",
+  },
 ] as const;
 
 const mask = "••••••••••••";
@@ -81,6 +89,7 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
     get("apps-reset-provider").textContent = app.provider;
     get("apps-reset-note").textContent = app.reset;
     get("apps-endpoint").textContent = origin + (app.id === "claude" ? "" : "/v1");
+    get("apps-tab-pill").style.setProperty("--active-tab", String(selected));
     tabs.forEach((tab, index) => {
       const active = index === selected;
       tab.tabIndex = active ? 0 : -1;

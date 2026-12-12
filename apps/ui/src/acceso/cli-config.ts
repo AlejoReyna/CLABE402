@@ -58,5 +58,18 @@ stream_idle_timeout_ms = 600000`,
       run: `CLABE402_API_KEY=${shellQuote(key)} codex -p clabe402`,
       reset: "codex",
     },
+    {
+      setup: `[model.clabe402]
+name = "Clabe402"
+model = ${JSON.stringify(model)}
+base_url = ${JSON.stringify(base)}
+env_key = "CLABE402_API_KEY"
+api_backend = "chat_completions"
+context_window = ${context}
+max_completion_tokens = ${output}
+max_request_bytes = 3145728`,
+      run: `CLABE402_API_KEY=${shellQuote(key)} grok --model clabe402`,
+      reset: "grok",
+    },
   ];
 }
