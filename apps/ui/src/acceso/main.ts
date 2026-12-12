@@ -1,5 +1,6 @@
 import "./acceso.css";
 import QRCode from "qrcode";
+import { mountAppsView } from "./apps-view";
 import { startLogoDots } from "./logo-dots";
 
 /**
@@ -38,15 +39,19 @@ const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (ch) => `&#${ch.
 const pesos = (value: string | number) => "$" + Number(value).toFixed(2);
 
 // ---------- llave del navegador ----------
+let sessionKey: string | undefined;
 function storedKey() {
-  try { return localStorage.getItem(KEY) ?? localStorage.getItem("refillmx-key") ?? undefined; } catch { return undefined; }
+  try { return sessionKey ?? localStorage.getItem(KEY) ?? localStorage.getItem("refillmx-key") ?? undefined; }
+  catch { return sessionKey; }
 }
 function saveKey(key: string, fromVoucher: boolean) {
   try {
     localStorage.setItem(KEY, key);
     localStorage.setItem("refillmx-key", key);
     if (fromVoucher) localStorage.setItem("rfl.voucher", key.slice(-12));
-  } catch { /* modo privado: la sesión sigue en la cookie si el sitio la usa */ }
+    sessionKey = undefined;
+  } catch { sessionKey = key; }
+  syncAppsSession();
 }
 
 async function api<T>(path: string, init: RequestInit & { key?: string } = {}): Promise<T> {
@@ -392,6 +397,7 @@ tabs.forEach((tab) => tab.addEventListener("click", () => selectTab(tab.dataset.
 addEventListener("resize", placeTabPill);
 selectTab("voucher", false);
 requestAnimationFrame(placeTabPill);
+const syncAppsSession = mountAppsView(storedKey, placeTabPill);
 
 // Voucher dentro de la tarjeta 1.
 async function redeemVoucher(code: string) {

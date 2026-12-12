@@ -19,9 +19,12 @@
           <canvas id="logo-dots" class="logo-dots shrink-0" width="80" height="64" aria-hidden="true"></canvas>
           <span id="scramble-logo" class="font-display text-[17px] font-semibold tracking-[0.04em] text-white select-none inline-flex items-center">CLABE<span class="font-digits text-[#c9c9cf]">402</span></span>
         </a>
+        <button id="apps-toggle" class="apps-action md-ripple" type="button" aria-controls="apps-view" aria-expanded="false">
+          <span aria-hidden="true">↗</span> <span data-toggle-label>Configurar en otra app</span>
+        </button>
       </header>
 
-      <main class="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-8 pb-16 flex flex-col justify-center">
+      <main id="early-access-view" class="flex-1 w-full max-w-6xl mx-auto px-5 sm:px-8 pt-8 pb-16 flex flex-col justify-center">
         <div class="max-w-2xl mb-10">
           <h1 class="reveal-item text-[30px] sm:text-[40px] font-medium tracking-[-0.03em] text-[#f4f4f5] leading-[1.12]" style="animation-delay: 0ms;">
             Bienvenido al acceso anticipado
@@ -101,6 +104,90 @@
           <span>Todos los métodos acreditan saldo en pesos mexicanos sin suscripción mensual.</span>
           <span class="font-digits">HTTP 402 · CoDi Banxico</span>
         </div>
+      </main>
+
+      <main id="apps-view" class="apps-view w-full max-w-6xl mx-auto px-5 sm:px-8" hidden aria-labelledby="apps-title">
+        <div class="apps-intro">
+          <div>
+            <h1 id="apps-title" tabindex="-1">Configurar en otra app</h1>
+            <p>Usa tu saldo de Clabe402 en tu CLI. Elige una app para copiar su configuración o volver a su proveedor habitual.</p>
+          </div>
+          <div class="apps-key" role="group" aria-label="Tu API Key">
+            <div class="apps-key-value">
+              <span>Tu API Key</span>
+              <code class="font-digits" id="apps-key-display">—</code>
+            </div>
+            <button id="apps-key-toggle" type="button" class="apps-action apps-icon" aria-label="Mostrar API Key" aria-pressed="false" disabled>
+              <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.5"/>
+                <path class="apps-eye-slash" d="M3 3l18 18"/>
+              </svg>
+            </button>
+            <button id="apps-key-copy" type="button" class="apps-action apps-copy md-ripple md-ripple-dark" aria-label="Copiar API Key" disabled>Copiar</button>
+          </div>
+        </div>
+
+        <p id="apps-session-status" class="apps-session-status" role="status"></p>
+        <div class="apps-nav">
+          <div id="apps-tabs" class="apps-tabs" role="tablist" aria-label="Elegir app">
+            <span id="apps-tab-pill" class="apps-tab-pill" aria-hidden="true"></span>
+            <button id="app-tab-opencode" type="button" role="tab" aria-controls="apps-terminal" aria-selected="true">OpenCode</button>
+            <button id="app-tab-claude" type="button" role="tab" aria-controls="apps-terminal" aria-selected="false" tabindex="-1">Claude Code</button>
+            <button id="app-tab-codex" type="button" role="tab" aria-controls="apps-terminal" aria-selected="false" tabindex="-1">Codex</button>
+          </div>
+          <div class="apps-arrows">
+            <button id="apps-prev" type="button" class="apps-action apps-icon" aria-label="App anterior">‹</button>
+            <button id="apps-next" type="button" class="apps-action apps-icon" aria-label="Siguiente app">›</button>
+          </div>
+        </div>
+
+        <div id="apps-swipe">
+          <article id="apps-terminal" role="tabpanel" aria-labelledby="app-tab-opencode" tabindex="0">
+            <header class="apps-terminal-bar font-digits">
+              <span class="apps-terminal-lights" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span id="apps-terminal-name"></span>
+              <span id="apps-terminal-file"></span>
+              <span id="apps-terminal-format"></span>
+            </header>
+            <div class="apps-console">
+              <div class="apps-prompt font-digits" aria-hidden="true"><span id="apps-prompt"></span><span class="apps-cursor"></span></div>
+              <section class="apps-step">
+                <div class="apps-step-title">
+                  <h2 id="apps-setup-title"></h2>
+                  <button type="button" class="apps-action apps-copy" data-copy="setup">Copiar</button>
+                </div>
+                <p id="apps-setup-note"></p>
+                <pre class="font-digits"><code id="apps-setup-code"></code></pre>
+              </section>
+              <section class="apps-step" id="apps-run">
+                <div class="apps-step-title">
+                  <h2>Abrir el CLI</h2>
+                  <button type="button" class="apps-action apps-copy" data-copy="run">Copiar</button>
+                </div>
+                <pre class="font-digits"><code id="apps-run-code"></code></pre>
+              </section>
+            </div>
+            <details class="apps-reset">
+              <summary>Volver a la normalidad <span id="apps-reset-provider"></span></summary>
+              <div>
+                <p id="apps-reset-note"></p>
+                <div class="apps-step-title">
+                  <pre class="font-digits"><code id="apps-reset-code"></code></pre>
+                  <button type="button" class="apps-action apps-copy" data-copy="reset">Copiar</button>
+                </div>
+              </div>
+            </details>
+          </article>
+        </div>
+        <footer class="apps-footer font-digits">
+          <div id="apps-dots" class="apps-dots" role="group" aria-label="Páginas del carrusel">
+            <button type="button" aria-label="Ver OpenCode"></button>
+            <button type="button" aria-label="Ver Claude Code"></button>
+            <button type="button" aria-label="Ver Codex"></button>
+          </div>
+          <div><span id="apps-endpoint-label">Base URL</span> <code id="apps-endpoint"></code></div>
+        </footer>
+        <div id="apps-toast" class="apps-toast" role="status"></div>
       </main>
     </div>
 
