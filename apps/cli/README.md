@@ -93,3 +93,7 @@ node apps/cli/dist/main.js --help
 ```
 
 El catálogo de modelos viene de `GET /v1/models`. Cada modelo puede traer `context_length`, `max_output_tokens`, `always_on`, `default` e `interfaces` (`chat_completions`, `responses`, `messages`); la CLI no tiene modelos escritos en el código. La vinculación usa `POST /v1/device/authorize`, `/v1/device/token` y `/v1/device/cancel` (ver `docs/cli-universal.md`).
+
+## Licencia
+
+Propietaria. Copyright (c) 2026 Alexis Reyna, todos los derechos reservados. Solo se permite instalarla y ejecutarla para conectarse a Clabe402. Ver `LICENSE`.
