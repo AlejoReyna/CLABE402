@@ -88,6 +88,11 @@ export interface GiftEmailNotifier {
   sendGiftCertificate(payload: GiftEmailPayload): Promise<boolean>;
 }
 
+/** Correo del código OTP de acceso al Admin Console (2FA). El código viaja solo aqui, nunca en la respuesta HTTP. */
+export interface AdminOtpNotifier {
+  sendAdminOtp(payload: { to: string; code: string; expiresMinutes: number }): Promise<boolean>;
+}
+
 export type GiftIssueResult =
   | { ok: true; senderHandle: string; balance: bigint; recipientHandle?: string }
   | { ok: false; reason: "insufficient_balance"; balance: bigint }

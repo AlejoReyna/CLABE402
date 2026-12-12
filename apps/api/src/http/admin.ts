@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { Hono } from "hono";
 import type { Context } from "hono";
@@ -11,12 +11,18 @@ import {
 import { decimal, money } from "../domain/money.js";
 import { newVoucherCode } from "../domain/voucher.js";
 import type { Charges } from "../application/charges.js";
+import type { AdminOtpNotifier } from "../ports/services.js";
 
 type AdminDeps = {
   store: PostgresStore;
   charges?: Charges;
   /** ADMIN_API_KEY (falls back to legacy ADMIN_TOKEN). Unset = all /v1/admin/* routes answer 404. */
   adminKey?: string;
+  /** ADMIN_2FA_EMAIL: bandeja fija del OTP. Con ella, la llave sola ya no autoriza datos (solo login). */
+  adminOtpEmail?: string;
+  /** Envia el codigo OTP por correo; sin el, /auth/request-code responde 503. */
+  adminOtpNotifier?: AdminOtpNotifier;
+  gpuStatus?: () => Promise<import("../domain/gpu-status.js").GpuStatus>;
   primaryModelId: string;
   allowTestCent: boolean;
   minChatReserveMxn: string;
@@ -32,35 +38,106 @@ const pagination = (c: Context) => {
 const idLike = z.string().trim().min(1).max(200);
 const chargeKinds = new Set(["SELF_TOPUP", "FUND_MY_TOKENS", "VOUCHER_FUND"]);
 const ledgerTypes = new Set(["TOPUP_CODI", "USAGE_LLM", "ADJUSTMENT", "ADMIN_ADJUST"]);
-const chargeStatuses = new Set(["CREATING", "PENDING", "PAID", "FAILED", "EXPIRED"]);
+const chargeStatuses = new Set(["OPEN", "CREATING", "PENDING", "PAID", "FAILED", "EXPIRED"]);
 
 function clientIp(c: Context) {
   const ip = c.req.header("X-Forwarded-For")?.split(",").map((value) => value.trim()).find((value) => isIP(value));
   return ip ? createHash("sha256").update(ip).digest("hex").slice(0, 16) : "unknown";
 }
 
+const OTP_TTL_MS = 10 * 60_000;
+const SESSION_TTL_MS = 12 * 3_600_000;
+const maskEmail = (email: string) => {
+  const [local, domain] = email.split("@");
+  return `${local?.[0] ?? ""}***@${domain ?? ""}`;
+};
+
 export function createAdminRouter(deps: AdminDeps) {
   const { store } = deps;
   const app = new Hono();
   // Timing-safe bearer check: hash both sides to fixed-length digests, then timingSafeEqual.
   const keyDigest = deps.adminKey ? createHash("sha256").update(deps.adminKey).digest() : undefined;
+  const bearerOf = (c: Context) => /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
   const isAdmin = (c: Context) => {
-    const given = /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
+    const given = bearerOf(c);
     return Boolean(keyDigest && given && timingSafeEqual(createHash("sha256").update(given).digest(), keyDigest));
   };
+  const sha256Hex = (value: string) => createHash("sha256").update(value).digest("hex");
+  // 2FA estricto cuando hay correo configurado: la llave sola nunca basta para datos.
+  // Sin correo (solo tests/dev sin env; config() lo impide en produccion) rige el modo legado.
+  const otpEnabled = Boolean(deps.adminOtpEmail);
+  const sessionHash = (token: string) => sha256Hex(deps.adminOtpEmail + ":" + token);
+  const matchesEmail = (email: string) => timingSafeEqual(
+    Buffer.from(sha256Hex(email.trim().toLowerCase())), Buffer.from(sha256Hex(deps.adminOtpEmail!.toLowerCase())));
+  const otpHashOf = (code: string) =>
+    createHmac("sha256", deps.adminKey!).update(`${deps.adminOtpEmail}:${code}`).digest("hex");
   app.use("*", async (c, next) => {
     if (!keyDigest) return apiError(404, "not_found", "No encontrado.");
     if (!await store.rate("admin:ip:" + clientIp(c), 600, 3600)) {
       return apiError(429, "rate_limit", "Demasiadas solicitudes. Intenta en un momento.");
     }
-    if (!isAdmin(c)) return apiError(401, "invalid_admin_key", "Clave de administración inválida.");
+    // El acceso requiere el correo autorizado y su código de un solo uso.
+    if (c.req.path.endsWith("/auth/request-code") || c.req.path.endsWith("/auth/verify-code")) {
+      c.header("Cache-Control", "no-store");
+      return next();
+    }
+    const token = bearerOf(c);
+    const authed = token ? (otpEnabled ? await store.adminSessionValid(sessionHash(token)) : isAdmin(c)) : false;
+    if (!authed) {
+      return apiError(401, otpEnabled ? "invalid_session" : "invalid_admin_key",
+        otpEnabled ? "Sesión inválida o expirada. Inicia sesión de nuevo." : "Clave de administración inválida.");
+    }
     c.header("Cache-Control", "no-store");
     await next();
   });
 
+  // ---- Acceso por correo: codigo OTP (10 min, un uso) -> sesion de 12 h ----
+  app.post("/auth/request-code", async (c) => {
+    if (!otpEnabled) return apiError(409, "2fa_not_configured", "El servidor no tiene el 2FA por correo configurado (ADMIN_2FA_EMAIL).");
+    if (!await store.rate("admin-otp:ip:" + clientIp(c), 5, 3600)) {
+      return apiError(429, "rate_limit", "Demasiados códigos pedidos. Intenta en un momento.");
+    }
+    const input = z.object({ email: z.string().trim().email().max(254) }).strict().safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_email", "Escribe tu correo.");
+    const response = { sent: true, email_masked: maskEmail(input.data.email), expires_in_minutes: OTP_TTL_MS / 60_000 };
+    if (!matchesEmail(input.data.email)) return c.json(response, 202);
+    if (!await store.rate("admin-otp:email", 3, 3600)) {
+      return apiError(429, "rate_limit", "Demasiados códigos pedidos a tu correo. Intenta en una hora.");
+    }
+    if (!deps.adminOtpNotifier) return apiError(503, "email_unavailable", "El correo del 2FA no está configurado en el servidor.");
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    await store.createAdminOtp(deps.adminOtpEmail!, otpHashOf(code), new Date(Date.now() + OTP_TTL_MS));
+    const sent = await deps.adminOtpNotifier.sendAdminOtp({ to: deps.adminOtpEmail!, code, expiresMinutes: OTP_TTL_MS / 60_000 });
+    if (!sent) return apiError(502, "email_unavailable", "No se pudo enviar el código por correo. Intenta de nuevo en un momento.");
+    return c.json(response, 202);
+  });
+
+  app.post("/auth/verify-code", async (c) => {
+    if (!otpEnabled) return apiError(409, "2fa_not_configured", "El servidor no tiene el 2FA por correo configurado (ADMIN_2FA_EMAIL).");
+    const input = z.object({ email: z.string().trim().email().max(254), code: z.string().regex(/^\d{6}$/) }).strict()
+      .safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_code", "Escribe el código de 6 dígitos que llegó a tu correo.");
+    if (!await store.rate("admin-otp-verify:ip:" + clientIp(c), 20, 3600)) {
+      return apiError(429, "rate_limit", "Demasiados intentos. Intenta en un momento.");
+    }
+    if (!matchesEmail(input.data.email) || !await store.consumeAdminOtp(deps.adminOtpEmail!, otpHashOf(input.data.code))) {
+      return apiError(401, "invalid_code", "Código inválido o expirado. Tras cinco intentos solicita otro.");
+    }
+    const token = randomBytes(32).toString("base64url");
+    const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
+    await store.createAdminSession(sessionHash(token), expiresAt);
+    return c.json({ session_token: token, expires_at: expiresAt.toISOString() });
+  });
+
+  app.post("/auth/logout", async (c) => {
+    const token = bearerOf(c);
+    if (token) await store.revokeAdminSession(sessionHash(token)).catch(() => undefined);
+    return c.json({ ok: true });
+  });
+
   app.get("/accounts", async (c) => {
     const { limit, offset } = pagination(c);
-    const result = await store.adminListAccounts({ search: c.req.query("search") || c.req.query("q"), limit, offset });
+    const result = await store.adminListAccounts({ current: c.req.query("period") === "current", search: c.req.query("search") || c.req.query("q"), limit, offset });
     return c.json({ data: result.rows, total: result.total, limit, offset });
   });
 
@@ -104,7 +181,7 @@ export function createAdminRouter(deps: AdminDeps) {
 
   app.get("/vouchers", async (c) => {
     const { limit, offset } = pagination(c);
-    const result = await store.adminListVouchers({
+    const result = await store.adminListVouchers({ current: c.req.query("period") === "current",
       search: c.req.query("search") || c.req.query("q"),
       status: c.req.query("status") || undefined,
       campaign: c.req.query("campaign") || undefined,
@@ -201,7 +278,7 @@ export function createAdminRouter(deps: AdminDeps) {
     const type = rawType === "FUND_MY_TOKENS" || rawType === "Fund My Tokens" ? "FUND_MY_TOKENS"
       : chargeKinds.has(rawType) ? rawType : undefined;
     const rawStatus = (c.req.query("status") || "").trim();
-    const result = await store.adminListCharges({
+    const result = await store.adminListCharges({ current: c.req.query("period") === "current",
       status: chargeStatuses.has(rawStatus) ? rawStatus : undefined, type, limit, offset,
     });
     return c.json({ data: result.rows, total: result.total, limit, offset });
@@ -210,7 +287,7 @@ export function createAdminRouter(deps: AdminDeps) {
   app.get("/ledger", async (c) => {
     const { limit, offset } = pagination(c);
     const rawType = (c.req.query("type") || "").trim();
-    const result = await store.adminListLedger({
+    const result = await store.adminListLedger({ current: c.req.query("period") === "current",
       account: c.req.query("account") || c.req.query("account_id") || c.req.query("handle") || undefined,
       type: ledgerTypes.has(rawType) ? rawType : undefined,
       limit, offset,
@@ -222,8 +299,9 @@ export function createAdminRouter(deps: AdminDeps) {
     let health: "ok" | "unavailable" = "ok";
     try { await store.health(); } catch { health = "unavailable"; }
     const warmup = deps.warmupStatus();
+    const gpu = await deps.gpuStatus?.().catch(() => null);
     return c.json({
-      health,
+      health, gpu: gpu ?? null, period_start: await store.adminPeriod(),
       status: health,
       model: deps.primaryModelId,
       active_model: deps.primaryModelId,
