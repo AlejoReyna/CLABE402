@@ -73,7 +73,7 @@ type Deps = {
   minChatReserveMxn?: string;
   /**
    * Voucher campaigns whose accounts get the priority lane (the judges): their own rate limit, no
-   * public in-flight cap on the GPU, and an automatic answer from the secondary model while the GPU starts.
+   * public in-flight cap on the GPU, and no automatic transfer to a managed provider.
    */
   priorityCampaigns?: string[];
   /** Public in-flight requests on the GPU model, in total and per account. Undefined = no cap. */
@@ -83,8 +83,7 @@ type Deps = {
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
   /**
    * Cuentas de prueba (voucher de acceso anticipado o bono de $0.01): solicitudes a la vez y por minuto, tokens de
-   * salida por respuesta y si pueden prender la GPU dormida. Sin prender: con la GPU apagada contesta el modelo
-   * secundario administrado (si hay) y nunca se prenden las GPUs extra (Google).
+   * salida por respuesta y si pueden prender la GPU dormida. No activan las GPUs extra (Google).
    */
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   /** Cuentas de acceso anticipado por CoDi que puede abrir una red al día. */
@@ -588,33 +587,43 @@ export function createApp({
     await store.updateRouting(account, input.data.routing_mode);
     return c.json(input.data);
   });
+  // The secondary model is only a hint to clients on 429/503 ("usa el modelo X"); it never answers in place of another.
+  const secondaryModel = models[1];
+  // auto_saver may move the default model's long prompts to a dedicated secondary, never to a managed provider (Bedrock).
+  const routableSecondary = secondaryModel?.runtime?.hosting === "managed" ? undefined : secondaryModel;
   async function prepareInference(c: Context, account: string, request: Pick<ChatRequest, "model" | "messages"> & Partial<ChatRequest>) {
     const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
     if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
     // A model the chat shows answers itself or fails honestly: no routing mode and no long-context handoff.
-    const asked = models.find((m) => m.public.id === request.model);
-    if (asked && chatVisible(chatModels, asked.public.id)) {
-      if (asked !== models[0] && !fitsContext(request, asked.maxContext)) {
+    const shown = models.find((m) => m.public.id === request.model);
+    if (shown && chatVisible(chatModels, shown.public.id)) {
+      if (shown !== models[0] && !fitsContext(request, shown.maxContext)) {
         return { error: apiError(400, "context_length_exceeded",
           "Esta conversación ya es demasiado larga para este modelo. Abre un hilo nuevo para seguir.") };
       }
-      return { model: asked, sessionId: session.data, fallbackModel: undefined };
+      return { model: shown, sessionId: session.data, fallbackModel: undefined };
     }
-    const mode = await store.routingMode(account);
     const primary = models[0]!;
-    const secondary = models[1];
-    const strategy = modelRoutingStrategy(mode, primary.public.id, secondary?.public.id);
-    const selected = strategy.select(request);
-    let model = models.find((m) => m.public.id === selected);
-    if (!model) return { error: apiError(404, "model_not_found", "El modelo no existe en este catálogo.") };
-    // A model served with a short context (e.g. Nemotron at 64k) hands long requests to the primary model,
-    // which reads them, instead of failing in vLLM. The response's "model" field names the one that answered.
+    const asked = models.find((m) => m.public.id === request.model);
+    if (!asked) return { error: apiError(404, "model_not_found", "El modelo no existe en este catálogo.") };
+    const mode = await store.routingMode(account);
+    // A specific model answers itself or fails honestly. Only a request for the default model may be rerouted by
+    // auto_saver, and only to a dedicated (non-managed) secondary.
+    const secondary = routableSecondary;
+    let model = asked;
+    if (asked === primary) {
+      const selected = modelRoutingStrategy(mode, primary.public.id, secondary?.public.id).select(request);
+      model = models.find((m) => m.public.id === selected) ?? asked;
+    }
+    // A model served with a short context (e.g. Nemotron at 64k) never hands a long request to another model when it
+    // was asked for by name: it fails with 400. A model auto_saver picked on its own does go back to the primary.
     if (model !== primary && !fitsContext(request, model.maxContext)) {
+      if (model === asked) return { error: apiError(400, "context_length_exceeded",
+        "Esta conversación ya es demasiado larga para este modelo. Abre un hilo nuevo para seguir.") };
       console.log("Contexto largo para", model.public.id, "→", primary.public.id);
       model = primary;
     }
-    const fallbackModel = mode === "auto_saver" && secondary && selected === secondary.public.id
-      ? primary : undefined;
+    const fallbackModel = mode === "auto_saver" && asked === primary && model === secondary ? primary : undefined;
     return { model, sessionId: session.data, fallbackModel };
   }
 
@@ -672,31 +681,17 @@ export function createApp({
     request.max_tokens = Math.min(request.max_tokens ?? cap, cap);
     if (request.max_completion_tokens != null) request.max_completion_tokens = Math.min(request.max_completion_tokens, cap);
   }
-  /**
-   * Picks the model a trial account may use: the primary (Qwen3.6 on the AWS GPU) or a managed secondary, never
-   * an extra model (Google GPUs). With the GPU asleep it does not wake it: the managed secondary answers, or 503.
-   */
+  // Trial accounts may use any catalog model as asked. Only the AWS GPU (primary) keeps the no-wake rule, and says so
+  // with a 503 instead of switching models. Extra models (Cloud Run) start on demand with the request.
   async function trialModel(model: Model): Promise<Model | Response> {
-    const primary = models[0]!;
-    // A model the chat shows is served exactly as asked, never swapped for another one. An on-demand GPU (Cloud Run)
-    // starts with the request; the primary GPU keeps the no-wake rule and says so instead of switching models.
-    if (chatVisible(chatModels, model.public.id)) {
-      if (model !== primary || trial.wakesGpu || !gpuStatus) return model;
-      const status = await gpuStatus().catch(() => undefined);
-      return status?.state === "ready" ? model : apiError(503, "gpu_paused",
-        "La GPU está en pausa. El acceso anticipado la usa cuando ya está encendida; intenta más tarde.");
-    }
-    const managed = secondaryModel?.runtime?.hosting === "managed" ? secondaryModel : undefined;
-    let chosen = model === primary || model === managed ? model : primary;
-    if (chosen === primary && !trial.wakesGpu && gpuStatus) {
+    if (model === models[0] && !trial.wakesGpu && gpuStatus) {
       const status = await gpuStatus().catch(() => undefined);
       if (status?.state !== "ready") {
-        if (managed) chosen = managed;
-        else return apiError(503, "gpu_paused",
+        return apiError(503, "gpu_paused",
           "La GPU está en pausa. El acceso anticipado la usa cuando ya está encendida; intenta más tarde.");
       }
     }
-    return chosen;
+    return model;
   }
   /** Trial checks before an inference: expiry, own rate, token cap, allowed model and one request at a time. */
   async function trialLane(c: Context, account: string, request: { max_tokens?: number | null; max_completion_tokens?: number | null },
@@ -730,18 +725,12 @@ export function createApp({
 
   const publicGate = publicGpuInflight ? new InflightGate(publicGpuInflight.total, publicGpuInflight.perAccount) : undefined;
   const gpuModelId = models[0]!.public.id;
-  const secondaryModel = models[1];
-  /**
-   * Runs one inference with the lane rules: the public holds at most part of the GPU's slots; a judge
-   * skips that cap and, when the GPU is cold, gets the answer from the secondary model right away.
-   */
+  // Priority accounts skip the public cap. Nobody gets another model's answer: a cold GPU is a 503 that may name an alternative.
   async function inLane(account: string, priority: boolean, model: Model, run: (lane: {
-    coldFallbackModel?: Model; alternativeModelId?: string;
+    alternativeModelId?: string;
   }) => Promise<Response>) {
     const onGpu = model.public.id === gpuModelId;
-    const lane = onGpu && secondaryModel
-      ? priority ? { coldFallbackModel: secondaryModel } : { alternativeModelId: secondaryModel.public.id }
-      : {};
+    const lane = onGpu && secondaryModel ? { alternativeModelId: secondaryModel.public.id } : {};
     if (!onGpu || priority || !publicGate) return run(lane);
     const release = publicGate.tryAcquire(account);
     if (!release) {

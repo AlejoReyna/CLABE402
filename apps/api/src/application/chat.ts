@@ -242,11 +242,6 @@ type ChatOptions = {
   liveEligible?: boolean;
   /** Claude Code native-search short-circuit query (T6): search without calling the model. */
   shortcutQuery?: string;
-  /**
-   * Answers with this model when the chosen one is cold or unavailable (502/503/504/408). Used for
-   * the judging lane, so a judge gets an answer while the GPU starts. The response names the model used.
-   */
-  coldFallbackModel?: Model;
   /** Model id offered in the 503 gpu_warming_up error, so a client can choose to answer with it now. */
   alternativeModelId?: string;
   signal?: AbortSignal;
@@ -909,14 +904,6 @@ export class ChatGateway {
       await response.body?.cancel().catch(() => undefined);
       signal.throwIfAborted();
       model = options.fallbackModel;
-      response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
-    }
-    const cold = options.coldFallbackModel;
-    if (cold && cold !== model && [502, 503, 504, 408].includes(response.status)
-      && !(cold.textOnly && imageParts > 0)) {
-      await response.body?.cancel().catch(() => undefined);
-      signal.throwIfAborted();
-      model = cold;
       response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
     }
     return { response, model };
