@@ -121,21 +121,22 @@ const ask = (f: { url: string }, headers: Record<string, string>, model = "qwen3
     body: JSON.stringify({ model, messages: [{ role: "user", content: "Hola" }] }),
   });
 
-test("cold GPU: a judge gets the answer from the second model, the public is told to wait or switch", integration, async (t) => {
+test("cold GPU: a judge is not switched to the second model, and neither is the public (both get an honest 503)", integration, async (t) => {
   const f = await fixture(true, undefined, undefined, { priorityCampaigns: ["jurado"] });
   t.after(f.close);
   f.state.onChatCompletion = (body) =>
     body.model === "Qwen/Qwen3.6-35B-A3B-FP8" ? Response.json({ error: "warming" }, { status: 503 }) : undefined;
 
   const judge = await judgeKey(f);
-  const answered = await ask(f, judge);
-  assert.equal(answered.status, 200);
-  assert.equal(((await answered.json()) as { model: string }).model, "qwen3.6-35b-a3b-pro");
-  // T13: un 503 con cuerpo (vLLM mismo, no el 503 vacío del warmup) se reintenta 2 veces
-  // antes de caer al modelo secundario.
-  assert.deepEqual(f.state.upstreamModels, [
-    "Qwen/Qwen3.6-35B-A3B-FP8", "Qwen/Qwen3.6-35B-A3B-FP8", "Qwen/Qwen3.6-35B-A3B-FP8", "Qwen/Qwen3.6-35B-A3B-Pro",
-  ]);
+  const account = (await f.store.authenticate(judge.Authorization.slice(7)))!;
+  const before = await f.store.spendableMicros(account);
+  const waiting0 = await ask(f, judge);
+  assert.equal(waiting0.status, 503);
+  assert.equal(((await waiting0.json()) as { error: { code: string } }).error.code, "gpu_warming_up");
+  // Only the requested model was called (the 503 with a body is retried twice), never the secondary.
+  assert.ok(f.state.upstreamModels.length > 0);
+  assert.ok(f.state.upstreamModels.every((m) => m === "Qwen/Qwen3.6-35B-A3B-FP8"), f.state.upstreamModels.join());
+  assert.equal(await f.store.spendableMicros(account), before, "a failed answer is not charged");
 
   const user = await f.session();
   await f.seed(user.id, 10_000_000n);
@@ -143,6 +144,7 @@ test("cold GPU: a judge gets the answer from the second model, the public is tol
   assert.equal(waiting.status, 503);
   const error = ((await waiting.json()) as { error: { code: string; alternative_model?: string } }).error;
   assert.equal(error.code, "gpu_warming_up");
+  // The public is only told it may choose the other model itself.
   assert.equal(error.alternative_model, "qwen3.6-35b-a3b-pro");
 });
 
@@ -175,4 +177,24 @@ test("a full public lane answers 429 gpu_busy, and a judge still gets in", integ
   await (await holding).text().catch(() => undefined);
   // Once the first answer is sent, its slot is free for the next person.
   assert.equal((await ask(f, second.headers)).status, 200);
+});
+
+test("jurado: a cold GPU never transfers to Bedrock; explicit Bedrock selection still works", integration, async (t) => {
+  const f = await fixture(false, undefined, undefined, {
+    priorityCampaigns: ["jurado"], secondaryModel: bedrock,
+  });
+  t.after(f.close);
+  const judge = await judgeKey(f);
+  const account = (await f.store.authenticate(judge.Authorization.slice(7)))!;
+  const before = await f.store.spendableMicros(account);
+  f.state.upstreamStatus = 503;
+  const failed = await ask(f, judge);
+  assert.equal(failed.status, 503);
+  assert.equal(await f.store.spendableMicros(account), before);
+  assert.ok(f.state.calls > 0);
+  assert.ok(!f.state.upstreamModels.includes(bedrock.upstream));
+
+  f.state.upstreamStatus = undefined;
+  assert.equal((await ask(f, judge, bedrock.id)).status, 200);
+  assert.equal(f.state.upstreamModels.at(-1), bedrock.upstream);
 });
