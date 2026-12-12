@@ -114,7 +114,17 @@ export type StreamRecord = {
   seq: number;
   done: boolean;
   createdAt: number;
+  /** Last frame time; the TTL counts from here, not from creation (F4). */
+  lastAt: number;
+  /** True once stored frames stopped at the byte cap: resuming would skip text (F4). */
+  truncated?: boolean;
   subscribers: Set<ReadableStreamDefaultController<Uint8Array>>;
+  /** Upstream abort for explicit user cancellation (F2): only the owner may trigger it. */
+  abort?: AbortController;
+  /** The user pressed Detener: producer must not settle the full usage nor be resumable. */
+  cancelled?: boolean;
+  /** Settle/release already decided: guarantees exactly one final billing decision. */
+  finalized?: boolean;
 };
 
 export class ResumableStreams {
@@ -141,7 +151,7 @@ export class ResumableStreams {
     this.prune();
     const record: StreamRecord = {
       id: randomUUID(), account, frames: [], bytes: 0, seq: 0, done: false,
-      createdAt: this.now(), subscribers: new Set(),
+      createdAt: this.now(), lastAt: this.now(), subscribers: new Set(),
     };
     this.map.set(record.id, record);
     this.prune();
@@ -631,14 +641,28 @@ export class ChatGateway {
    */
   private liveStream(
     account: string,
-    model: Model, input: ChatRequest, maxTokens: number, signal: AbortSignal,
+    model: Model, input: ChatRequest, maxTokens: number, upstreamAbort: AbortController,
     loop: LoopState, options: ChatOptions,
     settle: (usage: Usage, model?: Model) => Promise<void>, release: () => Promise<void>,
     imageParts: number,
   ): Response {
+    const signal = upstreamAbort.signal;
     const encoder = new TextEncoder();
     const record = this.streams.create(account);
+    record.abort = upstreamAbort;
     const send = (text: string) => this.streams.append(record, text, encoder);
+    const cancelledFrame = () =>
+      "data: " + JSON.stringify({ error: { message: "Respuesta detenida por el usuario.", type: "invalid_request_error", code: "cancelled", param: null } }) + "\n\n" +
+      "data: [DONE]\n\n";
+    // Exactly one billing decision (F2): the flag flips synchronously before any await, so a
+    // cancel racing the normal settlement can never double-charge or strand the reservation.
+    const finalizeOnce = async (usage?: Usage, settleModel?: Model) => {
+      if (record.finalized) return;
+      record.finalized = true;
+      if (record.cancelled) await release();
+      else if (usage) await settle(usage, settleModel);
+      else await release();
+    };
     let started = false;
     let ping: ReturnType<typeof setInterval> | undefined;
     let activeController: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -663,21 +687,31 @@ export class ChatGateway {
             if (ping) clearInterval(ping);
             if (!response.ok) {
               await response.body?.cancel().catch(() => undefined);
-              await release();
-              send(this.failureFrame(this.failureForStatus(resolved.model, response.status, options)));
+              await finalizeOnce();
+              send(record.cancelled
+                ? cancelledFrame()
+                : this.failureFrame(this.failureForStatus(resolved.model, response.status, options)));
               return;
             }
             const text = await response.text();
+            if (record.cancelled) {
+              // Stopped by the user (F2): never settle the full usage the provider reported.
+              await finalizeOnce();
+              send(cancelledFrame());
+              return;
+            }
             const usage = usageFromSse(text);
-            if (usage) await settle(usage, resolved.model);
-            else await release();
+            await finalizeOnce(usage ?? undefined, resolved.model);
+            if (record.cancelled) { send(cancelledFrame()); return; }
             send("data: " + JSON.stringify({
               object: "clabe402.event", type: "sources", items: loop.sources,
             }) + "\n\n");
             for (const frame of text.split("\n\n").filter(Boolean)) send(frame + "\n\n");
           } catch (error) {
-            await release().catch(() => undefined);
-            send(this.failureFrame(this.failureForError(model, options, error)));
+            await finalizeOnce().catch(() => undefined);
+            send(record.cancelled
+              ? cancelledFrame()
+              : this.failureFrame(this.failureForError(model, options, error)));
           } finally {
             if (ping) clearInterval(ping);
             this.streams.finish(record);
@@ -693,10 +727,24 @@ export class ChatGateway {
     return new Response(stream, { headers: { ...sseHeaders, "X-Clabe402-Stream-Id": record.id } });
   }
 
+  /**
+   * Explicit user cancellation (F2: the chat's Detener button). Owner only. Aborts the upstream
+   * and marks the record so the producer releases instead of settling the full usage; if the
+   * normal settlement already won the race, this is a no-op. Returns false for unknown/other-owner.
+   */
+  cancelStream(id: string, account: string): boolean {
+    const record = this.streams.get(id);
+    if (!record || record.account !== account) return false;
+    if (record.finalized || record.cancelled || record.done) return true;
+    record.cancelled = true;
+    record.abort?.abort();
+    return true;
+  }
+
   /** Replays the frames after `after` and follows live ones. Owner only: other accounts get null. */
   resumeStream(id: string, account: string, after: number): Response | null {
     const record = this.streams.get(id);
-    if (!record || record.account !== account) return null;
+    if (!record || record.account !== account || record.cancelled) return null;
     const encoder = new TextEncoder();
     let self: ReadableStreamDefaultController<Uint8Array> | undefined;
     const stream = new ReadableStream<Uint8Array>({
@@ -788,7 +836,7 @@ export class ChatGateway {
     if (options.clabe402Events && options.liveEligible && input.stream
       && (this.wantsServerTools(input, model) || this.prefetchActive(model, input, options))) {
       // Deliberately not the client signal: a disconnect must not abort the upstream (T8).
-      return this.liveStream(account, model, input, maxTokens, upstreamAbort.signal, loop, options, settle, release, imageParts);
+      return this.liveStream(account, model, input, maxTokens, upstreamAbort, loop, options, settle, release, imageParts);
     }
     // Native web_search short-circuit (T6): Claude Code asks for a search directly, no model call.
     // A synthetic zero-usage reply reaches the Messages renderer, which builds the native blocks

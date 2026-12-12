@@ -84,6 +84,85 @@ test("T8 desconexión a mitad: el upstream no se aborta, se reanuda sin duplicar
   assert.equal(gateway.resumeStream("no-existe", "acct-1", 0), null);
 });
 
+test("F2 cancelar: aborta el upstream y no liquida el uso completo aunque el proveedor termine", async () => {
+  let releaseFinal: () => void = () => undefined;
+  const finalGate = new Promise<void>((resolve) => { releaseFinal = () => resolve(undefined as void); });
+  let providerSignal: AbortSignal | undefined;
+  let call = 0;
+  const provider: LlmProvider = {
+    async complete(_request, _model, _max, signal) {
+      providerSignal = signal;
+      call++;
+      await finalGate; // el proveedor termina igual aunque lo aborten: reportaría uso completo
+      return Response.json({
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "respuesta completa que nadie pidió" } }],
+        usage: { prompt_tokens: 100, completion_tokens: 2000, total_tokens: 2100 },
+      });
+    },
+  };
+  let settles = 0;
+  let releases = 0;
+  const ledger: UsageLedger = {
+    reserve: async () => null, emit: async () => undefined,
+    release: async () => { releases++; },
+    settle: async () => { settles++; },
+  };
+  const gateway = new ChatGateway(ledger, provider, async () => null, fx, 1_200_000n, 100_000n,
+    { searchEnabled: true }, web);
+  const request: ChatRequest = {
+    model: model.public.id, stream: true,
+    messages: [{ role: "user", content: "hola" }],
+    tools: serverToolDefinitions,
+  };
+  const response = await gateway.run("acct-1", model, request, { clabe402Events: true, liveEligible: true });
+  const streamId = response.headers.get("X-Clabe402-Stream-Id")!;
+  assert.ok(streamId);
+  // Esperar a que el productor haya entrado al proveedor.
+  for (let i = 0; i < 100 && call === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(gateway.cancelStream(streamId, "otra-cuenta"), false, "otra cuenta no puede cancelar");
+  assert.equal(providerSignal?.aborted, false);
+  assert.equal(gateway.cancelStream(streamId, "acct-1"), true);
+  assert.equal(providerSignal?.aborted, true, "el proveedor recibió el abort");
+  releaseFinal();
+  for (let i = 0; i < 100 && releases === 0; i++) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(settles, 0, "nunca liquida el uso completo tras cancelar");
+  assert.equal(releases, 1, "la reserva se libera una sola vez");
+  assert.equal(gateway.resumeStream(streamId, "acct-1", 0), null, "una respuesta detenida no se reanuda");
+  assert.equal(gateway.cancelStream(streamId, "acct-1"), true, "cancelar de nuevo es no-op");
+  assert.equal(releases, 1);
+});
+
+test("F2 cancelar después de terminar no hace nada (sin doble cobro)", async () => {
+  const provider: LlmProvider = {
+    async complete() {
+      return Response.json({
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "listo" } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    },
+  };
+  let settles = 0;
+  let releases = 0;
+  const ledger: UsageLedger = {
+    reserve: async () => null, emit: async () => undefined,
+    release: async () => { releases++; },
+    settle: async () => { settles++; },
+  };
+  const gateway = new ChatGateway(ledger, provider, async () => null, fx, 1_200_000n, 100_000n,
+    { searchEnabled: true }, web);
+  const response = await gateway.run("acct-1", model, {
+    model: model.public.id, stream: true,
+    messages: [{ role: "user", content: "hola" }],
+    tools: serverToolDefinitions,
+  }, { clabe402Events: true, liveEligible: true });
+  const streamId = response.headers.get("X-Clabe402-Stream-Id")!;
+  await response.text();
+  assert.equal(settles, 1);
+  assert.equal(gateway.cancelStream(streamId, "acct-1"), true);
+  assert.equal(settles, 1, "sin segundo cobro");
+  assert.equal(releases, 0);
+});
+
 test("T8 HTTP: GET /v1/chat/streams/:id solo para el dueño (404 para otra cuenta)", opts, async (t) => {
   const f = await fixture(false, undefined, undefined, { webSearch: web, harness: { webToolPriceUsdMicros: 8_000n } });
   t.after(f.close);
@@ -142,4 +221,60 @@ test("T8 HTTP: GET /v1/chat/streams/:id solo para el dueño (404 para otra cuent
   const { rows } = await f.store.pool.query(
     "SELECT count(*) AS n FROM ledger_entries WHERE account_id = $1 AND type = 'USAGE_LLM'", [user.id]);
   assert.equal(Number(rows[0].n), 1, "un solo cargo en el ledger");
+});
+
+test("F2 HTTP: POST /v1/chat/streams/:id/cancel solo para el dueño (404 para otra cuenta)", opts, async (t) => {
+  const f = await fixture(false, undefined, undefined, { webSearch: web, harness: { webToolPriceUsdMicros: 8_000n } });
+  t.after(f.close);
+  const user = await f.session();
+  await f.seed(user.id, 5_000_000n);
+  let releaseFinal: () => void = () => undefined;
+  const finalGate = new Promise<void>((resolve) => { releaseFinal = () => resolve(undefined as void); });
+  f.state.onChatCompletion = (body) => {
+    const messages = body.messages as Array<{ role: string }>;
+    if (!messages.some((m) => m.role === "tool")) {
+      return Response.json({
+        choices: [{
+          index: 0, finish_reason: "tool_calls",
+          message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: "web_search", arguments: JSON.stringify({ query: "clima" }) } }] },
+        }],
+        usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+      });
+    }
+    const encoder = new TextEncoder();
+    const gated = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        await finalGate;
+        controller.enqueue(encoder.encode(JSON.stringify({
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: "Soleado hoy." } }],
+          usage: { prompt_tokens: 20, completion_tokens: 7, total_tokens: 27 },
+        })));
+        controller.close();
+      },
+    });
+    return new Response(gated, { headers: { "Content-Type": "application/json" } });
+  };
+  const response = await fetch(f.url + "/v1/chat/completions", {
+    method: "POST",
+    headers: { ...user.headers, "Content-Type": "application/json", "X-Clabe402-Events": "1" },
+    body: JSON.stringify({
+      model: "qwen3.6-35b-a3b", stream: true,
+      messages: [{ role: "user", content: "¿clima?" }],
+      tools: serverToolDefinitions,
+    }),
+  });
+  assert.equal(response.status, 200);
+  const streamId = response.headers.get("X-Clabe402-Stream-Id")!;
+  const other = await f.session();
+  const forbidden = await fetch(`${f.url}/v1/chat/streams/${streamId}/cancel`, { method: "POST", headers: other.headers });
+  assert.equal(forbidden.status, 404);
+  const cancelled = await fetch(`${f.url}/v1/chat/streams/${streamId}/cancel`, { method: "POST", headers: user.headers });
+  assert.equal(cancelled.status, 200);
+  releaseFinal();
+  await response.text().catch(() => "");
+  const { rows } = await f.store.pool.query(
+    "SELECT count(*) AS n FROM ledger_entries WHERE account_id = $1 AND type = 'USAGE_LLM'", [user.id]);
+  assert.equal(Number(rows[0].n), 0, "cancelado: sin cargo");
+  const resume = await fetch(`${f.url}/v1/chat/streams/${streamId}?after=0`, { headers: user.headers });
+  assert.equal(resume.status, 404, "una respuesta detenida no se reanuda");
 });
