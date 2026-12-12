@@ -3,7 +3,7 @@ import { createGiftCheckout, renderGiftCheckout } from "../../ui/src/gift";
 import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
 import {
-  GATEWAY, account, authHeaders, balance, config, endpoint, ensureAccount, gpuStatus, models, redeemVoucher, reply, saveWithEmail,
+  GATEWAY, account, authHeaders, balance, cancelStream, config, endpoint, ensureAccount, gpuStatus, models, redeemVoucher, reply, saveWithEmail,
   streamChat, threadTitle, usageToday, warmup,
 } from "./api";
 import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
@@ -53,6 +53,15 @@ const scrim = $("scrim");
 let threads = loadThreads();
 let activeId: string | null = null;
 let busy: AbortController | undefined;
+/** Resumable-stream id of the in-flight reply, so Detener can cancel it server-side (F2). */
+let activeStreamId: string | undefined;
+
+/** Detener: abort locally AND cancel upstream at the gateway (fire-and-forget). */
+function stopBusy() {
+  const streamId = activeStreamId;
+  busy?.abort();
+  if (streamId) void cancelStream(streamId).catch(() => console.warn("No se pudo avisar la cancelación al gateway"));
+}
 let snapshot: Account | undefined;
 let today: UsageToday | undefined;
 let catalog: Model[] = [];
@@ -292,7 +301,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key !== "Escape") return;
   if (!modal.hidden) return closeModal();
-  if (busy) return busy.abort();
+  if (busy) return stopBusy();
   for (const name of Object.keys(panels) as PanelName[]) if (!pinned(name) && isOpen(name)) setPanel(name, false);
 });
 
@@ -784,7 +793,7 @@ async function respond() {
           ? "Buscando: " + (event.query || "…")
           : event.name + "…";
       if (nearBottom()) scrollDown(false);
-    }, { webOn });
+    }, { webOn, onStreamId: (id) => { activeStreamId = id; } });
     if (result.kind === "payment") {
       li.remove();
       setStatus("402", "Payment Required · recarga con CoDi", "pay");
@@ -844,6 +853,7 @@ async function respond() {
     void refreshBalance();
   } finally {
     if (busy === controller) busy = undefined;
+    activeStreamId = undefined;
     delete $("open-wallet").dataset.live;
     setBusy(false);
     scrollDown();
@@ -1333,7 +1343,7 @@ input.addEventListener("keydown", (event) => {
 });
 form.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (busy) return busy.abort();
+  if (busy) return stopBusy();
   const text = input.value;
   if (!text.trim() && !pendingImages.length) return input.focus();
   input.value = "";

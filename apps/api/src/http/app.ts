@@ -586,6 +586,11 @@ export function createApp({
   }
 
   // Resumable live streams (T8): replay frames after `after` and follow the rest live.
+  authenticated.post("/chat/streams/:id/cancel", async (c) => {
+    return chat.cancelStream(c.req.param("id"), c.get("account"))
+      ? c.json({ ok: true })
+      : apiError(404, "stream_not_found", "No se encontró esa transmisión.");
+  });
   authenticated.get("/chat/streams/:id", async (c) => {
     const afterRaw = c.req.query("after") ?? "0";
     if (!/^\d{1,12}$/.test(afterRaw)) return apiError(400, "invalid_cursor", "El cursor `after` es inválido.");

@@ -257,9 +257,19 @@ export async function threadTitle(model: Model, firstPrompt: string): Promise<st
   return data.choices?.[0]?.message?.content ?? "";
 }
 
+/** Tells the gateway the user pressed Detener (F2): abort the upstream for that stream. */
+export async function cancelStream(streamId: string): Promise<void> {
+  const response = await fetch(endpoint(`/v1/chat/streams/${streamId}/cancel`), {
+    method: "POST",
+    headers: authHeaders(),
+    referrerPolicy: "no-referrer", credentials: "omit",
+  });
+  if (!response.ok) throw apiError(response.status, await response.json().catch(() => null));
+}
+
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
   signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void,
-  options: { webOn?: boolean } = {}): Promise<StreamResult> {
+  options: { webOn?: boolean; onStreamId?: (id: string) => void } = {}): Promise<StreamResult> {
   const mode = model.serverTools ?? "loop";
   const webOn = options.webOn ?? true;
   const isWebTool = (name: string) => name === "web_search" || name === "web_fetch";
@@ -289,6 +299,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
   let sawDone = false;
   let lastId = 0;
   const streamId = response.headers.get("X-Clabe402-Stream-Id");
+  if (streamId) options.onStreamId?.(streamId);
   const handleData = (data: string) => {
     if (!data) return;
     if (data === "[DONE]") { sawDone = true; return; }
