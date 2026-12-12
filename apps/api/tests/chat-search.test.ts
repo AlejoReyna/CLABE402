@@ -25,7 +25,13 @@ test("chat: la búsqueda en vivo muestra fuentes como chips y persisten al recar
     });
     t.after(f.close);
     f.state.onChatCompletion = (body) => {
-      const messages = body.messages as Array<{ role: string }>;
+      const messages = body.messages as Array<{ role: string; content?: unknown }>;
+      if (messages.some((m) => String(m.content).includes("título breve"))) {
+        return Response.json({
+          choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: '"Clima en CDMX hoy"' } }],
+          usage: { prompt_tokens: 30, completion_tokens: 6, total_tokens: 36 },
+        });
+      }
       if (!messages.some((m) => m.role === "tool")) {
         return Response.json({
           choices: [{
@@ -83,6 +89,10 @@ test("chat: la búsqueda en vivo muestra fuentes como chips y persisten al recar
     assert.equal(await chip.getAttribute("target"), "_blank");
     assert.match(await chip.getAttribute("rel") ?? "", /noopener/);
     assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Soleado según la fuente/);
+    // T9: tras la primera respuesta, el mismo modelo titula el hilo (sin comillas).
+    await page.waitForFunction(() =>
+      [...document.querySelectorAll(".thread-title")].some((el) => el.textContent?.trim() === "Clima en CDMX hoy"),
+      undefined, { timeout: 10_000 });
     await page.reload();
     await page.waitForSelector(".thread-open", { timeout: 10_000 });
     await page.click(".thread-open");

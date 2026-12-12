@@ -4,7 +4,7 @@ import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
 import {
   GATEWAY, account, authHeaders, balance, config, endpoint, ensureAccount, gpuStatus, models, redeemVoucher, reply, saveWithEmail,
-  streamChat, usageToday, warmup,
+  streamChat, threadTitle, usageToday, warmup,
 } from "./api";
 import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
 import { icons } from "./icons";
@@ -12,7 +12,9 @@ import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
 import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
 import { renderReply, renderSources } from "./render";
-import { clearThreads, estimateContextTokens, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when } from "./threads";
+import {
+  cleanGeneratedTitle, clearThreads, estimateContextTokens, fallbackTitle, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when,
+} from "./threads";
 import type { Message, Thread } from "./threads";
 
 const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español de México, salvo que te escriban en otro " +
@@ -672,6 +674,21 @@ async function submit(text: string) {
   await respond();
 }
 
+/** After the first reply: ask the same model for the thread title (T9). Never blocks or errors out. */
+async function generateThreadTitle(thread: Thread, model: Model, firstPrompt: string) {
+  let title: string | undefined;
+  try {
+    title = cleanGeneratedTitle(await threadTitle(model, firstPrompt)) || undefined;
+  } catch {
+    title = undefined; // no balance or upstream hiccup: fall back below, silently
+  }
+  if (!threads.includes(thread)) return;
+  thread.title = title ?? fallbackTitle(firstPrompt);
+  thread.updatedAt = Date.now();
+  saveThreads(threads);
+  renderThreadList();
+}
+
 /** Answers the last user message of the open thread. Also used to retry after a payment. */
 async function respond() {
   const thread = active();
@@ -781,10 +798,12 @@ async function respond() {
       balanceAfter: startBalance !== undefined && costMxn !== undefined ? Math.max(0, startBalance - costMxn) : undefined,
       maxTokens: Math.min(usedDepth, model.maxOutput),
     };
+    const firstReply = thread.messages.filter((m) => m.role === "assistant").length === 0;
     thread.messages.push(answer);
     thread.updatedAt = Date.now();
     saveThreads(threads);
     updateEstimate();
+    if (firstReply && promptText) void generateThreadTitle(thread, model, promptText);
     li.replaceWith(messageNode(answer));
     renderThreadList();
     setStatus("200", "OK" + (inTokens !== undefined && outTokens !== undefined

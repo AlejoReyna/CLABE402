@@ -62,6 +62,18 @@ export function clearThreads() {
   localStorage.removeItem(STORE);
 }
 
+/** Fallback thread title (T9): the first 6 words of the first user message. */
+export function fallbackTitle(text: string): string {
+  const words = text.replace(/\s+/g, " ").trim().split(" ").filter(Boolean).slice(0, 6);
+  return words.length ? words.join(" ") : "Hilo nuevo";
+}
+
+/** Cleans a model-generated title: one line, no surrounding quotes, bounded length. */
+export function cleanGeneratedTitle(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim().replace(/^["'«“]+|["'»”]+$/g, "").trim();
+  return clean.length > 60 ? clean.slice(0, 60).trimEnd() + "…" : clean;
+}
+
 export function titleFrom(text: string) {
   const clean = text.replace(/\s+/g, " ").trim();
   return clean.length > 42 ? clean.slice(0, 41).trimEnd() + "…" : clean || "Hilo nuevo";

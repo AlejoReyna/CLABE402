@@ -222,6 +222,30 @@ export const SERVER_TOOLS = [
   },
 ];
 
+/**
+ * Asks the same model for a short thread title (T9). Plain non-streaming request: no tools
+ * and deliberately no X-Clabe402-Events header. Billed like any other completion; callers
+ * fall back silently when it fails (e.g. no balance).
+ */
+export async function threadTitle(model: Model, firstPrompt: string): Promise<string> {
+  const response = await fetch(endpoint("/v1/chat/completions"), {
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({
+      model: model.id,
+      messages: [
+        { role: "system", content: "Responde solo con un título breve en español (máximo 8 palabras) para esta conversación, sin comillas ni punto final." },
+        { role: "user", content: firstPrompt.slice(0, 500) },
+      ],
+      stream: false,
+      max_tokens: Math.min(24, model.maxOutput),
+    }),
+    referrerPolicy: "no-referrer", credentials: "omit",
+  });
+  const data = await reply(response) as { choices?: Array<{ message?: { content?: string | null } }> };
+  return data.choices?.[0]?.message?.content ?? "";
+}
+
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
   signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void): Promise<StreamResult> {
   const response = await fetch(endpoint("/v1/chat/completions"), {

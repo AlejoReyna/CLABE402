@@ -1,8 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  IMAGE_TRIM_PLACEHOLDER, IMAGE_TRIM_TARGET_BYTES, estimateContextTokens, trimOldImages, type HistoryMessage,
+  IMAGE_TRIM_PLACEHOLDER, IMAGE_TRIM_TARGET_BYTES, cleanGeneratedTitle, estimateContextTokens,
+  fallbackTitle, trimOldImages, type HistoryMessage,
 } from "../../chat/src/threads.js";
+
+test("T9 título de respaldo: primeras 6 palabras; limpieza del título generado", () => {
+  assert.equal(fallbackTitle("¿Cómo está el clima hoy en la Ciudad de México?"), "¿Cómo está el clima hoy en");
+  assert.equal(fallbackTitle("  hola   mundo  "), "hola mundo");
+  assert.equal(fallbackTitle(""), "Hilo nuevo");
+  assert.equal(cleanGeneratedTitle('"Clima en CDMX hoy"\n'), "Clima en CDMX hoy");
+  assert.equal(cleanGeneratedTitle("  «Una   mañana   tranquila» "), "Una mañana tranquila");
+});
 
 test("T11 estimación de contexto: prompt real + bytes/4 + 765 por imagen", () => {
   assert.equal(estimateContextTokens(10_000, "abcd", 0), 10_001);
