@@ -108,7 +108,9 @@ Exporta `TEST_DATABASE_URL` con una base PostgreSQL aislada. Para ejecutar la pr
 
 Las respuestas en vivo del chat (`X-Clabe402-Events: 1`) se pueden reanudar tras una desconexión
 desde `GET /v1/chat/streams/:id?after=<n>`: el gateway guarda los frames en memoria (TTL 5 min,
-máx. 200 respuestas, 2 MB por respuesta) y no aborta el upstream al desconectarse el chat.
+máx. 50 respuestas, 512 KB por respuesta; el TTL cuenta desde el último frame) y no aborta el
+upstream al desconectarse el chat. Si una respuesta supera su límite y se corta la conexión,
+reanudar responde `410 stream_not_resumable` en vez de devolver un texto con huecos.
 Esto funciona con **una sola instancia** (Lightsail hoy); con varias réplicas haría falta un
 store compartido.
 
