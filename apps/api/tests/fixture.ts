@@ -32,6 +32,8 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
 }
 
 export type FixtureAppOptions = {
+  /** Replaces the default secondary model (e.g. a managed Bedrock one). */
+  secondaryModel?: import("../src/domain/catalog.js").SecondaryModelOption;
   webSearch?: import("../src/ports/services.js").WebSearchProvider;
   harness?: import("../src/application/chat.js").HarnessOptions;
   inviteRequired?: boolean; adminToken?: string; adminApiKey?: string; adminOtpEmail?: string;
@@ -115,9 +117,9 @@ export async function fixture(
   const upstream = await listen(provider);
   const secret = randomBytes(32).toString("base64");
   const signer = new Webhook(secret);
-  const { extraModels, ...createOptions } = appOptions;
+  const { extraModels, secondaryModel, ...createOptions } = appOptions;
   const models = catalog(19_770_000n, 1_200_000n, {
-    ...(enableSecondary ? { secondaryModel: {
+    ...(secondaryModel ? { secondaryModel } : enableSecondary ? { secondaryModel: {
       id: "qwen3.6-35b-a3b-pro",
       label: "Qwen 3.6 35B A3B Pro (Apache 2.0)",
       upstream: "Qwen/Qwen3.6-35B-A3B-Pro",
