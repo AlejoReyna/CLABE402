@@ -1,5 +1,6 @@
 import type { ChatRequest, WebSearchProvider } from "../ports/services.js";
 import { redactSecrets } from "./secrets.js";
+import { calculate } from "./calculator.js";
 
 type ToolDef = NonNullable<ChatRequest["tools"]>[number];
 
@@ -12,9 +13,21 @@ type ToolDef = NonNullable<ChatRequest["tools"]>[number];
  */
 export const WEB_SEARCH_TOOL = "web_search";
 export const WEB_FETCH_TOOL = "web_fetch";
+export const CURRENT_TIME_TOOL = "current_time";
+export const CALCULATE_TOOL = "calculate";
+
+/** Tools billed through Tavily (cap + per-call price). The rest are free, computed locally. */
+export function isWebToolName(name: string): boolean {
+  return name === WEB_SEARCH_TOOL || name === WEB_FETCH_TOOL;
+}
+
+/** Free server tools: they run locally, never hit Tavily, and are not billed. */
+export function isFreeServerToolName(name: string): boolean {
+  return name === CURRENT_TIME_TOOL || name === CALCULATE_TOOL;
+}
 
 export function isServerToolName(name: string): boolean {
-  return name === WEB_SEARCH_TOOL || name === WEB_FETCH_TOOL;
+  return isWebToolName(name) || isFreeServerToolName(name);
 }
 
 export const serverToolDefinitions: ToolDef[] = [
@@ -47,7 +60,37 @@ export const serverToolDefinitions: ToolDef[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: CURRENT_TIME_TOOL,
+      description: "Hora actual según el reloj del servidor. Devuelve la hora local en la zona indicada (por defecto America/Mexico_City), la UTC y el día de la semana en español. Úsala para cualquier pregunta sobre la fecha u hora actuales.",
+      parameters: {
+        type: "object",
+        properties: {
+          timezone: { type: "string", description: "Nombre de zona horaria IANA, p. ej. America/Mexico_City o Europe/Madrid. Por defecto America/Mexico_City." },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: CALCULATE_TOOL,
+      description: "Calculadora aritmética segura. Evalúa una expresión con + - * / % ^, paréntesis, decimales y las funciones sqrt, abs, round, floor, ceil, min, max, log, ln y exp. Úsala para cualquier cálculo numérico en vez de hacerlo de cabeza.",
+      parameters: {
+        type: "object",
+        properties: {
+          expression: { type: "string", description: "Expresión aritmética, p. ej. \"(1200 * 1.16) / 3\"." },
+        },
+        required: ["expression"],
+      },
+    },
+  },
 ];
+
+/** Only the Tavily-backed pair: what native Anthropic/OpenAI hosted web_search maps to. */
+export const webToolDefinitions = serverToolDefinitions.filter((def) => isWebToolName(def.function.name));
 
 function toolArguments(raw: string): Record<string, unknown> {
   try {
@@ -89,13 +132,54 @@ const errorExecution = (message: string): ServerToolExecution => ({
   text: JSON.stringify({ error: message }), charged: false, webExecuted: false, sources: [], failed: true,
 });
 
-/** Executes one server tool call. Failures come back as tool JSON so the model can recover honestly. */
+export const DEFAULT_TIMEZONE = "America/Mexico_City";
+
+function currentTime(args: Record<string, unknown>, now: Date): ServerToolExecution {
+  const timezone = typeof args.timezone === "string" && args.timezone.trim()
+    ? args.timezone.trim() : DEFAULT_TIMEZONE;
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("es-MX", {
+      timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23", weekday: "long",
+    });
+  } catch {
+    return errorExecution(`Zona horaria inválida: ${timezone}. Usa un nombre IANA como America/Mexico_City.`);
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(now).map((p) => [p.type, p.value]));
+  const weekday = String(parts.weekday ?? "").toLowerCase();
+  const localIso = `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}`;
+  return {
+    text: JSON.stringify({ timezone, local_iso: localIso, utc_iso: now.toISOString(), weekday }),
+    charged: false, webExecuted: false, sources: [],
+  };
+}
+
+function freeExecution(text: string): ServerToolExecution {
+  return { text, charged: false, webExecuted: false, sources: [] };
+}
+
+/**
+ * Executes one server tool call. Failures come back as tool JSON so the model can recover honestly.
+ * Free tools (current_time/calculate) run locally and need no provider; web tools require one.
+ */
 export async function executeServerToolDetailed(
-  provider: WebSearchProvider, name: string, rawArguments: string,
+  provider: WebSearchProvider | undefined, name: string, rawArguments: string,
+  options: { now?: Date } = {},
 ): Promise<ServerToolExecution> {
   const args = toolArguments(rawArguments);
   try {
-    if (provider.enabled === false) {
+    if (name === CURRENT_TIME_TOOL) return currentTime(args, options.now ?? new Date());
+    if (name === CALCULATE_TOOL) {
+      const expression = String(args.expression ?? "").trim();
+      if (!expression) return errorExecution("calculate requiere expression.");
+      try {
+        return freeExecution(JSON.stringify({ expression, result: calculate(expression) }));
+      } catch (error) {
+        return errorExecution(error instanceof Error ? error.message : "La expresión no se pudo evaluar.");
+      }
+    }
+    if (!provider || provider.enabled === false) {
       return errorExecution("La búsqueda web no está disponible en este despliegue.");
     }
     if (name === WEB_SEARCH_TOOL) {

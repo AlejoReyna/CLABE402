@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatRequest } from "../ports/services.js";
 import { defaultMaxCompletionTokens, isAllowedImageUrl } from "./chat.js";
-import { serverToolDefinitions, type ServerToolExecution } from "./web-tools.js";
+import { webToolDefinitions, type ServerToolExecution } from "./web-tools.js";
 
 /**
  * Anthropic Messages API (POST /v1/messages), the only format Claude Code speaks through ANTHROPIC_BASE_URL.
@@ -157,7 +157,7 @@ export function messagesToChat(request: MessagesRequest): ChatRequest {
   for (const entry of request.tools ?? []) {
     // Anthropic native web_search (web_search_…) maps to the gateway-executed server tools.
     if (isNativeWebSearchTool(entry)) {
-      for (const def of serverToolDefinitions) {
+      for (const def of webToolDefinitions) {
         if (!tools.some((t) => t.function.name === def.function.name)) tools.push(def);
       }
       continue;

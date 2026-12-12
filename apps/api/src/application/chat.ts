@@ -13,8 +13,8 @@ import {
 import type { catalog } from "../domain/catalog.js";
 import { withRuntimeContext, type RuntimeContext } from "../domain/identity.js";
 import {
-  WEB_TOOL_LIMIT_NOTICE, executeServerToolDetailed, isServerToolName, serverToolCallKey,
-  type ServerToolExecution, type ServerToolSource,
+  WEB_TOOL_LIMIT_NOTICE, executeServerToolDetailed, isFreeServerToolName, isServerToolName, isWebToolName,
+  serverToolCallKey, type ServerToolExecution, type ServerToolSource,
 } from "../domain/web-tools.js";
 import { redactSecrets } from "../domain/secrets.js";
 import type { ChatRequest, LlmProvider, UsageLedger, WebSearchProvider } from "../ports/services.js";
@@ -309,10 +309,25 @@ export class ChatGateway {
     });
   }
 
-  /** Gateway-executed web tools run only when the client declared them (or the hosted Responses equivalent). */
+  /**
+   * Gateway-executed tools run only when the client declared them (or the hosted Responses
+   * equivalent). Web tools additionally need Tavily configured; free tools (current_time,
+   * calculate) run locally either way.
+   */
   private wantsServerTools(input: ChatRequest): boolean {
-    if (!this.webSearch || this.webSearch.enabled === false || this.runtime.searchEnabled === false) return false;
     const names = (input.tools ?? []).map((tool) => tool.function.name).filter(isServerToolName);
+    if (!names.length || input.tool_choice === "none") return false;
+    if (input.tool_choice && typeof input.tool_choice === "object"
+      && input.tool_choice.type === "function" && !isServerToolName(input.tool_choice.function.name)) return false;
+    // Free tools always loop (they run locally); web tools loop when Tavily is configured.
+    // With both declared and no Tavily, the model still gets calculated answers and an honest
+    // "web unavailable" tool result for searches instead of promises it cannot keep.
+    return names.some(isFreeServerToolName) || this.wantsWebTools(input);
+  }
+
+  private wantsWebTools(input: ChatRequest): boolean {
+    if (!this.webSearch || this.webSearch.enabled === false || this.runtime.searchEnabled === false) return false;
+    const names = (input.tools ?? []).map((tool) => tool.function.name).filter(isWebToolName);
     if (!names.length || input.tool_choice === "none") return false;
     if (input.tool_choice && typeof input.tool_choice === "object"
       && input.tool_choice.type === "function" && !isServerToolName(input.tool_choice.function.name)) return false;
@@ -338,12 +353,12 @@ export class ChatGateway {
    * and are recorded for billing (T4), live events (T5) and native Messages blocks (T6).
    */
   private async executeOneTool(loop: LoopState, name: string, rawArguments: string): Promise<string> {
-    const search = this.webSearch!;
+    const free = isFreeServerToolName(name);
     const key = serverToolCallKey(name, rawArguments);
     const previous = loop.dedup.get(key);
     if (previous) return previous.text;
-    if (loop.webExecutedCalls >= loop.webMaxPerRequest) return WEB_TOOL_LIMIT_NOTICE;
-    loop.webExecutedCalls++;
+    if (!free && loop.webExecutedCalls >= loop.webMaxPerRequest) return WEB_TOOL_LIMIT_NOTICE;
+    if (!free) loop.webExecutedCalls++;
     let query: string | undefined;
     let url: string | undefined;
     try {
@@ -352,7 +367,7 @@ export class ChatGateway {
       url = typeof parsed.url === "string" ? parsed.url : undefined;
     } catch { /* the executor reports malformed arguments */ }
     loop.onToolStart?.({ name, query, url, domain: url ? safeDomain(url) : undefined });
-    const execution = await executeServerToolDetailed(search, name, rawArguments);
+    const execution = await executeServerToolDetailed(this.webSearch, name, rawArguments);
     if (execution.charged) loop.webChargedCalls++;
     loop.dedup.set(key, execution);
     loop.executions.push({ ...execution, name });
@@ -367,7 +382,7 @@ export class ChatGateway {
     const searchEnabled = this.webSearch && this.webSearch.enabled !== false
       ? this.runtime.searchEnabled ?? true : false;
     const contextual = withRuntimeContext(input, model, { ...this.runtime, ...model.runtime, searchEnabled });
-    if (!this.wantsServerTools(contextual) || !this.webSearch) {
+    if (!this.wantsServerTools(contextual)) {
       return this.provider.complete(contextual, model.upstream, maxTokens, signal);
     }
     const state = loop ?? newLoopState(this.effectiveWebMax(options));
@@ -550,7 +565,7 @@ export class ChatGateway {
     const webUnitMxn = webToolUnitMxn(this.harness.webToolPriceUsdMicros ?? 8_000n, this.exchange, this.markup);
     // Worst case for web tools: every allowed execution actually hits Tavily. Cache hits and
     // duplicates are not charged at settle, but the reservation must cover the cap up front.
-    const webReserve = this.wantsServerTools(input) ? BigInt(this.effectiveWebMax(options)) * webUnitMxn : 0n;
+    const webReserve = this.wantsWebTools(input) ? BigInt(this.effectiveWebMax(options)) * webUnitMxn : 0n;
     const required = (predicted > this.minReservation ? predicted : this.minReservation) + webReserve;
     const balance = await this.ledger.reserve(id, account, required, model.public.id);
     if (balance !== null) {

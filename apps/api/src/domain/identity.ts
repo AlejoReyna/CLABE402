@@ -1,5 +1,5 @@
 import type { ChatRequest } from "../ports/services.js";
-import { isServerToolName } from "./web-tools.js";
+import { isWebToolName } from "./web-tools.js";
 
 /**
  * Runtime context the gateway injects ahead of every client system prompt.
@@ -79,7 +79,7 @@ export function withRuntimeContext<T extends ChatRequest>(input: T, model: Runti
   if (input.messages.some((m) => (m.role === "system" || m.role === "developer") && messageText(m.content).includes(RUNTIME_CONTEXT_MARKER))) {
     return input;
   }
-  const hasWebTools = (input.tools ?? []).some((tool) => isServerToolName(tool.function.name));
+  const hasWebTools = (input.tools ?? []).some((tool) => isWebToolName(tool.function.name));
   const prompt = runtimeSystemPrompt(model, runtime, hasWebTools);
   return { ...input, messages: [{ role: "system", content: prompt }, ...input.messages] };
 }
