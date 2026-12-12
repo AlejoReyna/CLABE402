@@ -30,6 +30,13 @@ import panelRightOpen from "lucide/icons/panel-right-open.svg?raw";
 import scale from "lucide/icons/scale.svg?raw";
 import imagePlus from "lucide/icons/image-plus.svg?raw";
 import globe from "lucide/icons/globe.svg?raw";
+import search from "lucide/icons/search.svg?raw";
+import brain from "lucide/icons/brain.svg?raw";
+import clock from "lucide/icons/clock.svg?raw";
+import calculator from "lucide/icons/calculator.svg?raw";
+import wrench from "lucide/icons/wrench.svg?raw";
+import chevronDown from "lucide/icons/chevron-down.svg?raw";
+import circleX from "lucide/icons/circle-x.svg?raw";
 
-export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone, zap, copy, check, fileText, webhook, panelRight, panelLeftClose, panelLeftOpen, panelRightClose, panelRightOpen, scale, imagePlus, globe };
+export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, phone, zap, copy, check, fileText, webhook, panelRight, panelLeftClose, panelLeftOpen, panelRightClose, panelRightOpen, scale, imagePlus, globe, search, brain, clock, calculator, wrench, chevronDown, circleX };
 export type IconName = keyof typeof icons;
