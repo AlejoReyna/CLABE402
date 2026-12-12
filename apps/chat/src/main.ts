@@ -22,6 +22,7 @@ const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español d
 const HISTORY_TURNS = 12;
 const PRO_STORE = "rfl.chat.pro";
 const DEPTH_STORE = "rfl.chat.depth";
+const WEB_STORE = "rfl.chat.web";
 const EMAIL_STORE = "rfl.email";
 /* Fallback display rates (MXN per 1M tokens) until /v1/models answers. */
 const FALLBACK = { id: "qwen3.6-35b-a3b", input: 9.4896, output: 28.4688 };
@@ -59,6 +60,8 @@ let allowCent = false;
 let gift: GiftCheckoutController | undefined;
 let pendingPayment: { stop(): void } | undefined;
 let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
+/** "Buscar en la web" toggle (T7): on = web tools (loop) or clabe402_web (prefetch). */
+let webOn = localStorage.getItem(WEB_STORE) !== "0";
 /** Model picked in the header selector, by id ("1" = the always-on model, from older versions of the chat). */
 let selectedId = localStorage.getItem(PRO_STORE) ?? "";
 /** Last GPU status from /v1/gpu/status, and when it arrived (to count elapsed time without trusting the local clock). */
@@ -781,7 +784,7 @@ async function respond() {
           ? "Buscando: " + (event.query || "…")
           : event.name + "…";
       if (nearBottom()) scrollDown(false);
-    });
+    }, { webOn });
     if (result.kind === "payment") {
       li.remove();
       setStatus("402", "Payment Required · recarga con CoDi", "pay");
@@ -1379,7 +1382,23 @@ function updateEstimate() {
     ? `~${(estIn + maxOut).toLocaleString("es-MX")} tok · ~$${estCost.toFixed(4)} MXN`
     : `Est. ~$${estCost.toFixed(4)} MXN`;
   updateContextMeter(m);
+  updateWebToggle();
 }
+
+/** Web toggle state for the current model: disabled when the model has web access off (T7). */
+function updateWebToggle() {
+  const toggle = $<HTMLButtonElement>("web-toggle");
+  const off = (displayModel().serverTools ?? "loop") === "off";
+  toggle.disabled = off;
+  toggle.dataset.mode = displayModel().serverTools ?? "loop";
+  toggle.setAttribute("aria-pressed", String(webOn && !off));
+  toggle.title = off ? "Este modelo no busca en la web" : "Buscar en la web";
+}
+$("web-toggle").addEventListener("click", () => {
+  webOn = !webOn;
+  try { localStorage.setItem(WEB_STORE, webOn ? "1" : "0"); } catch { /* private mode */ }
+  updateWebToggle();
+});
 
 /** "Contexto: N%" against the model's context_length, only when it exposes one (T11). */
 function updateContextMeter(m: Model) {
