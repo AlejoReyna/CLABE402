@@ -1,8 +1,10 @@
 import { fileURLToPath } from "node:url";
+import pg from "pg";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { config } from "./config.js";
 import { PostgresStore } from "./adapters/postgres.js";
+import { PostgresInferenceMetrics } from "./adapters/inference-metrics.js";
 import { PeyHttp } from "./adapters/pey.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
@@ -142,6 +144,22 @@ const runtime = {
   // No Tavily key → web tools are off entirely (the identity block says there is no internet).
   searchEnabled: settings.WEB_SEARCH_ENABLED && Boolean(settings.WEB_SEARCH_API_KEY),
 };
+const metricsPool = new pg.Pool({
+  connectionString: settings.DATABASE_URL, max: 1, connectionTimeoutMillis: 1000, statement_timeout: 1000, query_timeout: 1500,
+});
+metricsPool.on("error", () => { /* Subsequent writes report failures through the writer counters. */ });
+const inferenceMetrics = new PostgresInferenceMetrics(metricsPool);
+let lastMetrics = "";
+const logInferenceMetrics = (stats = inferenceMetrics.stats(), force = false) => {
+  const snapshot = JSON.stringify(stats);
+  if (force || (stats.received && snapshot !== lastMetrics)) {
+    lastMetrics = snapshot;
+    console.info(JSON.stringify({ event: "inference_metrics_writer", ...stats }));
+  }
+};
+const metricsTimer = setInterval(logInferenceMetrics, 60_000);
+metricsTimer.unref();
+
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
   return charges.create(account, { method: "qr", amount_mxn: settings.ALLOW_TEST_CENT ? 0.01 : 20 });
@@ -151,7 +169,8 @@ settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
 { webSearchMaxPerRequest: settings.WEB_SEARCH_MAX_PER_REQUEST,
   webToolPriceUsdMicros: settings.webToolPriceUsdMicros,
   resumableMaxRecords: settings.RESUMABLE_STREAMS_MAX,
-  resumableMaxBytes: settings.RESUMABLE_STREAM_MAX_BYTES });
+  resumableMaxBytes: settings.RESUMABLE_STREAM_MAX_BYTES,
+  inferencePrimaryGpu: settings.GPU_MODEL ?? null, inferenceMetrics });
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(
@@ -232,9 +251,25 @@ const refundGifts = () => store.refundExpiredGiftVouchers()
 void refundGifts();
 const refundTimer = setInterval(refundGifts, 3_600_000);
 refundTimer.unref();
+let shuttingDown = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
-    server.close(() => void store.pool.end());
+    if (shuttingDown) return;
+    shuttingDown = true;
+    clearInterval(refundTimer);
+    clearInterval(metricsTimer);
+    let flushing: Promise<void> | undefined;
+    const flush = () => flushing ??= inferenceMetrics.close(1500).then((stats) => {
+      logInferenceMetrics(stats, true);
+      void metricsPool.end().catch(() => undefined);
+    });
+    server.close(() => {
+      clearTimeout(drainTimer);
+      void flush();
+      void store.pool.end();
+    });
+    const drainTimer = setTimeout(() => void flush(), 3250);
+    drainTimer.unref();
     setTimeout(() => process.exit(0), 5000).unref();
   });
 }

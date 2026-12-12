@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readSse, usageSchema } from "@refillmx/shared";
+import { usageSchema } from "@refillmx/shared";
 import type { Charge, Usage } from "@refillmx/shared";
 import { z } from "zod";
 import { money, quote, webToolUnitMxn } from "../domain/money.js";
@@ -18,6 +18,10 @@ import {
 } from "../domain/web-tools.js";
 import { redactSecrets } from "../domain/secrets.js";
 import type { ChatRequest, LlmProvider, UsageLedger, WebSearchProvider } from "../ports/services.js";
+import {
+  InferenceTrace, inferenceAttempt, inferenceFailure, inferenceFrames, isWarmingResponse,
+  rejectInferenceFormat, streamAttempt, type InferenceMetrics, type InferenceRequest, type Outcome,
+} from "./inference-observability.js";
 
 type Model = ReturnType<typeof catalog>[number];
 
@@ -78,6 +82,8 @@ export type HarnessOptions = {
   webToolPriceUsdMicros?: bigint;
   /** Injectable delay for upstream retries (tests pass an instant sleep). */
   sleep?: (ms: number) => Promise<void>;
+  inferenceMetrics?: InferenceMetrics;
+  inferencePrimaryGpu?: string | null;
 };
 
 export type ToolStartEvent = {
@@ -89,6 +95,9 @@ export type ToolStartEvent = {
 
 /** Per-request state accumulated by the server tool loop: billing counts, sources, native executions. */
 export type LoopState = {
+  trace?: InferenceTrace;
+  inferenceRound?: number;
+  fallbackReason?: "provider_rejected" | "gpu_warming" | "provider_unavailable";
   /** Executions that actually hit Tavily (cache hits / duplicates excluded). Billed in T4. */
   webChargedCalls: number;
   /** Web tool executions attempted against the provider (counts toward the per-request cap). */
@@ -208,6 +217,7 @@ export function newLoopState(webMaxPerRequest: number, onToolStart?: LoopState["
 }
 
 type ChatOptions = {
+  requestedModelId?: string;
   sessionId?: string;
   fallbackModel?: Model;
   /** True only when the request carried `X-Clabe402-Events: 1` (our chat). Enables live SSE events. */
@@ -237,12 +247,14 @@ type ResponsesOptions = ChatOptions & {
   suggestCharge?: (account: string) => Promise<Charge | null>;
 };
 
+type Settle = (usage: Usage, source?: "provider" | "estimated" | "aggregate" | "synthetic") => Promise<void>;
+
 type ExecuteContext = {
   response: Response;
   model: Model;
   promptBudget: number;
   upstreamAbort: AbortController;
-  settle: (usage: Usage) => Promise<void>;
+  settle: Settle;
   release: () => Promise<void>;
   loop: LoopState;
 };
@@ -312,7 +324,7 @@ async function settleStreamUsage(params: {
   done: boolean;
   promptBudget: number;
   streamedChars: number;
-  settle: (usage: Usage) => Promise<void>;
+  settle: Settle;
   release: () => Promise<void>;
 }) {
   let usage = params.usage;
@@ -323,7 +335,7 @@ async function settleStreamUsage(params: {
       const completion_tokens = Math.max(1, Math.ceil(params.streamedChars / 3));
       usage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
     }
-    if (usage && (params.done || params.deliveredOutput)) await params.settle(usage);
+    if (usage && (params.done || params.deliveredOutput)) await params.settle(usage, params.usage ? "provider" : "estimated");
     else await params.release();
   } catch {
     settled = false;
@@ -332,25 +344,56 @@ async function settleStreamUsage(params: {
   return { usage, settled };
 }
 
-/** One log line with why an upstream stream broke (a provider error frame, bad JSON, a reset). No request content. */
+class ProviderStreamError extends Error {}
+
+/** Provider errors may echo inputs. Log only a category and a catalog identifier. */
 function logStreamInterruption(model: string, error: unknown) {
-  const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  console.error("Stream del proveedor interrumpido", redactSecrets(JSON.stringify({ model, reason: reason.slice(0, 300) })));
+  const category = error instanceof ProviderStreamError ? "provider_error"
+    : error instanceof SyntaxError || error instanceof z.ZodError ? "invalid_response"
+    : inferenceFailure(error, undefined, "interrupted");
+  console.error("Stream del proveedor interrumpido", { model, category });
 }
 
-/** A provider error sent inside a 200 stream ({"error": {...}}) becomes an interruption with its own code and message. */
-function upstreamStreamError(data: unknown): Error | undefined {
-  if (!data || typeof data !== "object" || !("error" in data)) return undefined;
-  const error = (data as { error: unknown }).error;
-  const detail = error && typeof error === "object" ? error as Record<string, unknown> : { message: String(error) };
-  return new Error(`El proveedor mandó un error en el stream: ${String(detail.code ?? detail.type ?? "")} ${String(detail.message ?? "")}`.trim());
+function parseStreamChunk(data: string, attempt?: ReturnType<typeof streamAttempt>) {
+  try {
+    const parsed: unknown = JSON.parse(data);
+    if (parsed && typeof parsed === "object" && "error" in parsed) {
+      throw new ProviderStreamError("Error del proveedor en el stream");
+    }
+    const chunk = streamChunk.parse(parsed);
+    attempt?.frame(data.length, chunk);
+    return chunk;
+  } catch (error) {
+    attempt?.finish(error instanceof ProviderStreamError ? "provider_error" : "invalid_response");
+    throw error;
+  }
 }
 
-function parseStreamChunk(data: string) {
-  const parsed: unknown = JSON.parse(data);
-  const failure = upstreamStreamError(parsed);
-  if (failure) throw failure;
-  return streamChunk.parse(parsed);
+async function readProviderReply(response: Response) {
+  const attempt = inferenceAttempt(response);
+  let raw: unknown;
+  try {
+    raw = await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) attempt?.json(undefined, "invalid_response");
+    else attempt?.bodyError(error);
+    throw error;
+  }
+  try {
+    const body = providerReply.parse(raw);
+    attempt?.json(body, "ok");
+    return body;
+  } catch (error) {
+    // A well-shaped reply can lack billable usage. Observe its shape independently
+    // from the existing gateway rule that requires usage for JSON settlement.
+    if (attempt) {
+      const value = raw && typeof raw === "object" ? raw as Record<string, unknown> : undefined;
+      const usage = usageSchema.safeParse(value?.usage);
+      attempt.json({ choices: value?.choices, usage: usage.success ? usage.data : undefined },
+        value && "error" in value ? "provider_error" : "invalid_response");
+    }
+    throw error;
+  }
 }
 
 export class ChatGateway {
@@ -376,24 +419,26 @@ export class ChatGateway {
   }
 
   async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
-    return this.execute(account, model, input, options, {}, async ({
-      response, model: resolved, promptBudget, upstreamAbort, settle, release,
+    return this.execute(account, model, input, options, "chat", {}, async ({
+      response, model: resolved, promptBudget, upstreamAbort, settle, release, loop,
     }) => {
       if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
-        return this.stream(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release);
+        if (loop.trace) loop.trace.streamEffective = true;
+        return this.stream(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release, loop.trace);
       }
       if (input.stream) {
+        rejectInferenceFormat(response);
         upstreamAbort.abort();
         throw new Error("Expected an upstream stream");
       }
-      const body = providerReply.parse(await response.json());
+      const body = await readProviderReply(response);
       await settle(body.usage);
       return Response.json({ ...body, model: resolved.public.id });
     });
   }
 
   async runResponses(account: string, model: Model, input: ChatRequest, options: ResponsesOptions = {}) {
-    return this.execute(account, model, input, options, {
+    return this.execute(account, model, input, options, "responses", {
       suggestCharge: options.suggestCharge,
       format402: (balance, required, charge) => {
         const summary = `Saldo insuficiente en Clabe402 (disponible: $${money(balance)} MXN, requerido: $${money(required)} MXN).`;
@@ -401,15 +446,17 @@ export class ChatGateway {
           ? `${summary} Recarga con CoDi en: ${charge.payment_url}`
           : `${summary} Recarga saldo en MXN vía CoDi y vuelve a enviar la solicitud.`;
       },
-    }, async ({ response, model: resolved, promptBudget, upstreamAbort, settle, release }) => {
+    }, async ({ response, model: resolved, promptBudget, upstreamAbort, settle, release, loop }) => {
       if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
-        return this.streamResponses(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release);
+        if (loop.trace) loop.trace.streamEffective = true;
+        return this.streamResponses(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release, loop.trace);
       }
       if (input.stream) {
+        rejectInferenceFormat(response);
         upstreamAbort.abort();
         throw new Error("Expected an upstream stream");
       }
-      const body = providerReply.parse(await response.json());
+      const body = await readProviderReply(response);
       await settle(body.usage);
       const parsed = providerChoice.safeParse(body.choices[0]);
       const message = parsed.success ? parsed.data.message : undefined;
@@ -511,6 +558,7 @@ export class ChatGateway {
     if (execution.charged) loop.webChargedCalls++;
     loop.dedup.set(key, execution);
     loop.executions.push({ ...execution, name });
+    if (loop.trace) loop.trace.toolsExecuted++;
     for (const source of execution.sources) {
       if (!loop.sources.some((s) => s.url === source.url)) loop.sources.push(source);
     }
@@ -525,12 +573,24 @@ export class ChatGateway {
    * WakingProvider answers 503 with an empty body, and those are left to the warmup path.
    * The reservation is taken once in execute(), so a retry never double-books.
    */
-  private async completeWithRetry(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal): Promise<Response> {
+  private async completeWithRetry(request: ChatRequest, model: Model, maxTokens: number, signal: AbortSignal | undefined, loop: LoopState): Promise<Response> {
     const sleep = this.harness.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
     const delays = [500, 1_000];
     for (let attempt = 0; ; attempt++) {
       try {
-        const response = await this.provider.complete(request, upstreamModel, maxTokens, signal);
+        const complete = () => this.provider.complete(request, model.upstream, maxTokens, signal);
+        const response = loop.trace ? await loop.trace.complete({
+          model_id: model.public.id,
+          upstream_model_id: model.upstream,
+          provider: model.runtime ? model.runtime.provider ?? null : this.runtime.provider ?? null,
+          gpu: model.runtime ? model.runtime.gpu ?? null
+            : this.harness.inferencePrimaryGpu === undefined ? this.runtime.gpu ?? null : this.harness.inferencePrimaryGpu,
+          region: model.runtime ? model.runtime.region ?? null : this.runtime.region ?? null,
+          attempt: attempt + 1,
+          upstream_stream_requested: request.stream === true,
+          round: loop.inferenceRound ?? 1,
+          fallback_reason: loop.fallbackReason ?? null,
+        }, complete, signal) : await complete();
         const retryable = [502, 503, 504].includes(response.status) && response.body !== null;
         if (!retryable || attempt >= delays.length) return response;
         await response.body?.cancel().catch(() => undefined);
@@ -603,7 +663,7 @@ export class ChatGateway {
       usageAgg = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
     };
     let current: ChatRequest = { ...contextual, stream: true, stream_options: { include_usage: true } };
-    const first = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+    const first = await this.completeWithRetry(current, model, maxTokens, signal, state);
     if (!first.ok) return first;
 
     const stream = new ReadableStream<Uint8Array>({
@@ -624,8 +684,8 @@ export class ChatGateway {
         const process = async (response: Response, round: number): Promise<void> => {
           const contentType = response.headers.get("content-type") ?? "";
           if (!contentType.includes("text/event-stream")) {
-            const raw = await response.json() as Record<string, unknown>;
-            const body = providerReply.parse(raw);
+            const body = await readProviderReply(response);
+            if (state.trace) state.trace.aggregated = true;
             addUsage(body.usage);
             const parsed = providerChoice.safeParse(body.choices[0]);
             const message = parsed.success ? parsed.data.message : undefined;
@@ -648,7 +708,8 @@ export class ChatGateway {
                   ...results,
                 ],
               };
-              const next = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+              state.inferenceRound = (state.inferenceRound ?? 1) + 1;
+              const next = await this.completeWithRetry(current, model, maxTokens, signal, state);
               if (!next.ok) {
                 await next.body?.cancel().catch(() => undefined);
                 send(this.failureFrame(this.failureForStatus(model, next.status, options)));
@@ -660,13 +721,14 @@ export class ChatGateway {
             const delta = message?.tool_calls?.length ? { tool_calls: message.tool_calls } : { content: message?.content ?? "" };
             const finish = (body.choices[0] as { finish_reason?: string | null } | undefined)?.finish_reason ?? null;
             sendFrame(JSON.stringify({
-              id: typeof raw.id === "string" ? raw.id : chunkId, object: "chat.completion.chunk", created: 0, model: model.upstream,
+              id: typeof body.id === "string" ? body.id : chunkId, object: "chat.completion.chunk", created: 0, model: model.upstream,
               choices: [{ index: 0, delta, finish_reason: finish }],
             }));
             sendUsageAndDone();
             return;
           }
 
+          if (state.trace) state.trace.aggregated = true;
           // G2 option (a): preamble text streams live, but tool-call deltas are deferred until
           // the round ends. A round asking only for server tools is then executed here and its
           // tool deltas never reach the client; a final/mixed round replays them untouched.
@@ -679,10 +741,12 @@ export class ChatGateway {
             for (const data of preBuffer) sendFrame(data);
             preBuffer = [];
           };
-          for await (const frame of readSse(response.body!)) {
+          const attempt = streamAttempt(response.body!);
+          let terminal = false;
+          for await (const frame of inferenceFrames(response.body!)) {
             signal?.throwIfAborted();
-            if (frame.data === "[DONE]") break;
-            const chunk = parseStreamChunk(frame.data);
+            if (frame.data === "[DONE]") { terminal = true; break; }
+            const chunk = parseStreamChunk(frame.data, attempt);
             let forwardData = frame.data;
             if (chunk.usage) {
               addUsage(chunk.usage);
@@ -737,6 +801,7 @@ export class ChatGateway {
               preBuffer.push(forwardData);
             }
           }
+          attempt?.end(terminal, true);
           const calls = [...toolMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({
             id: v.id, type: "function" as const, function: { name: v.name, arguments: v.arguments },
           }));
@@ -757,7 +822,8 @@ export class ChatGateway {
                 ...results,
               ],
             };
-            const next = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+            state.inferenceRound = (state.inferenceRound ?? 1) + 1;
+            const next = await this.completeWithRetry(current, model, maxTokens, signal, state);
             if (!next.ok) {
               await next.body?.cancel().catch(() => undefined);
               send(this.failureFrame(this.failureForStatus(model, next.status, options)));
@@ -789,8 +855,9 @@ export class ChatGateway {
     return new Response(stream, { headers: sseHeaders });
   }
 
-  private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal,
-    loop?: LoopState, options: ChatOptions = {}): Promise<Response> {
+  private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal: AbortSignal | undefined,
+    state: LoopState, options: ChatOptions = {}): Promise<Response> {
+    if (state.trace) state.trace.aggregated = false;
     // clabe402_web is our chat's toggle: consumed here, stripped before the upstream.
     const { clabe402_web: _webFlag, ...withoutFlag } = input;
     const searchEnabled = this.webSearch && this.webSearch.enabled !== false && model.serverTools !== "off"
@@ -802,9 +869,8 @@ export class ChatGateway {
     }
     const prefetch = this.prefetchActive(model, input, options);
     if (!this.wantsServerTools(contextual, model) && !prefetch) {
-      return this.completeWithRetry(contextual, model.upstream, maxTokens, signal);
+      return this.completeWithRetry(contextual, model, maxTokens, signal, state);
     }
-    const state = loop ?? newLoopState(this.effectiveWebMax(options));
     contextual = await this.applyPrefetch(contextual, state, model, input, options);
     if (input.stream) {
       return this.callUpstreamStreaming(model, contextual, input, maxTokens, signal, state, options);
@@ -815,17 +881,18 @@ export class ChatGateway {
     let final: Record<string, unknown> = {};
     for (let round = 0; round <= maxToolRounds; round++) {
       signal?.throwIfAborted();
-      const response = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+      if (round > 0) state.inferenceRound = (state.inferenceRound ?? 1) + 1;
+      const response = await this.completeWithRetry(current, model, maxTokens, signal, state);
       if (!response.ok) return response;
-      const raw = await response.json() as Record<string, unknown>;
-      const body = providerReply.parse(raw);
+      const body = await readProviderReply(response);
+      if (state.trace) state.trace.aggregated = true;
       usage = {
         prompt_tokens: usage.prompt_tokens + body.usage.prompt_tokens,
         completion_tokens: usage.completion_tokens + body.usage.completion_tokens,
         total_tokens: usage.prompt_tokens + body.usage.prompt_tokens
           + usage.completion_tokens + body.usage.completion_tokens,
       };
-      final = { ...raw, usage };
+      final = { ...body, usage };
       const parsed = providerChoice.safeParse(body.choices[0]);
       const message = parsed.success ? parsed.data.message : undefined;
       const calls = message?.tool_calls ?? [];
@@ -880,6 +947,7 @@ export class ChatGateway {
     if (options.fallbackModel && [403, 404, 429].includes(response.status)) {
       await response.body?.cancel().catch(() => undefined);
       signal.throwIfAborted();
+      loop.fallbackReason = "provider_rejected";
       model = options.fallbackModel;
       response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
     }
@@ -888,6 +956,7 @@ export class ChatGateway {
       && !(cold.textOnly && imageParts > 0)) {
       await response.body?.cancel().catch(() => undefined);
       signal.throwIfAborted();
+      loop.fallbackReason = isWarmingResponse(response) ? "gpu_warming" : "provider_unavailable";
       model = cold;
       response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
     }
@@ -903,9 +972,10 @@ export class ChatGateway {
     account: string,
     model: Model, input: ChatRequest, maxTokens: number, upstreamAbort: AbortController,
     loop: LoopState, options: ChatOptions,
-    settle: (usage: Usage, model?: Model) => Promise<void>, release: () => Promise<void>,
+    settle: (usage: Usage, model?: Model, source?: NonNullable<InferenceRequest["billing_usage_source"]>) => Promise<void>, release: () => Promise<void>,
     imageParts: number, promptBudget: number,
   ): Response {
+    if (loop.trace) loop.trace.streamEffective = true;
     const signal = upstreamAbort.signal;
     const encoder = new TextEncoder();
     const record = this.streams.create(account);
@@ -921,21 +991,23 @@ export class ChatGateway {
     // abort (settleStreamUsage) — and only releases when nothing was produced at all.
     let streamedChars = 0;
     let usageBeforeCancel = false;
+    let settlementSucceeded = true;
     const finalizeOnce = async (usage?: Usage, settleModel?: Model, done = true) => {
       if (record.finalized) return;
       record.finalized = true;
       const producedChars = streamedChars + loop.producedChars;
       const delivered = !!usage || producedChars > 0 || loop.webExecutedCalls > 0;
       const effectiveUsage = usage && (!record.cancelled || usageBeforeCancel) ? usage : undefined;
-      await settleStreamUsage({
+      const settlement = await settleStreamUsage({
         usage: effectiveUsage,
         deliveredOutput: delivered,
         done,
         promptBudget,
         streamedChars: producedChars,
-        settle: (u) => settle(u, settleModel),
+        settle: (u, source) => settle(u, settleModel, source),
         release,
       });
+      settlementSucceeded = settlement.settled;
     };
     let started = false;
     let ping: ReturnType<typeof setInterval> | undefined;
@@ -961,6 +1033,8 @@ export class ChatGateway {
             if (!response.ok) {
               await response.body?.cancel().catch(() => undefined);
               await finalizeOnce();
+              loop.trace?.finish(200, record.cancelled ? "cancelled" : settlementSucceeded
+                ? loop.trace.lastOutcome ?? "provider_error" : "processing_error");
               send(record.cancelled
                 ? cancelledFrame()
                 : this.failureFrame(this.failureForStatus(resolved.model, response.status, options)));
@@ -971,17 +1045,21 @@ export class ChatGateway {
             let usage: Usage | undefined;
             let usageFrame: string | undefined;
             let sawError = false;
-            for await (const frame of readSse(response.body!)) {
-              if (frame.data === "[DONE]") break;
+            let terminal = false;
+            const attempt = response.body ? streamAttempt(response.body) : undefined;
+            for await (const frame of inferenceFrames(response.body!)) {
+              if (frame.data === "[DONE]") { terminal = true; break; }
               let parsed: Record<string, unknown> | undefined;
-              try { parsed = JSON.parse(frame.data) as Record<string, unknown>; } catch { /* forward as-is */ }
+              try { parsed = JSON.parse(frame.data) as Record<string, unknown>; } catch { attempt?.finish("invalid_response"); }
               if (parsed && typeof parsed === "object" && "error" in parsed) {
+                attempt?.finish("provider_error");
                 sawError = true;
                 send("data: " + frame.data + "\n\n");
                 break;
               }
               if (parsed) {
                 const parsedUsage = usageSchema.safeParse(parsed.usage);
+                attempt?.frame(frame.data.length, { choices: parsed.choices, usage: parsedUsage.success ? parsedUsage.data : undefined });
                 if (parsedUsage.success) {
                   usage = parsedUsage.data;
                   if (!record.cancelled) usageBeforeCancel = true;
@@ -1002,7 +1080,10 @@ export class ChatGateway {
             }
             // G1: a cancel here still charges what was produced (real usage only if it arrived
             // before the cancel was processed; otherwise the shared streamed-chars estimate).
+            if (!record.cancelled && !sawError) attempt?.end(terminal, true);
             await finalizeOnce(usage, resolved.model);
+            loop.trace?.finish(200, record.cancelled ? "cancelled" : !settlementSucceeded ? "processing_error"
+              : sawError ? loop.trace.lastOutcome === "ok" ? "provider_error" : loop.trace.lastOutcome ?? "provider_error" : "ok");
             if (record.cancelled) { send(cancelledFrame()); return; }
             if (sawError) return; // the error frame already went out with its F1 code
             send("data: " + JSON.stringify({
@@ -1012,6 +1093,8 @@ export class ChatGateway {
             send("data: [DONE]\n\n");
           } catch (error) {
             await finalizeOnce(undefined, undefined, false).catch(() => undefined);
+            loop.trace?.finish(200, record.cancelled ? "cancelled"
+              : inferenceFailure(error, signal, "processing_error"));
             send(record.cancelled
               ? cancelledFrame()
               : this.failureFrame(this.failureForError(model, options, error)));
@@ -1088,6 +1171,7 @@ export class ChatGateway {
     model: Model,
     input: ChatRequest,
     options: ChatOptions,
+    protocol: InferenceRequest["protocol"],
     billing: {
       suggestCharge?: (account: string) => Promise<Charge | null>;
       format402?: (balance: bigint, required: bigint, charge: Charge | null) => string;
@@ -1100,7 +1184,14 @@ export class ChatGateway {
     // on everything else and add a flat per-image allowance (settlement still bills the real usage).
     const imageParts = input.messages.reduce((n, m) =>
       n + (Array.isArray(m.content) ? m.content.filter((p) => p.type === "image_url").length : 0), 0);
+    const trace = this.harness.inferenceMetrics && new InferenceTrace(
+      this.harness.inferenceMetrics, id, protocol,
+      options.requestedModelId ?? (input.model === "auto" ? "auto" : model.public.id), input.stream === true,
+      imageParts ? "image" : input.messages.some((m) => m.role === "tool" || Boolean(m.tool_calls?.length))
+        ? "tool_history" : input.tools?.length ? "tools_declared" : "text",
+    );
     if (model.textOnly && imageParts > 0) {
+      trace?.finish(400, "rejected");
       return apiError(400, "model_text_only",
         `${model.public.label} solo lee texto. Quita la imagen o usa un modelo con visión.`, { model: model.public.id });
     }
@@ -1113,89 +1204,115 @@ export class ChatGateway {
     const webReserve = this.wantsWebTools(input, model) || this.prefetchActive(model, input, options)
       ? BigInt(this.effectiveWebMax(options)) * webUnitMxn : 0n;
     const required = (predicted > this.minReservation ? predicted : this.minReservation) + webReserve;
-    const balance = await this.ledger.reserve(id, account, required, model.public.id);
-    if (balance !== null) {
-      const charge = await (billing.suggestCharge ?? this.suggestCharge)(account).catch(() => null);
-      await this.ledger.emit(account, { type: "PAYMENT_REQUIRED_402", balance_mxn: money(balance), charge });
-      const message = billing.format402?.(balance, required, charge)
-        ?? "Recarga saldo en MXN y vuelve a enviar la solicitud.";
-      return apiError(402, "payment_required", message, {
-        balance_mxn: money(balance), required_mxn: money(required), charge,
-      });
-    }
+    try {
+      const balance = await this.ledger.reserve(id, account, required, model.public.id);
+      if (balance !== null) {
+        const charge = await (billing.suggestCharge ?? this.suggestCharge)(account).catch(() => null);
+        await this.ledger.emit(account, { type: "PAYMENT_REQUIRED_402", balance_mxn: money(balance), charge });
+        const message = billing.format402?.(balance, required, charge)
+          ?? "Recarga saldo en MXN y vuelve a enviar la solicitud.";
+        trace?.finish(402, "rejected");
+        return apiError(402, "payment_required", message, {
+          balance_mxn: money(balance), required_mxn: money(required), charge,
+        });
+      }
 
-    const upstreamAbort = new AbortController();
-    const signal = options.signal ? AbortSignal.any([options.signal, upstreamAbort.signal]) : upstreamAbort.signal;
-    const loop = newLoopState(this.effectiveWebMax(options));
-    const settle = (usage: Usage, settleModel: Model = model) => {
-      const price = quote(settleModel.price, usage.prompt_tokens, usage.completion_tokens, this.exchange, this.markup);
-      const webPriceUsd = this.harness.webToolPriceUsdMicros ?? 8_000n;
-      const webToolCostMxn = BigInt(loop.webChargedCalls) * webUnitMxn;
-      return this.ledger.settle(id, account, settleModel.public.id, usage,
-        price.mxn + webToolCostMxn, price.usdMicros + BigInt(loop.webChargedCalls) * webPriceUsd,
-        options.sessionId,
-        loop.webChargedCalls > 0
-          ? { webToolCalls: loop.webChargedCalls, webToolCostMxn, webToolCostUsdMicros: BigInt(loop.webChargedCalls) * webPriceUsd }
-          : undefined);
-    };
-    const release = () => this.ledger.release(id, account);
-    // Live progress (T5): only our chat asks for it (X-Clabe402-Events: 1) on plain chat
-    // completions with the server tool loop. The SSE opens now; tool_start frames, pings and
-    // the sources frame are emitted while the loop runs, then the normal frames follow.
-    if (options.clabe402Events && options.liveEligible && input.stream
-      && (this.wantsServerTools(input, model) || this.prefetchActive(model, input, options))) {
-      // Deliberately not the client signal: a disconnect must not abort the upstream (T8).
-      return this.liveStream(account, model, input, maxTokens, upstreamAbort, loop, options, settle, release, imageParts, promptBudget);
-    }
-    // Native web_search short-circuit (T6): Claude Code asks for a search directly, no model call.
-    // A synthetic zero-usage reply reaches the Messages renderer, which builds the native blocks
-    // from the loop executions and settles (tokens 0 + the search itself, billed by T4 rules).
-    if (options.shortcutQuery && this.webSearch && this.webSearch.enabled !== false
-      && this.runtime.searchEnabled !== false) {
+      const upstreamAbort = new AbortController();
+      const signal = options.signal ? AbortSignal.any([options.signal, upstreamAbort.signal]) : upstreamAbort.signal;
+      const loop = newLoopState(this.effectiveWebMax(options));
+      loop.trace = trace;
+      const settle = (usage: Usage, settleModel: Model = model) => {
+        const price = quote(settleModel.price, usage.prompt_tokens, usage.completion_tokens, this.exchange, this.markup);
+        const webPriceUsd = this.harness.webToolPriceUsdMicros ?? 8_000n;
+        const webToolCostMxn = BigInt(loop.webChargedCalls) * webUnitMxn;
+        return this.ledger.settle(id, account, settleModel.public.id, usage,
+          price.mxn + webToolCostMxn, price.usdMicros + BigInt(loop.webChargedCalls) * webPriceUsd,
+          options.sessionId,
+          loop.webChargedCalls > 0
+            ? { webToolCalls: loop.webChargedCalls, webToolCostMxn, webToolCostUsdMicros: BigInt(loop.webChargedCalls) * webPriceUsd }
+            : undefined);
+      };
+      const settleObserved = trace ? (usage: Usage, settleModel?: Model, source?: NonNullable<InferenceRequest["billing_usage_source"]>) =>
+        settle(usage, settleModel).then(() => {
+          trace.billingSource = options.shortcutQuery && !trace.hasAttempts ? "synthetic"
+            : source === "estimated" ? source : trace.aggregated ? "aggregate" : source ?? "provider";
+        }) : settle;
+      const release = () => this.ledger.release(id, account);
+      // Live progress (T5): only our chat asks for it (X-Clabe402-Events: 1) on plain chat
+      // completions with the server tool loop. The SSE opens now; tool_start frames, pings and
+      // the sources frame are emitted while the loop runs, then the normal frames follow.
+      if (options.clabe402Events && options.liveEligible && input.stream
+        && (this.wantsServerTools(input, model) || this.prefetchActive(model, input, options))) {
+        // Deliberately not the client signal: a disconnect must not abort the upstream (T8).
+        return this.liveStream(account, model, input, maxTokens, upstreamAbort, loop, options, settleObserved, release, imageParts, promptBudget);
+      }
+      // Native web_search short-circuit (T6): Claude Code asks for a search directly, no model call.
+      // A synthetic zero-usage reply reaches the Messages renderer, which builds the native blocks
+      // from the loop executions and settles (tokens 0 + the search itself, billed by T4 rules).
+      if (options.shortcutQuery && this.webSearch && this.webSearch.enabled !== false
+        && this.runtime.searchEnabled !== false) {
+        try {
+          await this.executeOneTool(loop, "web_search", JSON.stringify({ query: options.shortcutQuery }));
+          const failed = loop.executions.some((e) => e.name === "web_search" && e.failed)
+            || !loop.executions.some((e) => e.name === "web_search");
+          const shortcutText = failed ? "No se pudo completar la búsqueda web." : searchResultsText(loop.executions);
+          const zeroUsage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+          const synthetic = input.stream
+            ? new Response(
+              "data: " + JSON.stringify({
+                id: "chatcmpl-shortcut", object: "chat.completion.chunk", created: 0, model: model.upstream,
+                choices: [{ index: 0, delta: { role: "assistant", content: shortcutText }, finish_reason: "stop" }],
+              }) + "\n\n" +
+              "data: " + JSON.stringify({
+                id: "chatcmpl-shortcut", object: "chat.completion.chunk", created: 0, model: model.upstream,
+                choices: [], usage: zeroUsage,
+              }) + "\n\ndata: [DONE]\n\n",
+              { status: 200, headers: sseHeaders })
+            : Response.json({
+              id: "chatcmpl-shortcut", object: "chat.completion", created: 0, model: model.upstream,
+              choices: [{
+                index: 0, finish_reason: "stop",
+                message: { role: "assistant", content: shortcutText },
+              }],
+              usage: zeroUsage,
+            });
+          const output = await render({ response: synthetic, model, promptBudget, upstreamAbort,
+            settle: (usage, source) => settleObserved(usage, model, source), release, loop });
+          if (!input.stream) trace?.finish(output.status, "ok");
+          return output;
+        } catch (error) {
+          await release();
+          const failure = this.failureForError(model, options, error);
+          trace?.finish(failure.status, inferenceFailure(error, signal, "processing_error"));
+          return this.failureResponse(failure);
+        }
+      }
       try {
-        await this.executeOneTool(loop, "web_search", JSON.stringify({ query: options.shortcutQuery }));
-        const failed = loop.executions.some((e) => e.name === "web_search" && e.failed)
-          || !loop.executions.some((e) => e.name === "web_search");
-        const shortcutText = failed ? "No se pudo completar la búsqueda web." : searchResultsText(loop.executions);
-        const zeroUsage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
-        const synthetic = input.stream
-          ? new Response(
-            "data: " + JSON.stringify({
-              id: "chatcmpl-shortcut", object: "chat.completion.chunk", created: 0, model: model.upstream,
-              choices: [{ index: 0, delta: { role: "assistant", content: shortcutText }, finish_reason: "stop" }],
-            }) + "\n\n" +
-            "data: " + JSON.stringify({
-              id: "chatcmpl-shortcut", object: "chat.completion.chunk", created: 0, model: model.upstream,
-              choices: [], usage: zeroUsage,
-            }) + "\n\ndata: [DONE]\n\n",
-            { status: 200, headers: sseHeaders })
-          : Response.json({
-            id: "chatcmpl-shortcut", object: "chat.completion", created: 0, model: model.upstream,
-            choices: [{
-              index: 0, finish_reason: "stop",
-              message: { role: "assistant", content: shortcutText },
-            }],
-            usage: zeroUsage,
-          });
-        return await render({ response: synthetic, model, promptBudget, upstreamAbort, settle, release, loop });
+        const resolved = await this.callWithFallbacks(model, input, maxTokens, signal, loop, options, imageParts);
+        model = resolved.model;
+        const response = resolved.response;
+        if (!response.ok) {
+          await response.body?.cancel();
+          await release();
+          const failure = this.failureForStatus(model, response.status, options);
+          trace?.finish(failure.status, trace.lastOutcome ?? "provider_error");
+          return this.failureResponse(failure);
+        }
+        const output = await render({ response, model, promptBudget, upstreamAbort,
+          settle: (usage, source) => settleObserved(usage, model, source), release, loop });
+        if (!input.stream) trace?.finish(output.status, "ok");
+        return output;
       } catch (error) {
         await release();
-        return this.failureResponse(this.failureForError(model, options, error));
+        const failure = this.failureForError(model, options, error);
+        const outcome = trace?.lastOutcome;
+        trace?.finish(failure.status, outcome && outcome !== "ok" ? outcome
+          : inferenceFailure(error, options.signal, "processing_error"));
+        return this.failureResponse(failure);
       }
-    }
-    try {
-      const resolved = await this.callWithFallbacks(model, input, maxTokens, signal, loop, options, imageParts);
-      model = resolved.model;
-      const response = resolved.response;
-      if (!response.ok) {
-        await response.body?.cancel();
-        await release();
-        return this.failureResponse(this.failureForStatus(model, response.status, options));
-      }
-      return await render({ response, model, promptBudget, upstreamAbort, settle, release, loop });
     } catch (error) {
-      await release();
-      return this.failureResponse(this.failureForError(model, options, error));
+      trace?.finish(500, inferenceFailure(error, options.signal, "processing_error"));
+      throw error;
     }
   }
 
@@ -1245,7 +1362,7 @@ export class ChatGateway {
   }
 
   private stream(body: ReadableStream<Uint8Array>, model: string, promptBudget: number, upstreamAbort: AbortController,
-    settle: (usage: Usage) => Promise<void>, release: () => Promise<void>) {
+    settle: Settle, release: () => Promise<void>, trace?: InferenceTrace) {
     const encoder = new TextEncoder();
     let disconnected = false;
     const disconnect = () => {
@@ -1269,17 +1386,19 @@ export class ChatGateway {
         let lastChunk: z.infer<typeof streamChunk> | undefined;
         let streamedChars = 0;
         let deliveredOutput = false;
+        const attempt = streamAttempt(body);
+        let terminal = false;
         let done = false;
         let finished = false;
         let interruption: unknown;
         try {
-          for await (const frame of readSse(body)) {
+          for await (const frame of inferenceFrames(body)) {
             if (disconnected) break;
             if (frame.data === "[DONE]") {
-              done = true;
+              terminal = done = true;
               break;
             }
-            const chunk = parseStreamChunk(frame.data);
+            const chunk = parseStreamChunk(frame.data, attempt);
             if (chunk.usage) {
               usage = chunk.usage;
               // The provider's final usage is forwarded only after the debit commits.
@@ -1300,6 +1419,7 @@ export class ChatGateway {
             }
           }
           if (!done && !disconnected && finished && usage) done = true;
+          if (!disconnected) attempt?.end(terminal, done);
         } catch (error) {
           interruption = error;
           logStreamInterruption(model, error);
@@ -1323,6 +1443,8 @@ export class ChatGateway {
           }
           send("[DONE]");
         } finally {
+          trace?.finish(200, disconnected ? "cancelled" : !settlement.settled ? "processing_error"
+            : done ? "ok" : trace.lastOutcome ?? inferenceFailure(interruption, undefined, "interrupted"));
           if (!disconnected) {
             try {
               controller.close();
@@ -1338,7 +1460,7 @@ export class ChatGateway {
   }
 
   private streamResponses(body: ReadableStream<Uint8Array>, model: string, promptBudget: number,
-    upstreamAbort: AbortController, settle: (usage: Usage) => Promise<void>, release: () => Promise<void>) {
+    upstreamAbort: AbortController, settle: Settle, release: () => Promise<void>, trace?: InferenceTrace) {
     const encoder = new TextEncoder();
     const responseId = newResponseId("resp");
     const createdAt = Math.floor(Date.now() / 1000);
@@ -1418,6 +1540,8 @@ export class ChatGateway {
         let usage: Usage | undefined;
         let streamedChars = 0;
         let deliveredOutput = false;
+        const attempt = streamAttempt(body);
+        let terminal = false;
         let done = false;
         let finished = false;
         let interruption: unknown;
@@ -1425,13 +1549,13 @@ export class ChatGateway {
         if (emit("response.created", { response: shell("in_progress") }) &&
           emit("response.in_progress", { response: shell("in_progress") })) {
           try {
-            for await (const frame of readSse(body)) {
+            for await (const frame of inferenceFrames(body)) {
               if (disconnected) break;
               if (frame.data === "[DONE]") {
-                done = true;
+                terminal = done = true;
                 break;
               }
-              const chunk = parseStreamChunk(frame.data);
+              const chunk = parseStreamChunk(frame.data, attempt);
               if (chunk.usage) {
                 usage = chunk.usage;
                 if (chunk.choices.length === 0) continue;
@@ -1489,6 +1613,7 @@ export class ChatGateway {
               }
             }
             if (!done && !disconnected && finished && usage) done = true;
+            if (!disconnected) attempt?.end(terminal, done);
             if (done && !disconnected) {
               if (!textItem && toolItems.size === 0) openTextItem();
               closeTextItem();
@@ -1533,6 +1658,8 @@ export class ChatGateway {
             });
           }
         } finally {
+          trace?.finish(200, disconnected ? "cancelled" : !settlement.settled ? "processing_error"
+            : done ? "ok" : trace.lastOutcome ?? inferenceFailure(interruption, undefined, "interrupted"));
           if (!disconnected) {
             try {
               controller.close();
@@ -1549,7 +1676,7 @@ export class ChatGateway {
 
   /** Anthropic Messages (Claude Code). Same reservation and billing as /responses; see domain/messages.ts. */
   async runMessages(account: string, model: Model, input: ChatRequest, options: ResponsesOptions = {}) {
-    return this.execute(account, model, input, options, {
+    return this.execute(account, model, input, options, "messages", {
       suggestCharge: options.suggestCharge,
       format402: (balance, required, charge) => {
         const summary = `Saldo insuficiente en Clabe402 (disponible: $${money(balance)} MXN, requerido: $${money(required)} MXN).`;
@@ -1569,13 +1696,15 @@ export class ChatGateway {
         );
       }
       if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
-        return this.streamMessages(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release, nativeBlocks);
+        if (loop.trace) loop.trace.streamEffective = true;
+        return this.streamMessages(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release, loop.trace, nativeBlocks);
       }
       if (input.stream) {
+        rejectInferenceFormat(response);
         upstreamAbort.abort();
         throw new Error("Expected an upstream stream");
       }
-      const body = providerReply.parse(await response.json());
+      const body = await readProviderReply(response);
       await settle(body.usage);
       const raw = body.choices[0] as { finish_reason?: string } | undefined;
       const parsed = providerChoice.safeParse(raw);
@@ -1595,7 +1724,7 @@ export class ChatGateway {
   }
 
   private streamMessages(body: ReadableStream<Uint8Array>, model: string, promptBudget: number,
-    upstreamAbort: AbortController, settle: (usage: Usage) => Promise<void>, release: () => Promise<void>,
+    upstreamAbort: AbortController, settle: Settle, release: () => Promise<void>, trace: InferenceTrace | undefined,
     nativeBlocks: NativeSearchBlock[] = []) {
     const encoder = new TextEncoder();
     let disconnected = false;
@@ -1630,6 +1759,8 @@ export class ChatGateway {
         let finish: string | undefined;
         let streamedChars = 0;
         let deliveredOutput = false;
+        const attempt = streamAttempt(body);
+        let terminal = false;
         let done = false;
         let interruption: unknown;
 
@@ -1650,13 +1781,13 @@ export class ChatGateway {
             }
           }
           try {
-            for await (const frame of readSse(body)) {
+            for await (const frame of inferenceFrames(body)) {
               if (disconnected) break;
               if (frame.data === "[DONE]") {
-                done = true;
+                terminal = done = true;
                 break;
               }
-              const chunk = parseStreamChunk(frame.data);
+              const chunk = parseStreamChunk(frame.data, attempt);
               if (chunk.usage) usage = chunk.usage;
               for (const choice of chunk.choices) {
                 const reason = (choice as { finish_reason?: string | null }).finish_reason;
@@ -1689,6 +1820,7 @@ export class ChatGateway {
             }
             // Bedrock Mantle cierra el stream sin "[DONE]": un cierre limpio tras finish_reason y usage cuenta como terminado.
             if (!done && !disconnected && finish && usage) done = true;
+              if (!disconnected) attempt?.end(terminal, done);
             if (done && !disconnected) {
               if (textIndex === undefined && tools.size === 0) {
                 textIndex = nextIndex++;
@@ -1724,6 +1856,8 @@ export class ChatGateway {
               message: "No se pudo completar la respuesta." } });
           }
         } finally {
+          trace?.finish(200, disconnected ? "cancelled" : !settlement.settled ? "processing_error"
+            : done ? "ok" : trace.lastOutcome ?? inferenceFailure(interruption, undefined, "interrupted"));
           if (!disconnected) {
             try {
               controller.close();
