@@ -118,6 +118,10 @@ test("G2 preámbulo + web_search: se ejecuta en el gateway, no llega tool_calls 
   assert.equal(call, 2, "hubo segunda ronda tras ejecutar la búsqueda");
   assert.deepEqual(contentFrames(text), ["Voy a buscar eso.", "Soleado."], "preámbulo visible (opción a) y respuesta final");
   assert.deepEqual(toolCallNames(text), [], "ningún tool_calls de herramienta del servidor llega al cliente");
+  const finishes = text.split("\n").filter((line) => line.startsWith("data: {"))
+    .flatMap((line) => (JSON.parse(line.slice(6)) as { choices?: Array<{ finish_reason?: string | null }> }).choices ?? [])
+    .map((choice) => choice.finish_reason).filter(Boolean);
+  assert.deepEqual(finishes, ["stop"], "un solo finish_reason: el de la ronda final");
   assert.match(text, /"type":"tool_start","name":"web_search"/);
   assert.equal(settled.length, 1);
   assert.deepEqual(settled[0]!.usage, { prompt_tokens: 30, completion_tokens: 10, total_tokens: 40 });
