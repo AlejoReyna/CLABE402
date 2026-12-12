@@ -106,7 +106,7 @@ async function deploy() {
     // Acceso anticipado: vencimiento, topes de saldo regalado y límites de cuentas de prueba (todas opcionales).
     "VOUCHER_ACCESS_HOURS", "PROMO_BUDGET_MXN_DAY", "PROMO_BUDGET_MXN_TOTAL", "EARLY_ACCESS_ENABLED", "EARLY_ACCESS_BONUS_MXN",
     "EARLY_ACCESS_DAILY", "EARLY_ACCESS_SLOTS", "TRIAL_MAX_INFLIGHT", "TRIAL_RATE_PER_MINUTE", "TRIAL_MAX_COMPLETION_TOKENS", "TRIAL_WAKES_GPU", "VOUCHER_MAX_PER_IP_DAY",
-    "ADMIN_CUTOVER", ...optionalSecretNames,
+    ...optionalSecretNames,
   ]) {
     if (process.env[name]) environment[name] = process.env[name];
   }

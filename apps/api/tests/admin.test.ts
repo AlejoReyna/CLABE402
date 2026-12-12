@@ -11,6 +11,8 @@ let sessionToken = "";
 
 before(async () => {
   env = await fixture(false, undefined, undefined, { adminApiKey: adminKey, adminOtpEmail: "admin@clabe402.test" });
+  // La base exclusiva de pruebas puede reutilizarse para varias ejecuciones locales en una hora.
+  await env.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'admin-otp:%' OR scope LIKE 'admin-otp-verify:%'");
   sessionToken = await loginWithOtp();
 });
 
@@ -46,7 +48,7 @@ async function loginWithOtp(): Promise<string> {
   return body.session_token;
 }
 
-test("admin routes reject missing, invalid and raw-key credentials with 401 (2FA estricto)", async () => {
+test("admin routes reject missing, invalid and raw-key credentials with 401 (sesión por correo)", async () => {
   assert.equal((await fetch(env.url + "/v1/admin/accounts")).status, 401);
   assert.equal((await fetch(env.url + "/v1/admin/accounts", {
     headers: { Authorization: "Bearer " + "x".repeat(40) },

@@ -398,12 +398,17 @@ async function loadData() {
       if (seq !== state.refreshSeq) return;
       state.rows = res.data; state.total = res.total; state.counts.vouchers = res.total;
     } else if (state.view === "charges") {
-      const res = await api.charges(state.filter === "PENDING" ? "OPEN" : undefined);
+      const status = state.filter === "PENDING" ? "OPEN"
+        : ["PAID", "EXPIRED"].includes(state.filter) ? state.filter : undefined;
+      const type = state.filter === "FUND_MY_TOKENS" ? state.filter : undefined;
+      const [res, open, all] = await Promise.all([
+        api.charges(status, type),
+        status === "OPEN" ? null : api.charges("OPEN", undefined, 1),
+        status || type ? api.charges(undefined, undefined, 1) : null,
+      ]);
       if (seq !== state.refreshSeq) return;
-      state.rows = res.data; state.total = res.total; state.counts.charges = res.total;
-      const open = await api.charges("OPEN", undefined, 1);
-      if (seq !== state.refreshSeq) return;
-      state.pendingCharges = open.total;
+      state.rows = res.data; state.total = res.total; state.counts.charges = all?.total ?? res.total;
+      state.pendingCharges = open?.total ?? res.total;
     } else {
       const res = await api.ledger();
       if (seq !== state.refreshSeq) return;

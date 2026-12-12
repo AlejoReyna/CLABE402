@@ -99,12 +99,15 @@ async function promoRoom(tx: Tx, policy: PromoPolicy, amount: bigint) {
     && BigInt(row?.total ?? 0) + amount <= policy.budgetTotalMicros;
 }
 
+// El corte libera cupos de la portada sin borrar canjes ni reiniciar los presupuestos o límites por persona.
+const slotInPeriod = sql`taken_at >= COALESCE((SELECT started_at FROM admin_period), '-infinity')`;
+
 /** Takes one of the card's total slots (serialized with the promo lock). False when the card is already gone. */
 async function slotFree(tx: Tx, policy: PromoPolicy, method: SlotMethod) {
   if (policy.slotsPerMethod <= 0) return true;
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext('promo-budget'))`);
   const { rows: [row] } = await tx.execute<{ n: string }>(sql`
-    SELECT count(*) AS n FROM early_access_slots WHERE method = ${method}`);
+    SELECT count(*) AS n FROM early_access_slots WHERE method = ${method} AND ${slotInPeriod}`);
   return Number(row?.n ?? 0) < policy.slotsPerMethod;
 }
 async function recordSlot(tx: Tx, method: SlotMethod, account: string) {
@@ -684,7 +687,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     const cap = this.promo.slotsPerMethod;
     if (cap <= 0) return out;
     const { rows } = await this.db.execute<{ method: SlotMethod; n: string }>(sql`
-      SELECT method, count(*) AS n FROM early_access_slots GROUP BY method`);
+      SELECT method, count(*) AS n FROM early_access_slots WHERE ${slotInPeriod} GROUP BY method`);
     for (const row of rows) out[row.method] = Number(row.n) >= cap;
     return out;
   }
