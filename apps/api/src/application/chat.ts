@@ -521,6 +521,208 @@ export class ChatGateway {
       && Boolean(this.webSearch && this.webSearch.enabled !== false && this.runtime.searchEnabled !== false);
   }
 
+  /** Runs the gateway prefetch search (T7) and inserts its results ahead of the conversation. */
+  private async applyPrefetch(contextual: ChatRequest, state: LoopState, model: Model, input: ChatRequest, options: ChatOptions): Promise<ChatRequest> {
+    if (!this.prefetchActive(model, input, options)) return contextual;
+    const query = lastUserText(contextual);
+    if (!query) return contextual;
+    const results = await this.executeOneTool(state, "web_search", JSON.stringify({ query }));
+    const prefetchMessage: ChatRequest["messages"][number] = {
+      role: "system",
+      content: "Resultados de búsqueda web obtenidos por el gateway antes de responder:\n" + results +
+        "\nSi usas estos datos, cita las URLs de las fuentes.",
+    };
+    const insertAt = contextual.messages[0]?.role === "system" ? 1 : 0;
+    return {
+      ...contextual,
+      messages: [...contextual.messages.slice(0, insertAt), prefetchMessage, ...contextual.messages.slice(insertAt)],
+    };
+  }
+
+  /**
+   * Streaming tool loop (F3, option a): every round is requested with `stream: true`. Rounds
+   * that emit server tool calls are buffered and executed without reaching the client; the
+   * first round that produces content (or client tool calls) is forwarded chunk by chunk, so
+   * text shows live instead of arriving synthesized at the end. Usage is aggregated across
+   * rounds and emitted as one final usage frame, so settlement stays exactly-once. The first
+   * response is awaited before the stream opens: a failure there still surfaces as the plain
+   * HTTP error (warmingUp/402/…) or, in live mode, the shared F1 error frame.
+   */
+  private async callUpstreamStreaming(
+    model: Model, contextual: ChatRequest, input: ChatRequest, maxTokens: number, signal: AbortSignal | undefined,
+    state: LoopState, options: ChatOptions,
+  ): Promise<Response> {
+    const encoder = new TextEncoder();
+    const chunkId = "chatcmpl-clabe402-tools";
+    let usageAgg: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+    const addUsage = (usage: Usage) => {
+      const prompt_tokens = usageAgg.prompt_tokens + usage.prompt_tokens;
+      const completion_tokens = usageAgg.completion_tokens + usage.completion_tokens;
+      usageAgg = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+    };
+    let current: ChatRequest = { ...contextual, stream: true, stream_options: { include_usage: true } };
+    const first = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+    if (!first.ok) return first;
+
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const send = (data: string) => {
+          try {
+            controller.enqueue(encoder.encode(data + "\n\n"));
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        const sendFrame = (data: string) => send("data: " + data);
+        const sendUsageAndDone = () => {
+          sendFrame(JSON.stringify({ id: chunkId, object: "chat.completion.chunk", created: 0, model: model.upstream, choices: [], usage: usageAgg }));
+          sendFrame("[DONE]");
+        };
+        const process = async (response: Response, round: number): Promise<void> => {
+          const contentType = response.headers.get("content-type") ?? "";
+          if (!contentType.includes("text/event-stream")) {
+            const raw = await response.json() as Record<string, unknown>;
+            const body = providerReply.parse(raw);
+            addUsage(body.usage);
+            const parsed = providerChoice.safeParse(body.choices[0]);
+            const message = parsed.success ? parsed.data.message : undefined;
+            const calls = message?.tool_calls ?? [];
+            const serverCalls = calls.filter((c) => isServerToolName(c.function.name));
+            const executable = model.serverTools === "off"
+              ? serverCalls.filter((c) => isFreeServerToolName(c.function.name)) : serverCalls;
+            if (serverCalls.length && executable.length === serverCalls.length
+              && serverCalls.length === calls.length && round < 3) {
+              const results: ChatRequest["messages"] = [];
+              for (const call of executable) {
+                results.push({ role: "tool", tool_call_id: call.id, content: await this.executeOneTool(state, call.function.name, call.function.arguments) });
+              }
+              current = {
+                ...current,
+                messages: [
+                  ...current.messages,
+                  { role: "assistant", content: message?.content ?? null, tool_calls: calls.map((c) => ({ ...c, type: "function" as const })) },
+                  ...results,
+                ],
+              };
+              const next = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+              if (!next.ok) {
+                await next.body?.cancel().catch(() => undefined);
+                send(this.failureFrame(this.failureForStatus(model, next.status, options)));
+                return;
+              }
+              await process(next, round + 1);
+              return;
+            }
+            const delta = message?.tool_calls?.length ? { tool_calls: message.tool_calls } : { content: message?.content ?? "" };
+            const finish = (body.choices[0] as { finish_reason?: string | null } | undefined)?.finish_reason ?? null;
+            sendFrame(JSON.stringify({
+              id: typeof raw.id === "string" ? raw.id : chunkId, object: "chat.completion.chunk", created: 0, model: model.upstream,
+              choices: [{ index: 0, delta, finish_reason: finish }],
+            }));
+            sendUsageAndDone();
+            return;
+          }
+
+          let content = "";
+          const toolMap = new Map<number, { id: string; name: string; arguments: string }>();
+          let buffered: string[] = [];
+          let flushing = false;
+          const flush = () => {
+            if (flushing) return;
+            flushing = true;
+            for (const data of buffered) sendFrame(data);
+            buffered = [];
+          };
+          for await (const frame of readSse(response.body!)) {
+            signal?.throwIfAborted();
+            if (frame.data === "[DONE]") break;
+            const chunk = parseStreamChunk(frame.data);
+            let forwardData = frame.data;
+            if (chunk.usage) {
+              addUsage(chunk.usage);
+              const { usage: _held, ...rest } = chunk as Record<string, unknown>;
+              forwardData = JSON.stringify(rest);
+            }
+            let sawServer = false;
+            let sawClient = false;
+            let hasContent = false;
+            let finished = false;
+            for (const choice of chunk.choices) {
+              if ((choice as { finish_reason?: string | null }).finish_reason) finished = true;
+              const parsed = streamChoice.safeParse(choice);
+              if (!parsed.success) continue;
+              const { delta } = parsed.data;
+              if (delta.content) { content += delta.content; hasContent = true; }
+              for (const tc of delta.tool_calls ?? []) {
+                const index = tc.index ?? 0;
+                let entry = toolMap.get(index);
+                if (!entry) {
+                  entry = { id: tc.id ?? "", name: "", arguments: "" };
+                  toolMap.set(index, entry);
+                }
+                if (tc.function?.name) entry.name += tc.function.name;
+                if (tc.function?.arguments) entry.arguments += tc.function.arguments;
+                if (isServerToolName(entry.name)) sawServer = true;
+                else if (entry.name) sawClient = true;
+              }
+            }
+            if (!flushing) {
+              if (sawServer && !sawClient) { /* tool round: keep buffering */ }
+              else if (hasContent || sawClient || (finished && toolMap.size === 0)) flush();
+            }
+            if (flushing) sendFrame(forwardData);
+            else buffered.push(forwardData);
+          }
+          const calls = [...toolMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => ({
+            id: v.id, type: "function" as const, function: { name: v.name, arguments: v.arguments },
+          }));
+          const serverCalls = calls.filter((c) => isServerToolName(c.function.name));
+          const executable = model.serverTools === "off"
+            ? serverCalls.filter((c) => isFreeServerToolName(c.function.name)) : serverCalls;
+          if (!flushing && serverCalls.length && executable.length === serverCalls.length
+            && serverCalls.length === calls.length && round < 3) {
+            const results: ChatRequest["messages"] = [];
+            for (const call of executable) {
+              results.push({ role: "tool", tool_call_id: call.id, content: await this.executeOneTool(state, call.function.name, call.function.arguments) });
+            }
+            current = {
+              ...current,
+              messages: [
+                ...current.messages,
+                { role: "assistant", content: content || null, tool_calls: calls },
+                ...results,
+              ],
+            };
+            const next = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+            if (!next.ok) {
+              await next.body?.cancel().catch(() => undefined);
+              send(this.failureFrame(this.failureForStatus(model, next.status, options)));
+              return;
+            }
+            await process(next, round + 1);
+            return;
+          }
+          flush(); // max-round tool calls / mixed passthrough: replay what was buffered
+          sendUsageAndDone();
+        };
+        void (async () => {
+          try {
+            await process(first, 0);
+          } catch (error) {
+            if (!signal?.aborted) send(this.failureFrame(this.failureForError(model, options, error)));
+          } finally {
+            try {
+              controller.close();
+            } catch { /* already closed */ }
+          }
+        })();
+      },
+      cancel: () => { /* the combined signal aborts the upstream fetch (render owns it) */ },
+    });
+    return new Response(stream, { headers: sseHeaders });
+  }
+
   private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal,
     loop?: LoopState, options: ChatOptions = {}): Promise<Response> {
     // clabe402_web is our chat's toggle: consumed here, stripped before the upstream.
@@ -537,21 +739,12 @@ export class ChatGateway {
       return this.completeWithRetry(contextual, model.upstream, maxTokens, signal);
     }
     const state = loop ?? newLoopState(this.effectiveWebMax(options));
+    contextual = await this.applyPrefetch(contextual, state, model, input, options);
+    if (input.stream) {
+      return this.callUpstreamStreaming(model, contextual, input, maxTokens, signal, state, options);
+    }
     const maxToolRounds = 3;
     let current: ChatRequest = { ...contextual, stream: false, stream_options: undefined };
-    if (prefetch) {
-      const query = lastUserText(contextual);
-      if (query) {
-        const results = await this.executeOneTool(state, "web_search", JSON.stringify({ query }));
-        const prefetchMessage: ChatRequest["messages"][number] = {
-          role: "system",
-          content: "Resultados de búsqueda web obtenidos por el gateway antes de responder:\n" + results +
-            "\nSi usas estos datos, cita las URLs de las fuentes.",
-        };
-        const insertAt = current.messages[0]?.role === "system" ? 1 : 0;
-        current = { ...current, messages: [...current.messages.slice(0, insertAt), prefetchMessage, ...current.messages.slice(insertAt)] };
-      }
-    }
     let usage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
     let final: Record<string, unknown> = {};
     for (let round = 0; round <= maxToolRounds; round++) {
@@ -644,7 +837,7 @@ export class ChatGateway {
     model: Model, input: ChatRequest, maxTokens: number, upstreamAbort: AbortController,
     loop: LoopState, options: ChatOptions,
     settle: (usage: Usage, model?: Model) => Promise<void>, release: () => Promise<void>,
-    imageParts: number,
+    imageParts: number, promptBudget: number,
   ): Response {
     const signal = upstreamAbort.signal;
     const encoder = new TextEncoder();
@@ -684,7 +877,6 @@ export class ChatGateway {
           try {
             const resolved = await this.callWithFallbacks(model, input, maxTokens, signal, loop, options, imageParts);
             const { response } = resolved;
-            if (ping) clearInterval(ping);
             if (!response.ok) {
               await response.body?.cancel().catch(() => undefined);
               await finalizeOnce();
@@ -693,20 +885,60 @@ export class ChatGateway {
                 : this.failureFrame(this.failureForStatus(resolved.model, response.status, options)));
               return;
             }
-            const text = await response.text();
+            // Forward final-round frames as they arrive (F3 live text); hold the usage frame
+            // until after settlement, then sources, usage and [DONE].
+            let usage: Usage | undefined;
+            let usageFrame: string | undefined;
+            let streamedChars = 0;
+            let sawError = false;
+            for await (const frame of readSse(response.body!)) {
+              if (frame.data === "[DONE]") break;
+              let parsed: Record<string, unknown> | undefined;
+              try { parsed = JSON.parse(frame.data) as Record<string, unknown>; } catch { /* forward as-is */ }
+              if (parsed && typeof parsed === "object" && "error" in parsed) {
+                sawError = true;
+                send("data: " + frame.data + "\n\n");
+                break;
+              }
+              if (parsed) {
+                const parsedUsage = usageSchema.safeParse(parsed.usage);
+                if (parsedUsage.success) {
+                  usage = parsedUsage.data;
+                  if (Array.isArray(parsed.choices) && parsed.choices.length === 0) {
+                    usageFrame = frame.data; // held until settlement commits
+                    continue;
+                  }
+                  const { usage: _held, ...rest } = parsed;
+                  send("data: " + JSON.stringify(rest) + "\n\n");
+                  continue;
+                }
+              }
+              if (parsed) {
+                const choices = Array.isArray(parsed.choices) ? parsed.choices as Array<{ delta?: { content?: string } }> : [];
+                for (const choice of choices) streamedChars += choice.delta?.content?.length ?? 0;
+              }
+              send("data: " + frame.data + "\n\n");
+            }
             if (record.cancelled) {
               // Stopped by the user (F2): never settle the full usage the provider reported.
               await finalizeOnce();
               send(cancelledFrame());
               return;
             }
-            const usage = usageFromSse(text);
-            await finalizeOnce(usage ?? undefined, resolved.model);
+            let settleUsage = usage;
+            if (!settleUsage && streamedChars > 0) {
+              const prompt_tokens = Math.max(1, Math.ceil(promptBudget / 2));
+              const completion_tokens = Math.max(1, Math.ceil(streamedChars / 3));
+              settleUsage = { prompt_tokens, completion_tokens, total_tokens: prompt_tokens + completion_tokens };
+            }
+            await finalizeOnce(settleUsage ?? undefined, resolved.model);
             if (record.cancelled) { send(cancelledFrame()); return; }
+            if (sawError) return; // the error frame already went out with its F1 code
             send("data: " + JSON.stringify({
               object: "clabe402.event", type: "sources", items: loop.sources,
             }) + "\n\n");
-            for (const frame of text.split("\n\n").filter(Boolean)) send(frame + "\n\n");
+            if (usageFrame) send("data: " + usageFrame + "\n\n");
+            send("data: [DONE]\n\n");
           } catch (error) {
             await finalizeOnce().catch(() => undefined);
             send(record.cancelled
@@ -836,7 +1068,7 @@ export class ChatGateway {
     if (options.clabe402Events && options.liveEligible && input.stream
       && (this.wantsServerTools(input, model) || this.prefetchActive(model, input, options))) {
       // Deliberately not the client signal: a disconnect must not abort the upstream (T8).
-      return this.liveStream(account, model, input, maxTokens, upstreamAbort, loop, options, settle, release, imageParts);
+      return this.liveStream(account, model, input, maxTokens, upstreamAbort, loop, options, settle, release, imageParts, promptBudget);
     }
     // Native web_search short-circuit (T6): Claude Code asks for a search directly, no model call.
     // A synthetic zero-usage reply reaches the Messages renderer, which builds the native blocks

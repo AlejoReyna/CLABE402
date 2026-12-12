@@ -64,8 +64,11 @@ test("T5 con X-Clabe402-Events: tool_start, sources y luego los frames normales"
   const sources = text.indexOf('"type":"sources"');
   const answer = text.indexOf("Soleado según la fuente.");
   assert.ok(start > -1, "frame tool_start presente");
+  // F3: la ronda final se transmite en vivo, así que el contenido llega antes que sources,
+  // que se emite al cerrar (antes del usage y de [DONE]).
+  assert.ok(answer > start, "la respuesta va después de tool_start");
   assert.ok(sources > start, "sources después de tool_start");
-  assert.ok(answer > sources, "la respuesta va después de sources");
+  assert.ok(sources < text.indexOf("[DONE]"), "sources antes de [DONE]");
   assert.match(text, /"query":"clima CDMX"/);
   assert.match(text, /"url":"https:\/\/example\.com\/clima"/);
   assert.match(text, /\[DONE\]/);
