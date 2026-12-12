@@ -8,10 +8,42 @@ Chat para gente no técnica y devs, en celular y escritorio. Página estática: 
   por modelo (`GET /v1/account/usage/today`), Recargar, Canjear voucher y Regalar (boleto dorado de `apps/ui`).
 - **Sin saldo:** el gateway responde 402 con un cobro CoDi; el chat lo muestra dentro del hilo (QR, $20/$50/Otro,
   Voucher, «Esperando tu pago…»), consulta el saldo cada 3 s y al llegar el pago reintenta el último mensaje solo.
-- **Cuenta:** al primer mensaje se crea una cuenta anónima (`POST /v1/demo/session`); su llave queda en el navegador.
-  Un voucher abre una cuenta nueva (uno por cuenta; no se canjea si la cuenta ya tiene saldo).
+- **Cuenta:** el chat ya no crea cuentas anónimas. Se entra con un voucher (en el chat o en la portada) o con el
+  pago de $0.01 de la portada; la llave queda en el navegador (`rfl.k`) y el gateway la valida en cada visita.
   «Guarda tu saldo con tu correo» llama a `POST /v1/account/email`, que hoy responde 501 (enlace mágico pendiente).
-- **Modelos:** Normal = primer modelo del catálogo (Qwen3.6); botón «Pro» = segundo (Qwen3.8), si existe.
+- **Modelos:** los que publica `GET /v1/public/chat-models` (catálogo del gateway filtrado por
+  `CHAT_VISIBLE_MODELS`). Con `CHAT_VISIBLE_MODELS=gemma-4-26b` solo aparece «Gemma 4 · 26B · A4B» y cada mensaje va
+  a ese modelo, sin respaldo silencioso a otro.
+
+## Modo exploración
+
+`/chat/` es público aunque el gateway tenga `INVITE_REQUIRED=1`: cualquiera ve el chat, sus herramientas, el panel
+de saldo y los comandos `npx clabe402`. Lo que gasta, cobra o lee una cuenta sigue exigiendo una llave válida en el
+gateway (inferencia, recargas, GPU, eventos, hilos, administración); el navegador nunca autoriza nada.
+
+Estados (`src/access.ts`; los decide `GET /v1/account/access` con la llave guardada):
+
+| Estado | Cuándo | Qué puede hacer |
+|---|---|---|
+| `EXPLORATION` | Sin llave, llave revocada o pausada (corte del admin), o un pago de $0.01 que no ganó acceso | Navegar, escribir (el borrador se guarda), copiar comandos, canjear voucher. Enviar abre «Activa tu acceso anticipado». Saldo $0.00, recargas visibles pero desactivadas. |
+| `ACTIVATING` | Canjeando un voucher, o un pago de $0.01 esperando su webhook (se consulta cada 5 s) | Igual que exploración; nada se habilita hasta que el gateway lo confirme. |
+| `ACTIVE` | Llave válida con saldo | Chat, herramientas y recargas CoDi. |
+| `INSUFFICIENT_BALANCE` | Llave válida con saldo menor a `MIN_CHAT_RESERVE` | Recargar; un mensaje recibe el 402 con su cobro CoDi dentro del hilo. |
+| `EXPIRED` | Acceso anticipado vencido | Explorar; recargar $10 o más si el gateway lo permite (`can_topup`). |
+| `UNAVAILABLE` | Llave válida pero el modelo del chat no está en el catálogo | Nada se envía ni se cobra. |
+
+Un visitante **no** llama a inferencia, `/v1/gpu/status`, `/v1/warmup`, `/v1/events` ni `/v1/demo/session`: abrir
+el chat nunca prende una GPU. Con un modelo bajo demanda (Gemma en Cloud Run) el chat tampoco consulta la GPU aunque
+haya acceso; la GPU arranca con el primer mensaje de una cuenta válida (arranque en frío de varios minutos: el
+primer intento puede responder 503/504 y no se cobra).
+
+Configuración del gateway:
+
+| Variable | Ejemplo | Efecto |
+|---|---|---|
+| `CHAT_VISIBLE_MODELS` | `gemma-4-26b` | Ids públicos (de `/v1/models`) que muestra el chat, en orden. Vacío = todo el catálogo, como antes. |
+| `CHAT_DEFAULT_MODEL` | `gemma-4-26b` | Modelo preseleccionado; debe estar en `CHAT_VISIBLE_MODELS`. |
+| `UPSTREAM_EXTRA_MODELS` | (ver `infra/gcp-gpu`) | Debe incluir el modelo visible; si falta, el chat lo muestra como no disponible. |
 
 ## Probar en local
 
@@ -28,6 +60,9 @@ Prueba de punta a punta (gateway de prueba con modelo y CoDi falsos, pago simula
 ```sh
 pnpm --filter chat build
 cd apps/api && TEST_DATABASE_URL=… TEST_BROWSER=chromium CHAT_SHOTS=/tmp/capturas npx tsx --test tests/chat-browser.test.ts
+# Modo exploración (portada → chat, Gemma, recargas restringidas, canje sin autoenvío, 4 tamaños de pantalla):
+pnpm --filter ui build
+TEST_DATABASE_URL=… TEST_BROWSER=chromium EXPLORATION_SHOTS=/tmp/capturas npx tsx --test tests/chat-exploration-browser.test.ts
 ```
 
 ## Publicar
@@ -35,7 +70,7 @@ cd apps/api && TEST_DATABASE_URL=… TEST_BROWSER=chromium CHAT_SHOTS=/tmp/captu
 **En producción lo sirve el propio gateway en `/chat/`** (el Dockerfile lo construye con `CHAT_BASE=/chat/`).
 Mismo origen que `/v1`: no hace falta CORS ni otro hosting. Cada deploy a Lightsail lo actualiza.
 Un voucher se comparte como `https://<gateway>/chat/#RFL-XXXX-XXXX-XXXX` (el código no viaja al servidor; abre
-«Canjear voucher» con el código escrito).
+«Activa tu acceso anticipado», o «Canjear voucher» con una cuenta activa, con el código escrito).
 
 En otro hosting estático:
 

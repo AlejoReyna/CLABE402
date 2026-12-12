@@ -32,7 +32,8 @@
 .apps-action:focus-visible, .apps-view button:focus-visible, .apps-view summary:focus-visible {
   outline: 2px solid var(--platinum); outline-offset: 3px;
 }
-#apps-toggle { border-radius: 999px; line-height: 1.2; }
+#apps-toggle, #explore-chat { border-radius: 999px; line-height: 1.2; text-decoration: none; }
+.header-actions { display: flex; align-items: center; gap: .5rem; min-width: 0; }
 #apps-toggle > :first-child { color: var(--text-secondary); }
 .apps-icon { width: 2.25rem; padding-inline: 0; }
 .apps-copy { background: var(--platinum); color: var(--bg-page); font-weight: 600; }

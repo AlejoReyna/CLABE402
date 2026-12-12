@@ -922,3 +922,54 @@ body.doc-page { overflow: auto; background: var(--bg-page); }
   .steps li .mark, .typing i, .activity-step[data-state="active"] .activity-mark { animation: none; }
   .activity[data-state="live"] .activity-title { animation: none; background: none; color: var(--text-secondary); }
 }
+
+/* ─── Exploration (no access yet): same chat, a quiet label, top-ups shown but off ─── */
+.explore-chip {
+  display: inline-flex; align-items: center; gap: .35rem; height: 2.25rem; padding: 0 .7rem; border-radius: 999px;
+  border: 1px solid var(--border-hair); background: var(--bg-card); color: var(--text-secondary);
+  font-size: 12.5px; font-weight: 500; white-space: nowrap;
+}
+.explore-chip svg { width: .9rem; height: .9rem; color: #a1a1aa; }
+.explore-chip-inline { height: auto; padding: .1rem .5rem; font-size: 11px; gap: .3rem; }
+.explore-chip-inline svg { width: .75rem; height: .75rem; }
+/* Narrow screens keep only the eye; the words stay for screen readers. */
+@media (max-width: 767px) {
+  .top-right .explore-chip { padding: 0 .6rem; }
+  .top-right .explore-chip #explore-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+.home-round { margin-top: .7rem; color: var(--text-muted); font-size: 13px; line-height: 1.5; max-width: 34rem; }
+.wallet-methods { display: grid; grid-template-columns: 1fr 1fr; gap: .375rem; margin-top: .375rem; }
+.wallet-methods button {
+  display: inline-flex; align-items: center; justify-content: center; gap: .35rem; height: 2rem; border-radius: 8px;
+  background: var(--bg-inner); border: 1px solid rgba(255,255,255,0.07); color: #a1a1aa; font-size: 12px; font-weight: 500;
+}
+.wallet-methods svg { width: .85rem; height: .85rem; }
+.wallet-topup button:disabled, .wallet-methods button:disabled { opacity: .45; cursor: not-allowed; }
+.wallet-topup button:disabled:hover { color: #a1a1aa; }
+.wallet-note { margin-top: .8rem; padding-top: .7rem; border-top: 1px solid var(--border-hair); color: var(--text-secondary); font-size: .8rem; line-height: 1.5; }
+.wallet-body > .voucher-form.stacked { margin-top: 0; }
+.wallet-explore-more { display: grid; justify-items: start; gap: .35rem; }
+.wallet-explore-more .muted { font-size: .8rem; line-height: 1.5; }
+.access-round { color: var(--text-secondary); font-size: .84rem; line-height: 1.5; border-left: 2px solid var(--border-mid); padding-left: .65rem; }
+#view-access { display: grid; gap: .9rem; }
+#view-access .voucher-form.stacked { margin-top: 0; }
+.access-actions { display: grid; grid-template-columns: 1fr; gap: .5rem; margin-top: 0; }
+.access-actions > * { width: 100%; }
+.model-option-detail { color: var(--text-muted); font-size: .74rem; }
+.model-option-check { display: inline-flex; margin-left: .25rem; color: var(--platinum); }
+.model-option-check svg { width: .9rem; height: .9rem; }
+.model-option-head .model-option-check { margin-left: auto; }
+.npx-list { list-style: none; display: grid; gap: .4rem; }
+.npx-list li {
+  display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .55rem .65rem;
+  border-radius: 10px; border: 1px solid var(--border-hair); background: var(--bg-card);
+}
+.npx-text { display: grid; gap: .1rem; min-width: 0; }
+.npx-text code { color: var(--text-main); font-size: .84rem; overflow-wrap: anywhere; }
+.npx-text small { color: var(--text-muted); font-size: .72rem; }
+#view-apps a, #view-access a:not(.btn-ghost) { color: var(--platinum); }
+.panel-links { gap: .75rem; }
+.panel-links .link-btn { white-space: nowrap; }
+.balance-hero .label > span:first-child { white-space: nowrap; }
+.balance-hero .label { align-items: center; gap: .5rem; }
+.model-option-head strong, .model-option-detail, .model-option-price { white-space: nowrap; }
