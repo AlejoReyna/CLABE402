@@ -194,6 +194,29 @@ export const SERVER_TOOLS = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "current_time",
+      description: "Hora actual según el servidor (zona IANA opcional, por defecto America/Mexico_City).",
+      parameters: {
+        type: "object",
+        properties: { timezone: { type: "string" } },
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "calculate",
+      description: "Calculadora aritmética segura (+ - * / % ^, paréntesis y funciones sqrt/abs/round/floor/ceil/min/max/log/ln/exp).",
+      parameters: {
+        type: "object",
+        properties: { expression: { type: "string" } },
+        required: ["expression"],
+      },
+    },
+  },
 ];
 
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,

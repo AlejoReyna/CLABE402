@@ -750,7 +750,9 @@ async function respond() {
       toolStatus.hidden = false;
       toolStatus.textContent = event.name === "web_fetch"
         ? "Leyendo: " + (event.domain || event.url || "una página") + "…"
-        : "Buscando: " + (event.query || "…");
+        : event.name === "web_search"
+          ? "Buscando: " + (event.query || "…")
+          : event.name + "…";
       if (nearBottom()) scrollDown(false);
     });
     if (result.kind === "payment") {
