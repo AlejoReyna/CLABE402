@@ -691,6 +691,11 @@ export class ChatGateway {
             }
             let hasContent = false;
             let hasToolDelta = false;
+            // A round's closing frames (finish_reason, usage-only) are deferred with the tool
+            // deltas: dropped if the gateway executes the round, replayed if it is the final one,
+            // so the client sees exactly one finish_reason.
+            const closing = chunk.choices.length === 0
+              || chunk.choices.some((choice) => Boolean((choice as { finish_reason?: string | null }).finish_reason));
             for (const choice of chunk.choices) {
               const parsed = streamChoice.safeParse(choice);
               if (!parsed.success) continue;
@@ -724,7 +729,7 @@ export class ChatGateway {
             } else if (hasContent) {
               if (!contentSent) { sendPreBuffer(); contentSent = true; }
               sendFrame(forwardData);
-            } else if (hasToolDelta) {
+            } else if (hasToolDelta || closing) {
               toolFrames.push(forwardData);
             } else if (contentSent) {
               sendFrame(forwardData);
