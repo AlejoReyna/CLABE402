@@ -18,6 +18,7 @@ import { GiftCertificates } from "./application/gifts.js";
 import { GiftVouchers } from "./application/gift-vouchers.js";
 import { PaymentWebhook } from "./application/webhook.js";
 import { createApp } from "./http/app.js";
+import { mountChatSite } from "./http/chat-site.js";
 import { pesosToMicros } from "./domain/promo.js";
 
 const settings = config(process.env);
@@ -129,6 +130,9 @@ const models = catalog(settings.fx, settings.markup, {
     textOnly: !extra.vision,
   })),
 });
+for (const id of settings.CHAT_VISIBLE_MODELS) {
+  if (!models.some((m) => m.public.id === id)) console.warn("CHAT_VISIBLE_MODELS:", id, "no está en el catálogo; el chat lo muestra como no disponible");
+}
 const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
 // Runtime facts the model will state about itself: explicit env wins; otherwise the known
 // deployments of this repo (AWS g6e L40S / Modal L40S) are inferred, and anything else is
@@ -186,6 +190,7 @@ const app = createApp({
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
   adminApiKey: settings.ADMIN_API_KEY, adminOtpEmail: settings.ADMIN_2FA_EMAIL, adminOtpNotifier, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
+  chatModels: { visible: settings.CHAT_VISIBLE_MODELS, ...(settings.CHAT_DEFAULT_MODEL ? { default: settings.CHAT_DEFAULT_MODEL } : {}) },
   trial: {
     maxInflight: settings.TRIAL_MAX_INFLIGHT, ratePerMinute: settings.TRIAL_RATE_PER_MINUTE,
     maxCompletionTokens: settings.TRIAL_MAX_COMPLETION_TOKENS, wakesGpu: settings.TRIAL_WAKES_GPU,
@@ -218,18 +223,7 @@ app.get("/portada", (c, next) => {
 });
 app.get("/demo", indexPage);
 // Web chat (apps/chat built with CHAT_BASE=/chat/). Same origin as /v1, so it needs no CORS entry.
-const chatDist = fileURLToPath(new URL("../../chat/dist/", import.meta.url));
-const chatPage = serveStatic({ path: chatDist + "index.html" });
-app.get("/chat", (c) => c.redirect("/chat/" + new URL(c.req.url).search, 301));
-app.get("/chat/", chatPage);
-// Unlisted entrance for a school visit: the chat with CoDi top-up enabled (the public chat has it off).
-app.get("/school=:name", (c) => {
-  c.header("X-Robots-Tag", "noindex, nofollow");
-  return c.redirect("/chat/?school=" + encodeURIComponent(c.req.param("name") ?? ""), 302);
-});
-app.get("/chat/privacidad.html", serveStatic({ path: chatDist + "privacidad.html" }));
-app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (path) => path.replace(/^\/chat/, "") }));
-app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
+mountChatSite(app, fileURLToPath(new URL("../../chat/dist/", import.meta.url)));
 app.get("/pay/:id", indexPage);
 // Admin Console (apps/admin built with ADMIN_BASE=/admin/). Same origin as /v1; login is email OTP, then a 12h session in sessionStorage.
 const adminDist = fileURLToPath(new URL("../../admin/dist/", import.meta.url));

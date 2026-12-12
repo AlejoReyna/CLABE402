@@ -7,9 +7,14 @@ export const gateCookie = "c402";
 const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/robots.txt",
   "/v1/early-access/status", "/v1/early-access/codi",
   // Terminal linking: the terminal has no key yet. Rate limited, and it only works once someone approves it.
-  "/v1/device/authorize", "/v1/device/token", "/v1/device/cancel"]);
+  "/v1/device/authorize", "/v1/device/token", "/v1/device/cancel",
+  // Read-only settings the public pages render with (npx commands, the chat's model list). They come from this
+  // gateway's configuration and catalog: no account, no balance, and no upstream or GPU is asked.
+  "/v1/public/config", "/v1/public/chat-models"]);
 const CACHE_MS = 30_000;
-const publicPages = /^\/(?:$|vincular$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$)/;
+// The chat page and its files are public too: a visitor explores it in "modo exploración". It holds no key; sending
+// a message, topping up or reading an account still needs a valid key on /v1/*.
+const publicPages = /^\/(?:$|vincular$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$|chat\/?$|chat\/assets\/|chat\/logo\.png$|chat\/privacidad\.html$)/;
 
 /**
  * Hides the whole site behind a redeemed voucher. A request passes with a valid API key, sent either as the
@@ -34,8 +39,8 @@ export function inviteGate(authenticate: (key: string) => Promise<string | undef
     // The Admin Console (/admin/ pages and /v1/admin/*) skips the voucher gate: its API checks ADMIN_API_KEY itself.
     if (openPaths.has(path) || path.startsWith("/v1/admin/") || path === "/admin" || path.startsWith("/admin/")
       || c.req.method === "OPTIONS") return next();
-    // The home page and its static files are public so anyone can see the hero. Everything under /v1/ (warmup,
-    // models, demo sessions, chat, charges) stays behind the voucher, so a visitor without one spends nothing.
+    // The home page, the chat page and their static files are public so anyone can see them. Everything else under
+    // /v1/ (warmup, models, demo sessions, chat, charges) stays behind the voucher, so a visitor spends nothing.
     if ((c.req.method === "GET" || c.req.method === "HEAD") && publicPages.test(path)) return next();
     if (path.startsWith("/v1/")) {
       const bearer = /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
