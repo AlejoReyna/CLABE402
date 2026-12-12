@@ -19,7 +19,9 @@ import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { createResponsesInput, toChatRequest } from "../domain/responses.js";
-import { createMessagesInput, messagesToChat, toAnthropicError } from "../domain/messages.js";
+import {
+  createMessagesInput, messagesToChat, nativeMaxUsesOf, toAnthropicError, webSearchShortcutQuery,
+} from "../domain/messages.js";
 import { fitsContext, modelRoutingStrategy } from "../domain/model-routing.js";
 import { redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
@@ -642,12 +644,17 @@ export function createApp({
     if (!models.some((m) => m.public.id === chatRequest.model)) chatRequest.model = models[0]!.public.id;
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return toAnthropicError(resolved.error!);
+    const nativeMaxUses = nativeMaxUsesOf(input.data);
+    const shortcutQuery = webSearchShortcutQuery(input.data);
     const response = await trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
       signal: c.req.raw.signal,
       maxCompletionTokens,
+      nativeMaxUses,
+      messagesNative: nativeMaxUses !== undefined,
+      shortcutQuery,
       suggestCharge: publicOrigin ? async (targetAccount: string) => {
         if (!await store.rate("automatic:" + targetAccount, 6) || !await store.rate("automatic:global", 60)) {
           return null;

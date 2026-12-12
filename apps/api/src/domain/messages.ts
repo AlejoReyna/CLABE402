@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatRequest } from "../ports/services.js";
 import { defaultMaxCompletionTokens, isAllowedImageUrl } from "./chat.js";
+import { serverToolDefinitions, type ServerToolExecution } from "./web-tools.js";
 
 /**
  * Anthropic Messages API (POST /v1/messages), the only format Claude Code speaks through ANTHROPIC_BASE_URL.
@@ -30,7 +31,36 @@ const tool = z.object({
   description: z.string().optional(),
   input_schema: z.record(z.unknown()).optional(),
   type: z.string().optional(),
+  max_uses: z.number().int().min(0).optional(),
 }).passthrough();
+
+/** Anthropic native server web_search tools carry a type like `web_search_20250305`. */
+export const isNativeWebSearchTool = (entry: { type?: string }) => Boolean(entry.type?.startsWith("web_search_"));
+
+/** Smallest max_uses among the native web_search tools declared, when any. */
+export function nativeMaxUsesOf(request: MessagesRequest): number | undefined {
+  const uses = (request.tools ?? []).filter(isNativeWebSearchTool)
+    .map((tool) => tool.max_uses).filter((value): value is number => value !== undefined);
+  return uses.length ? Math.min(...uses) : undefined;
+}
+
+export const WEB_SEARCH_SHORTCUT_PREFIX = "Perform a web search for the query:";
+
+/**
+ * Claude Code short-circuit shape (LiteLLM interception): every tool is the native
+ * web_search and the last user message starts with the search prefix. The gateway then
+ * searches directly without calling the model.
+ */
+export function webSearchShortcutQuery(request: MessagesRequest): string | undefined {
+  const tools = request.tools ?? [];
+  if (!tools.length || !tools.every(isNativeWebSearchTool)) return undefined;
+  const lastUser = [...request.messages].reverse().find((m) => m.role === "user");
+  if (!lastUser) return undefined;
+  const text = blockText(lastUser.content).trim();
+  if (!text.startsWith(WEB_SEARCH_SHORTCUT_PREFIX)) return undefined;
+  const query = text.slice(WEB_SEARCH_SHORTCUT_PREFIX.length).trim().split("\n")[0]?.trim() ?? "";
+  return query || undefined;
+}
 
 export function createMessagesInput(maxCompletionTokens = defaultMaxCompletionTokens) {
   return z.object({
@@ -125,7 +155,14 @@ export function messagesToChat(request: MessagesRequest): ChatRequest {
 
   const tools: ChatTool[] = [];
   for (const entry of request.tools ?? []) {
-    // Server tools (web_search_…, advisor…) carry a type and no input_schema; vLLM can't run them.
+    // Anthropic native web_search (web_search_…) maps to the gateway-executed server tools.
+    if (isNativeWebSearchTool(entry)) {
+      for (const def of serverToolDefinitions) {
+        if (!tools.some((t) => t.function.name === def.function.name)) tools.push(def);
+      }
+      continue;
+    }
+    // Other server tools (advisor…) carry a type and no input_schema; vLLM can't run them.
     if (entry.type && entry.type !== "custom" && !entry.input_schema) continue;
     tools.push({
       type: "function",
@@ -157,6 +194,61 @@ export function messagesToChat(request: MessagesRequest): ChatRequest {
 }
 
 export const newMessageId = () => "msg_" + randomUUID().replaceAll("-", "");
+
+/** Anthropic requires server tool ids to start with `srvtoolu_` or it rejects replayed history. */
+export const newServerToolId = () => "srvtoolu_" + randomUUID().replaceAll("-", "");
+
+export type NativeSearchBlock =
+  | { type: "server_tool_use"; id: string; name: "web_search"; input: { query: string } }
+  | { type: "web_search_tool_result"; tool_use_id: string;
+      content: Array<{ type: "web_search_result"; url: string; title: string; page_age: null; encrypted_content: string }>
+        | { type: "web_search_tool_result_error"; error_code: string } };
+
+function executionResults(text: string): Array<{ title: string; url: string; snippet?: string }> {
+  try {
+    const parsed = JSON.parse(text) as { results?: Array<{ title?: string; url?: string; snippet?: string }> };
+    return (parsed.results ?? []).filter((r) => r.url).map((r) => ({ title: r.title ?? "", url: r.url!, snippet: r.snippet }));
+  } catch {
+    return [];
+  }
+}
+
+/** Plain-text rendering of search results for the short-circuit text block. */
+export function searchResultsText(executions: Array<ServerToolExecution & { name: string }>): string {
+  const lines: string[] = [];
+  for (const execution of executions.filter((e) => e.name === "web_search")) {
+    for (const result of executionResults(execution.text)) {
+      lines.push(`${result.title}\n${result.url}${result.snippet ? "\n" + result.snippet : ""}`);
+    }
+  }
+  return lines.join("\n\n");
+}
+
+/**
+ * Native Anthropic block pairs (server_tool_use + web_search_tool_result) for every executed
+ * web_search, in execution order. Failures carry the web_search_tool_result_error block.
+ */
+export function nativeSearchBlocks(executions: Array<ServerToolExecution & { name: string }>): NativeSearchBlock[] {
+  const blocks: NativeSearchBlock[] = [];
+  for (const execution of executions.filter((e) => e.name === "web_search")) {
+    const id = newServerToolId();
+    blocks.push({ type: "server_tool_use", id, name: "web_search", input: { query: execution.query ?? "" } });
+    if (execution.failed) {
+      blocks.push({
+        type: "web_search_tool_result", tool_use_id: id,
+        content: { type: "web_search_tool_result_error", error_code: "unavailable" },
+      });
+    } else {
+      blocks.push({
+        type: "web_search_tool_result", tool_use_id: id,
+        content: executionResults(execution.text).map((r) => ({
+          type: "web_search_result" as const, url: r.url, title: r.title, page_age: null, encrypted_content: "",
+        })),
+      });
+    }
+  }
+  return blocks;
+}
 
 export function stopReason(finish: string | null | undefined, sawTool: boolean) {
   if (finish === "tool_calls" || (sawTool && finish !== "length")) return "tool_use";
