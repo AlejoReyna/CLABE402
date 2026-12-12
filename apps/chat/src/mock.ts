@@ -54,15 +54,43 @@ function snapshot() {
     usage_stats: { samples: 0, avg_cost_mxn: m(0), last: null } };
 }
 
-function stream(text: string, model: string, cost: number) {
+/** Server tool steps the mock narrates, same frames as the gateway's live events (tool_start/tool_end). */
+type MockTool = { name: string; args: Record<string, string>; results: number; ms: number; source?: { title: string; url: string } };
+
+function mockTools(prompt: string, webOn: boolean): MockTool[] {
+  const tools: MockTool[] = [];
+  if (webOn && /\b(hoy|actual|precio|clima|noticia|busca|último|ultima|2026)\b/i.test(prompt)) {
+    tools.push({ name: "web_search", args: { query: prompt.slice(0, 80) }, results: 5, ms: 1100,
+      source: { title: "Banco de México · Indicadores", url: "https://www.banxico.org.mx/tipcamb/main.do" } });
+    tools.push({ name: "web_fetch", args: { url: "https://www.banxico.org.mx/tipcamb/main.do" }, results: 1, ms: 800 });
+  }
+  const math = /(\d+(?:\.\d+)?\s*[-+*/^%]\s*\d+(?:\.\d+)?)/.exec(prompt);
+  if (math) tools.push({ name: "calculate", args: { expression: math[1]! }, results: 0, ms: 40 });
+  return tools;
+}
+
+function stream(text: string, model: string, cost: number, tools: MockTool[] = []) {
   const encoder = new TextEncoder();
   const words = text.split(/(\s+)/);
+  const event = (payload: object) => encoder.encode("data: " + JSON.stringify({ object: "clabe402.event", ...payload }) + "\n\n");
   return new ReadableStream({
     async start(controller) {
+      await sleep(tools.length ? 700 : 400); // the model deciding what to do
+      let id = 0;
+      for (const tool of tools) {
+        id++;
+        const domain = tool.args.url ? new URL(tool.args.url).hostname : undefined;
+        controller.enqueue(event({ type: "tool_start", name: tool.name, ...tool.args, ...(domain ? { domain } : {}), id }));
+        await sleep(tool.ms);
+        controller.enqueue(event({ type: "tool_end", id, name: tool.name, ok: true, results: tool.results, live: true, ms: tool.ms }));
+        await sleep(500); // the model reading the result
+      }
       for (const word of words) {
         controller.enqueue(encoder.encode("data: " + JSON.stringify({ choices: [{ delta: { content: word } }] }) + "\n\n"));
         await sleep(18);
       }
+      const sources = tools.flatMap((t) => t.source ? [t.source] : []);
+      if (sources.length) controller.enqueue(event({ type: "sources", items: sources }));
       const prompt = 300, completion = Math.round(text.length / 4);
       controller.enqueue(encoder.encode("data: " + JSON.stringify({ choices: [], usage: { prompt_tokens: prompt, completion_tokens: completion } }) + "\n\n"));
       controller.enqueue(encoder.encode("data: [DONE]\n\n"));
@@ -135,7 +163,8 @@ export function install() {
         return error(402, "payment_required", "Recarga saldo.", { balance_mxn: m(state.balance), charge: newCharge(20) });
       }
       state.balance = Math.max(0, state.balance - cost);
-      return new Response(stream(text, model, cost), { headers: { "Content-Type": "text/event-stream" } });
+      const webOn = Array.isArray(body.tools) && body.tools.some((t: any) => t?.function?.name === "web_search") || body.clabe402_web === true;
+      return new Response(stream(text, model, cost, mockTools(lastText, webOn)), { headers: { "Content-Type": "text/event-stream" } });
     }
     return error(404, "not_found", "No existe en la demo.");
   };

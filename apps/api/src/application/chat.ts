@@ -81,10 +81,26 @@ export type HarnessOptions = {
 };
 
 export type ToolStartEvent = {
+  /** Per-request sequence that pairs this start with its tool_end. */
+  id: number;
   name: string;
   query?: string;
   url?: string;
   domain?: string;
+  /** calculate only: the expression being evaluated. */
+  expression?: string;
+};
+
+/** Outcome of one real execution, for the chat's activity timeline. No tool output is sent. */
+export type ToolEndEvent = {
+  id: number;
+  name: string;
+  ok: boolean;
+  /** Sources this execution contributed (search results or the fetched page). */
+  results: number;
+  /** False when the answer came from the search cache instead of the provider. */
+  live: boolean;
+  ms: number;
 };
 
 /** Per-request state accumulated by the server tool loop: billing counts, sources, native executions. */
@@ -102,6 +118,10 @@ export type LoopState = {
   webMaxPerRequest: number;
   /** Live-progress hook (X-Clabe402-Events): fired before each real execution. */
   onToolStart?: (event: ToolStartEvent) => void;
+  /** Fired after each real execution, with the same id as its tool_start. */
+  onToolEnd?: (event: ToolEndEvent) => void;
+  /** Ids handed to tool_start/tool_end within this request. */
+  toolSeq: number;
 };
 
 /**
@@ -203,7 +223,7 @@ export class ResumableStreams {
 export function newLoopState(webMaxPerRequest: number, onToolStart?: LoopState["onToolStart"]): LoopState {
   return {
     webChargedCalls: 0, webExecutedCalls: 0, producedChars: 0, sources: [], executions: [], dedup: new Map(),
-    webMaxPerRequest, onToolStart,
+    webMaxPerRequest, onToolStart, toolSeq: 0,
   };
 }
 
@@ -500,13 +520,21 @@ export class ChatGateway {
     if (!free) loop.webExecutedCalls++;
     let query: string | undefined;
     let url: string | undefined;
+    let expression: string | undefined;
     try {
       const parsed = JSON.parse(rawArguments || "{}") as Record<string, unknown>;
       query = typeof parsed.query === "string" ? parsed.query : undefined;
       url = typeof parsed.url === "string" ? parsed.url : undefined;
+      expression = typeof parsed.expression === "string" ? parsed.expression.slice(0, 200) : undefined;
     } catch { /* the executor reports malformed arguments */ }
-    loop.onToolStart?.({ name, query, url, domain: url ? safeDomain(url) : undefined });
+    const id = ++loop.toolSeq;
+    const startedAt = Date.now();
+    loop.onToolStart?.({ id, name, query, url, domain: url ? safeDomain(url) : undefined, expression });
     const execution = await executeServerToolDetailed(this.webSearch, name, rawArguments);
+    loop.onToolEnd?.({
+      id, name, ok: !execution.failed, results: execution.sources.length,
+      live: execution.charged, ms: Date.now() - startedAt,
+    });
     loop.producedChars += execution.text.length + rawArguments.length;
     if (execution.charged) loop.webChargedCalls++;
     loop.dedup.set(key, execution);
@@ -948,9 +976,14 @@ export class ChatGateway {
         started = true;
         loop.onToolStart = (event) => {
           const payload = event.name === "web_fetch"
-            ? { object: "clabe402.event", type: "tool_start", name: event.name, url: event.url ?? "", domain: event.domain ?? "" }
-            : { object: "clabe402.event", type: "tool_start", name: event.name, query: event.query ?? "" };
+            ? { object: "clabe402.event", type: "tool_start", name: event.name, url: event.url ?? "", domain: event.domain ?? "", id: event.id }
+            : event.name === "calculate"
+              ? { object: "clabe402.event", type: "tool_start", name: event.name, expression: event.expression ?? "", id: event.id }
+              : { object: "clabe402.event", type: "tool_start", name: event.name, query: event.query ?? "", id: event.id };
           send("data: " + JSON.stringify(payload) + "\n\n");
+        };
+        loop.onToolEnd = (event) => {
+          send("data: " + JSON.stringify({ object: "clabe402.event", type: "tool_end", ...event }) + "\n\n");
         };
         ping = setInterval(() => send(": ping\n\n"), 10_000);
         ping.unref?.();

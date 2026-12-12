@@ -1,3 +1,6 @@
+import { parseActivity } from "./activity-data.js";
+import type { Activity } from "./activity-data.js";
+
 /* Conversation history lives only in this browser (localStorage). Nothing here is sent anywhere except the
  * recent turns of the open thread, which go to the model with each new message. */
 export type Message = {
@@ -10,6 +13,8 @@ export type Message = {
   images?: string[];
   /** Assistant only: web sources cited by this reply (chips under the bubble). */
   sources?: Array<{ title: string; url: string }>;
+  /** Assistant only: what the agent did before answering (thinking, searches, pages read). */
+  activity?: Activity;
 };
 export type Thread = { id: string; title: string; updatedAt: number; messages: Message[] };
 
@@ -37,6 +42,7 @@ export function loadThreads(): Thread[] {
             ? m.sources.filter((s) => s && typeof s.url === "string" && /^https?:\/\//.test(s.url))
               .map((s) => ({ title: typeof s.title === "string" ? s.title : s.url, url: s.url })).slice(0, 20)
             : undefined,
+          activity: m.role === "assistant" ? parseActivity(m.activity) : undefined,
         })),
     }));
   } catch {
