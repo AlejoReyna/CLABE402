@@ -1,15 +1,23 @@
 /* Gateway client. The page only talks to the gateway (VITE_GATEWAY_URL, or same origin in dev). */
 import { accountSchema, chargeSchema, usageTodaySchema } from "@refillmx/shared";
 import type { Account, Charge, UsageToday } from "@refillmx/shared";
+import { parseServerAccess } from "./access";
+import type { ServerAccess } from "./access";
 
 export const GATEWAY = String(import.meta.env.VITE_GATEWAY_URL ?? "").replace(/\/+$/, "");
 const KEY_STORE = "rfl.k";
 const VOUCHER_STORE = "rfl.voucher";
 
-/** normal = Qwen3.6 on our AWS GPU; pro = an always-on managed model (Bedrock); extra = another own GPU that
- *  starts on demand (Google Cloud Run). */
+/** normal = the gateway's own AWS GPU (live status); pro = an always-on managed model (Bedrock); extra = another
+ *  own GPU that starts on demand (Google Cloud Run, e.g. Gemma 4). */
 export type Model = {
   id: string; tier: "normal" | "pro" | "extra"; name: string; input: number; output: number; maxOutput: number;
+  /** Short spec under the name, e.g. "26B · A4B". */
+  detail?: string;
+  /** false = the gateway lists it for the chat but cannot serve it now: shown honestly, never sent. */
+  available: boolean;
+  /** The gateway's default for the chat (CHAT_DEFAULT_MODEL). */
+  isDefault?: boolean;
   servedOn?: string; textOnly?: boolean;
   /** /v1/models context_length when the model exposes it (drives the context meter). */
   contextLength?: number;
@@ -74,29 +82,47 @@ function friendly(status: number, code?: string, message?: string) {
 
 async function call(path: string, init: RequestInit = {}) {
   const response = await fetch(endpoint("/v1" + path), {
+    credentials: "omit",
     ...init, headers: { ...authHeaders(Boolean(init.body)), ...(init.headers as Record<string, string> | undefined) },
-    referrerPolicy: "no-referrer", credentials: "omit",
+    referrerPolicy: "no-referrer",
   });
   return reply(response);
 }
 
-/** Creates an anonymous account the first time someone writes. Its key lives only in this browser. */
-export async function ensureAccount() {
-  if (account.key) return;
-  const body = await call("/demo/session", { method: "POST" }) as { api_key: string };
-  account.set(body.api_key);
+/** A public route: no key is sent, so a visitor and an old key are treated alike. */
+async function publicCall(path: string) {
+  const response = await fetch(endpoint("/v1" + path), { referrerPolicy: "no-referrer", credentials: "omit" });
+  return reply(response);
 }
 
+/* No anonymous accounts: the chat never calls /v1/demo/session. A key comes only from a voucher, a won $0.01 CoDi
+ * access on the home page, or a key the person already had. */
+
+/** Redeems a voucher into its own account. Same origin, the browser's device cookie rides along so the gateway's
+ *  one-trial-per-browser rule applies here exactly as on the home page. */
 export async function redeemVoucher(code: string) {
-  const body = await call("/vouchers/redeem", { method: "POST", body: JSON.stringify({ code: code.trim() }) }) as
-    { api_key: string; balance_mxn: string };
+  const body = await call("/vouchers/redeem", {
+    method: "POST", body: JSON.stringify({ code: code.trim() }), credentials: "same-origin",
+  }) as { api_key: string; balance_mxn: string };
   account.set(body.api_key, true);
   return body;
 }
 
+/** What the saved key may do now. Throws an ApiError with status 401 when there is no valid key (revoked or paused). */
+export async function accessState(): Promise<ServerAccess> {
+  const parsed = parseServerAccess(await call("/account/access"));
+  if (!parsed) throw apiError(502, { error: { message: "Respuesta inesperada del servicio." } });
+  return parsed;
+}
+
+/** Early-access cards still open this round (voucher, QR, push). Public; sent without a key or cookies. */
+export async function earlyAccessRound() {
+  return await publicCall("/early-access/status") as { codi_open: boolean; slots_taken?: Record<"voucher" | "qr" | "push", boolean> };
+}
+
 export const balance = async (): Promise<Account> => accountSchema.parse(await call("/account/balance"));
 export const usageToday = async (): Promise<UsageToday> => usageTodaySchema.parse(await call("/account/usage/today"));
-export const config = async () => (await call("/public/config")) as { allow_test_cent: boolean };
+export const config = async () => (await publicCall("/public/config")) as { allow_test_cent: boolean; cli_npx?: boolean };
 
 /** A CoDi charge: QR to scan, or (with a 10-digit phone) a push request straight to the bank app. */
 export async function createCharge(amount: number, phoneMx?: string): Promise<Charge> {
@@ -135,14 +161,21 @@ export async function saveWithEmail(email: string) {
 }
 
 let modelCache: Promise<Model[]> | undefined;
-/** Every catalog model: Qwen3.6 on the AWS GPU first, then the always-on managed model and the other GPUs. */
+/** The chat's models (GET /v1/public/chat-models): public, read from the gateway's own catalog, so loading it never
+ *  asks a model server and never starts a GPU. The operator picks which ones (CHAT_VISIBLE_MODELS). */
 export function models(): Promise<Model[]> {
   modelCache ??= (async () => {
-    const body = await call("/models") as { data: any[] };
-    return body.data.slice(0, 6).map((m, index) => ({
+    const body = await publicCall("/public/chat-models") as { data: any[] };
+    return body.data.slice(0, 6).map((m): Model => m.available === false ? {
+      id: String(m.id), tier: "extra", name: modelName(String(m.id)), available: false, isDefault: m.default === true,
+      input: 0, output: 0, maxOutput: 0,
+    } : ({
       id: m.id,
-      tier: index === 0 ? "normal" : m.always_on === false ? "extra" : "pro",
-      name: m.label && m.always_on === false ? String(m.label) : modelName(m.id),
+      tier: m.tier === "primary" ? "normal" : m.tier === "managed" ? "pro" : "extra",
+      name: typeof m.name === "string" && m.name ? m.name : modelName(m.id),
+      ...(typeof m.detail === "string" && m.detail ? { detail: m.detail } : {}),
+      available: true,
+      ...(m.default === true ? { isDefault: true } : {}),
       ...(m.served_on ? { servedOn: String(m.served_on) } : {}),
       ...(m.vision === false ? { textOnly: true } : {}),
       input: Number(m.pricing_mxn_per_million?.input ?? 0),
@@ -159,6 +192,8 @@ export function models(): Promise<Model[]> {
 }
 
 export function modelName(id: string) {
+  const gemma = /gemma[-_ ]?(\d+(?:\.\d+)?)/i.exec(id)?.[1];
+  if (gemma) return "Gemma " + gemma;
   const version = /qwen[-_ ]?(\d+(?:\.\d+)?)/i.exec(id)?.[1];
   if (!version) return id;
   return "Qwen" + version + (/[-_ ]next\b/i.test(id) ? " Next" : "");

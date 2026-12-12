@@ -32,7 +32,7 @@
         </div>
         <div class="panel-foot">
           <p class="panel-note"><span data-icon="lock"></span><span>Tus hilos viven solo en este navegador. No guardamos prompts en servidor.</span></p>
-          <p class="panel-links"><button id="open-privacy" class="link-btn" type="button">Privacidad</button><button id="clear-threads" class="link-btn" type="button">Borrar todos</button></p>
+          <p class="panel-links"><button id="open-apps" class="link-btn" type="button" title="Usar Clabe402 en Codex, Claude Code, OpenCode o Grok">Otra app ↗</button><button id="open-privacy" class="link-btn" type="button">Privacidad</button><button id="clear-threads" class="link-btn" type="button">Borrar todos</button></p>
         </div>
       </div>
     </aside>
@@ -44,12 +44,13 @@
           <button id="brand-logo" class="brand top-brand brand-btn md-ripple" type="button" aria-label="CLABE402, ir al inicio" title="Volver al inicio"><img class="brand-logo" src="/logo.png" alt="" width="22" height="22"><span id="scramble-logo" class="brand-name" aria-hidden="true">CLABE<span class="font-digits brand-402">402</span></span></button>
           <div class="model-select">
             <button id="model-button" class="model-pill md-ripple" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="model-menu"
-              title="Elegir modelo"><span id="model-dot" class="model-dot" data-gpu="unknown" aria-hidden="true"></span><span id="model-name" class="font-digits">Qwen3.6</span><span class="model-caret" aria-hidden="true">▾</span></button>
+              title="Elegir modelo"><span id="model-dot" class="model-dot" data-gpu="unknown" aria-hidden="true"></span><span id="model-name" class="font-digits">Modelo</span><span class="model-caret" aria-hidden="true">▾</span></button>
             <div id="model-menu" class="model-menu" role="listbox" aria-label="Modelo" hidden></div>
           </div>
           <span id="model-rates" class="model-rates font-digits" hidden></span>
         </div>
         <div class="top-right">
+          <span id="explore-chip" class="explore-chip" role="status" hidden><span data-icon="eye"></span><span id="explore-label">Modo exploración</span></span>
           <div class="gpu-status">
             <button id="gpu-pill" class="gpu-pill font-digits md-ripple" type="button" data-state="unknown" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpu-panel"
               title="Estado de la GPU"><span class="gpu-dot" aria-hidden="true"></span><span id="gpu-label" class="gpu-label">GPU</span></button>
@@ -66,7 +67,8 @@
         <div id="home" class="home">
           <div class="home-icon"><img class="home-logo" src="/logo.png" alt="Águila de CLABE402" width="20" height="20"></div>
           <h1 id="greeting">¿En qué te ayudo?</h1>
-          <p class="home-sub">Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.</p>
+          <p id="home-sub" class="home-sub">Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.</p>
+          <p id="home-round" class="home-round" hidden>Los accesos de esta ronda ya fueron redimidos. Puedes seguir explorando Clabe402.</p>
           <div class="shortcuts" role="group" aria-label="Tareas frecuentes">
             <button type="button" class="prompt-card md-ripple" data-task="contract">
               <span class="prompt-icon" data-icon="fileText"></span>
@@ -143,6 +145,8 @@
         <section id="view-voucher" class="modal-view" hidden></section>
         <section id="view-gift" class="modal-view" hidden></section>
         <section id="view-email" class="modal-view" hidden></section>
+        <section id="view-access" class="modal-view" hidden></section>
+        <section id="view-apps" class="modal-view" hidden></section>
         <section id="view-privacy" class="modal-view" hidden>
           <p class="muted">En corto y sin letra chica. La versión completa vive en <a href="./privacidad.html">Privacidad</a>.</p>
           <h3>Lo que NO guardamos</h3>

@@ -16,6 +16,8 @@ import { Charges } from "../src/application/charges.js";
 import { PaymentWebhook } from "../src/application/webhook.js";
 import { catalog } from "../src/domain/catalog.js";
 import { createApp } from "../src/http/app.js";
+import { mountChatSite } from "../src/http/chat-site.js";
+import type { ExtraModelOption } from "../src/domain/catalog.js";
 import { defaultPromoPolicy } from "../src/domain/promo.js";
 
 export async function listen(app: { fetch: Hono["fetch"] }) {
@@ -38,6 +40,9 @@ export type FixtureAppOptions = {
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   gpuStatus?: () => Promise<import("../src/domain/gpu-status.js").GpuStatus>;
   earlyAccessPerIpDaily?: number;
+  /** More catalog models (e.g. Gemma on Cloud Run). The fixture's one upstream serves them, keyed by upstream id. */
+  extraModels?: ExtraModelOption[];
+  chatModels?: { visible: string[]; default?: string };
 };
 
 export async function fixture(
@@ -110,13 +115,15 @@ export async function fixture(
   const upstream = await listen(provider);
   const secret = randomBytes(32).toString("base64");
   const signer = new Webhook(secret);
-  const models = catalog(19_770_000n, 1_200_000n, enableSecondary ? {
-    secondaryModel: {
+  const { extraModels, ...createOptions } = appOptions;
+  const models = catalog(19_770_000n, 1_200_000n, {
+    ...(enableSecondary ? { secondaryModel: {
       id: "qwen3.6-35b-a3b-pro",
       label: "Qwen 3.6 35B A3B Pro (Apache 2.0)",
       upstream: "Qwen/Qwen3.6-35B-A3B-Pro",
-    },
-  } : {});
+    } } : {}),
+    ...(extraModels ? { extraModels } : {}),
+  });
   const charges = new Charges(store,
     new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
@@ -127,9 +134,9 @@ export async function fixture(
   const indexPage = serveStatic({ path: ui + "index.html" });
   // OTP del panel: con adminOtpEmail y sin notifier propio, uno falso captura los codigos en env.otpSent.
   const otpSent: { to: string; code: string; expiresMinutes: number }[] = [];
-  const appOptionsWithOtp = appOptions.adminOtpEmail && !appOptions.adminOtpNotifier
-    ? { ...appOptions, adminOtpNotifier: { async sendAdminOtp(p: { to: string; code: string; expiresMinutes: number }) { otpSent.push({ ...p }); return true; } } }
-    : appOptions;
+  const appOptionsWithOtp = createOptions.adminOtpEmail && !createOptions.adminOtpNotifier
+    ? { ...createOptions, adminOtpNotifier: { async sendAdminOtp(p: { to: string; code: string; expiresMinutes: number }) { otpSent.push({ ...p }); return true; } } }
+    : createOptions;
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined, minChatReserveMxn: "0.100000",
@@ -140,6 +147,8 @@ export async function fixture(
   app.get("/favicon.png", serveStatic({ root: ui }));
   app.get("/", indexPage);
   app.get("/pay/:id", indexPage);
+  // The web chat exactly as production mounts it (apps/chat/dist; build it first: pnpm --filter chat build).
+  mountChatSite(app, fileURLToPath(new URL("../../chat/dist/", import.meta.url)));
   const fixtureIp = "2001:db8::" + randomBytes(8).toString("hex").match(/.{4}/g)!.join(":");
   const server = await listen({
     fetch(request, ...args) {

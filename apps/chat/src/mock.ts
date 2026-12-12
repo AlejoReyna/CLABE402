@@ -110,7 +110,17 @@ export function install() {
     const body = typeof init.body === "string" ? JSON.parse(init.body || "{}") : {};
     await sleep(180);
     if (path === "/v1/models") return json({ object: "list", data: models });
-    if (path === "/v1/public/config") return json({ allow_test_cent: false });
+    if (path === "/v1/public/chat-models") {
+      return json({ object: "list", default: models[0]!.id, data: models.map((model, index) => ({ ...model, name: model.label,
+        available: true, default: index === 0, tier: index === 0 ? "primary" : "managed" })) });
+    }
+    if (path === "/v1/public/config") return json({ allow_test_cent: false, cli_npx: true });
+    if (path === "/v1/early-access/status") return json({ codi_open: true, slots_taken: { voucher: false, qr: false, push: false } });
+    if (path === "/v1/account/access") {
+      if (!new Headers(init.headers).get("Authorization")) return error(401, "invalid_api_key", "Proporciona una clave válida.");
+      const level = state.balance >= 0.1 ? "active" : "insufficient_balance";
+      return json({ state: level, balance_mxn: m(state.balance), trial: null, can_chat: level === "active", can_topup: true });
+    }
     if (path === "/v1/demo/session" && method === "POST") return json({ api_key: "sk-refill-" + "d".repeat(43), handle: "anon-demo" }, 201);
     if (path === "/v1/account/balance") return json(snapshot());
     if (path === "/v1/account/usage/today") {

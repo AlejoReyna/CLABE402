@@ -25,6 +25,9 @@ export type PaymentOptions = {
   initialAmount?: number;
   /** Preview mode: no CoDi charging UI at all (amounts/methods/QR hidden); voucher redemption stays. */
   allowCodi?: boolean;
+  /** false when the selected model does not run on the gateway's own GPU (it starts with the request, or is
+   *  always on): then the card goes on after the payment without polling /v1/warmup for that GPU. */
+  waitGpu?: boolean;
   peso: (value: string | number) => string;
 };
 
@@ -461,9 +464,10 @@ export function paymentCard(options: PaymentOptions) {
       options.peso(balanceMxn) + ".";
     if (!log.has("charge") && how === "voucher") log.line("charge", "info", "Canje de voucher");
     log.line("wait", "ok", how === "voucher" ? "Voucher canjeado" : "Pago recibido", "saldo " + options.peso(balanceMxn) + " MXN");
-    log.line("gpu-note", "info", "La GPU ya se está prendiendo (la enciende el pago).", "", true);
+    const waitGpu = options.waitGpu ?? true;
+    if (waitGpu) log.line("gpu-note", "info", "La GPU ya se está prendiendo (la enciende el pago).", "", true);
     options.onPaid(balanceMxn, how, paid);
-    await waitForGpu(log, alive);
+    if (waitGpu) await waitForGpu(log, alive);
     if (!alive()) return;
     log.line("go", "ok", options.readyText ?? "Listo. Ya puedes escribir.");
     options.onReady?.();

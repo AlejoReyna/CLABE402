@@ -65,6 +65,13 @@ const schema = z.object({
     if (typeof value !== "string" || value.trim() === "") return [];
     try { return JSON.parse(value); } catch { return value; }
   }, z.array(extraModelSchema).max(8)),
+  // Chat web (apps/chat): public model ids it shows, comma-separated, in catalog order. Empty = the whole catalog.
+  // A listed model is served exactly as asked (no silent switch to another model) and trial accounts may use it,
+  // so listing an on-demand GPU (e.g. Gemma on Cloud Run) lets the early-access winners start it.
+  CHAT_VISIBLE_MODELS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
+    .pipe(z.array(z.string().regex(/^[\w.:-]{1,64}$/)).max(8)),
+  // Model the chat selects by default; one of CHAT_VISIBLE_MODELS. Unset = the first one.
+  CHAT_DEFAULT_MODEL: optionalString.pipe(z.string().regex(/^[\w.:-]{1,64}$/).optional()),
   // Judging lane: comma-separated voucher campaigns whose accounts skip the public limits (e.g. "jurado").
   PRIORITY_CAMPAIGNS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(z.string().regex(/^[\w-]{1,40}$/))),
@@ -73,6 +80,9 @@ const schema = z.object({
   PUBLIC_GPU_MAX_INFLIGHT: z.coerce.number().int().min(0).max(1000).default(40),
   PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: z.coerce.number().int().min(1).max(100).default(3),
   UPSTREAM_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(600_000).default(180_000),
+  // On-demand models (UPSTREAM_EXTRA_MODELS, e.g. Gemma on Cloud Run with min instances 0) wait out a cold start:
+  // ~8 min from zero, so the first request after idle is answered instead of failing at 180 s.
+  UPSTREAM_EXTRA_TIMEOUT_MS: z.coerce.number().int().min(1_000).max(900_000).default(600_000),
   // Runtime facts injected into the model's system prompt (domain/identity.ts). Free text on
   // purpose: the right values depend on the deployment (Modal vs AWS EC2), not the binary.
   INFERENCE_PROVIDER: optionalString,
@@ -153,6 +163,9 @@ export function config(env: NodeJS.ProcessEnv) {
   if (!result.success) throw new Error("Configuración inválida: " +
     result.error.issues.map((issue) => issue.path.join(".")).join(", "));
   const values = result.data;
+  if (values.CHAT_DEFAULT_MODEL && values.CHAT_VISIBLE_MODELS.length && !values.CHAT_VISIBLE_MODELS.includes(values.CHAT_DEFAULT_MODEL)) {
+    throw new Error("Configuración inválida: CHAT_DEFAULT_MODEL (debe ser uno de CHAT_VISIBLE_MODELS)");
+  }
   if ((values.ADMIN_API_KEY ?? values.ADMIN_TOKEN) && !values.ADMIN_2FA_EMAIL) {
     throw new Error("Configuración inválida: ADMIN_2FA_EMAIL (el panel admin exige acceso por correo; configúralo junto con ADMIN_2FA_FROM_EMAIL)");
   }

@@ -3,9 +3,11 @@ import { createGiftCheckout, renderGiftCheckout } from "../../ui/src/gift";
 import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
 import {
-  GATEWAY, account, authHeaders, balance, cancelStream, config, endpoint, ensureAccount, gpuStatus, models, redeemVoucher, reply, saveWithEmail,
-  streamChat, threadTitle, usageToday, warmup,
+  GATEWAY, accessState, account, authHeaders, balance, cancelStream, config, earlyAccessRound, endpoint, gpuStatus, models, redeemVoucher,
+  reply, saveWithEmail, streamChat, threadTitle, usageToday, warmup,
 } from "./api";
+import { canSend, isAuthorized, isExploring, resolveAccess, roundExhausted, staleModelChoice, voucherError } from "./access";
+import type { AccessState, ServerAccess } from "./access";
 import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
@@ -26,8 +28,10 @@ const PRO_STORE = "rfl.chat.pro";
 const DEPTH_STORE = "rfl.chat.depth";
 const WEB_STORE = "rfl.chat.web";
 const EMAIL_STORE = "rfl.email";
-/* Fallback display rates (MXN per 1M tokens) until /v1/models answers. */
-const FALLBACK = { id: "qwen3.6-35b-a3b", input: 9.4896, output: 28.4688 };
+/** The message being written, so it survives a reload or a trip to the home page to get access. */
+const DRAFT_STORE = "rfl.chat.draft";
+/* Fallback display rates (MXN per 1M tokens) until the chat's catalog answers. */
+const FALLBACK = { id: "", input: 9.4896, output: 28.4688 };
 
 const TASKS: Record<string, string> = {
   contract: "Revisa este contrato de renta y dime las cláusulas abusivas o riesgosas antes de firmar:\n\n[pega tu contrato aquí]",
@@ -77,16 +81,17 @@ let webOn = localStorage.getItem(WEB_STORE) !== "0";
 let selectedId = localStorage.getItem(PRO_STORE) ?? "";
 /** Last GPU status from /v1/gpu/status, and when it arrived (to count elapsed time without trusting the local clock). */
 let gpu: { status: GpuStatus; receivedAt: number } | undefined;
-/* Temporarily switched off: CoDi self top-up and gifting (the old golden ticket).
- * Voucher redemption (the eagle voucher) stays active. Re-enable by flipping these. */
-/* Private door: /school=jasso (redirects to /chat/?school=jasso) turns CoDi top-up back on for that browser tab.
- * UI-only gate: the backend never stopped accepting charges. */
-const SCHOOL_KEY = "clabe402.school";
-const SCHOOLS = new Set(["jasso"]);
-const fromQuery = new URLSearchParams(location.search).get("school")?.toLowerCase() ?? "";
-if (SCHOOLS.has(fromQuery)) sessionStorage.setItem(SCHOOL_KEY, fromQuery);
-const SCHOOL_ACCESS = SCHOOLS.has(sessionStorage.getItem(SCHOOL_KEY) ?? "");
-const RECHARGE_ENABLED = SCHOOL_ACCESS;
+/* Access (see access.ts). The gateway says what the saved key may do; until it answers, the chat is in exploration. */
+let serverAccess: ServerAccess | null = null;
+let redeeming = false;
+let access: AccessState = "EXPLORATION";
+/** All three early-access cards of this round are taken (GET /v1/early-access/status). */
+let roundOver = false;
+/** The home page offers `npx clabe402` (CLI_NPX_ENABLED). */
+let cliNpx = false;
+/* Ordinary CoDi top-ups follow the account's real access: only a valid key with can_topup gets the buttons, and
+ * the gateway refuses the charge anyway for anyone else. Gifting (the old golden ticket) stays off. */
+const rechargeEnabled = () => serverAccess?.can_topup === true && isAuthorized(access);
 const GIFT_ENABLED = false;
 /** Downscaled image data URLs waiting in the composer (max 4 per message). */
 let pendingImages: string[] = [];
@@ -99,7 +104,7 @@ const small = (value: string) => Number(value) > 0 && Number(value) < 0.005 ? "<
 const active = () => threads.find((t) => t.id === activeId);
 const setIcon = (el: Element, name: IconName) => { el.innerHTML = icons[name]; };
 const apiBase = () => (GATEWAY || location.origin).replace(/\/+$/, "");
-const displayModel = (): Model => currentModel() ?? catalog[0] ?? ({ ...FALLBACK, tier: "normal", name: "Qwen3.6", maxOutput: 2048 } as Model);
+const displayModel = (): Model => currentModel() ?? catalog[0] ?? ({ ...FALLBACK, tier: "extra", name: "Modelo", maxOutput: 2048, available: false } as Model);
 const costOf = (m: Model, promptTokens: number, completionTokens: number) =>
   (promptTokens * m.input + completionTokens * m.output) / 1_000_000;
 
@@ -239,18 +244,19 @@ scrim.addEventListener("click", () => {
 });
 
 /* ─── Modals (recharge / voucher / gift / email / privacy / clear) ────────── */
-type ModalView = "recharge" | "voucher" | "gift" | "email" | "privacy" | "clear";
+type ModalView = "recharge" | "voucher" | "gift" | "email" | "privacy" | "clear" | "access" | "apps";
 const modalTitles: Record<ModalView, string> = {
   recharge: "Recargar con CoDi", voucher: "Canjear voucher", gift: "Regalar cómputo",
   email: "Guardar con mi correo", privacy: "Privacidad", clear: "Borrar todos los hilos",
+  access: "Activa tu acceso anticipado", apps: "Usar Clabe402 en otra app",
 };
 const modal = $("modal");
 let modalView: ModalView | null = null;
 let lastFocus: HTMLElement | null = null;
 
 let modalCloseTimer: number | undefined;
-function openModal(view: ModalView) {
-  if (view === "recharge" && !RECHARGE_ENABLED) { setPanel("wallet", true); return; }
+function openModal(view: ModalView, code = "") {
+  if (view === "recharge" && !rechargeEnabled()) { setPanel("wallet", true); return; }
   if (view === "gift" && !GIFT_ENABLED) return;
   modalView = view;
   window.clearTimeout(modalCloseTimer);
@@ -262,7 +268,9 @@ function openModal(view: ModalView) {
   void modal.offsetWidth; // start from the closed sheet frame, then animate in
   requestAnimationFrame(() => modal.classList.add("is-open"));
   if (view === "recharge") void openRecharge();
-  if (view === "voucher") renderVoucherView();
+  if (view === "voucher") renderVoucherView(code);
+  if (view === "access") renderAccessView(code);
+  if (view === "apps") renderAppsView();
   if (view === "gift") {
     const checkout = $("view-gift").querySelector<HTMLElement>("#gift-checkout");
     if (checkout) checkout.hidden = false;
@@ -356,6 +364,7 @@ $("new-thread").addEventListener("click", () => {
   input.focus();
 });
 $("open-privacy").addEventListener("click", () => openModal("privacy"));
+$("open-apps").addEventListener("click", () => openModal("apps"));
 $("clear-threads").addEventListener("click", () => { if (threads.length) openModal("clear"); });
 $("confirm-clear").addEventListener("click", () => {
   threads = [];
@@ -647,17 +656,21 @@ function scrollDown(smooth = true) {
 }
 
 function currentModel(): Model | undefined {
-  return catalog.find((m) => m.id === selectedId)
-    ?? (selectedId === "1" ? catalog.find((m) => m.tier === "pro") : undefined) ?? catalog[0];
+  return catalog.find((m) => m.id === selectedId && m.available)
+    ?? (selectedId === "1" ? catalog.find((m) => m.tier === "pro") : undefined)
+    ?? catalog.find((m) => m.isDefault) ?? catalog[0];
 }
+
+/** The model this page shows runs on the gateway's own AWS GPU, whose live status /v1/gpu/status reports. */
+const onOwnGpu = () => displayModel().tier === "normal" && displayModel().available;
 
 function updateModelPill() {
   const m = displayModel();
   $("model-name").textContent = m.name;
-  modelButton.title = "Modelo: " + m.id + (catalog.length > 1 ? " · toca para cambiar" : "");
-  $("model-dot").dataset.gpu = m.tier === "pro" ? "ready" : m.tier === "extra" ? "unknown" : gpu?.status.state ?? "unknown";
+  modelButton.title = "Modelo: " + m.name + (m.detail ? " · " + m.detail : "") + (catalog.length > 1 ? " · toca para cambiar" : " · ver detalles");
+  $("model-dot").dataset.gpu = !m.available ? "stuck" : m.tier === "pro" ? "ready" : m.tier === "extra" ? "unknown" : gpu?.status.state ?? "unknown";
   const rates = $("model-rates");
-  rates.hidden = false;
+  rates.hidden = !m.available;
   rates.textContent = `$${m.input.toFixed(2)} / $${m.output.toFixed(2)} MXN · 1M tok`;
   renderModelMenu();
 }
@@ -709,6 +722,8 @@ async function generateThreadTitle(thread: Thread, model: Model, firstPrompt: st
 async function respond() {
   const thread = active();
   if (!thread || busy) return;
+  // Without access nothing is sent: no request reaches the gateway's inference routes.
+  if (!canSend(access)) return void blockedSend();
   const controller = new AbortController();
   busy = controller;
   setBusy(true);
@@ -739,10 +754,9 @@ async function respond() {
   scrollDown();
   let text = "";
   try {
-    await ensureAccount();
     if (!catalog.length) catalog = await models();
     const model = currentModel();
-    if (!model) throw new Error("El servicio no tiene modelos disponibles ahora.");
+    if (!model || !model.available) throw new Error("El modelo del chat no está disponible por ahora. Tu mensaje sigue aquí.");
     head.querySelector(".stream-model")!.textContent = model.id;
     // Images ride on every user turn in the window; if that body would pass the server's size
     // limit, trimOldImages replaces the oldest ones with a placeholder (never the current turn's).
@@ -845,6 +859,21 @@ async function respond() {
       thread.messages.push(answer);
       saveThreads(threads);
       li.replaceWith(messageNode(answer));
+    } else if (["access_pending", "access_not_granted", "trial_expired", "invalid_api_key", "invite_required"]
+      .includes((error as { code?: string }).code ?? "") || status === 401) {
+      // The key stopped being valid or the access ended mid-session: back to the state the gateway reports.
+      li.remove();
+      const notice = retryNode();
+      notice.querySelector("span")!.textContent = error instanceof Error ? error.message : "Tu acceso ya no está activo.";
+      if (activeId === thread.id) list.append(notice);
+      void refreshAccess();
+    } else if (displayModel().tier === "extra" && (status === 503 || status === 504) && activeId === thread.id) {
+      // An on-demand GPU (Cloud Run) answers 503/504 while it starts. The gateway charges nothing for it.
+      li.remove();
+      const notice = retryNode();
+      notice.querySelector("span")!.textContent = displayModel().name +
+        " se está encendiendo en su GPU bajo demanda; el primer arranque puede tardar varios minutos. Este intento no se cobró. Reintenta en un momento.";
+      list.append(notice);
     } else if ((error as { code?: string }).code === "gpu_warming_up" && activeId === thread.id) {
       li.remove();
       showGpuWait();
@@ -890,9 +919,9 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
   const threadId = activeId;
   let retried = false;
   const card = paymentCard({
-    charge, allowCent, peso, allowCodi: RECHARGE_ENABLED,
+    charge, allowCent, peso, allowCodi: rechargeEnabled(), waitGpu: onOwnGpu(),
     title: Number(snapshot?.balance_mxn ?? 0) > 0 ? "Tu saldo no alcanza para este mensaje" : "Se te acabó el saldo",
-    text: RECHARGE_ENABLED
+    text: rechargeEnabled()
       ? "Recarga con CoDi desde la app de tu banco. En cuanto llegue tu pago y la GPU esté lista, sigo con tu mensaje solito."
       : "Canjea un voucher con saldo para seguir. En cuanto se acredite y la GPU esté lista, sigo con tu mensaje solito.",
     voucherBlocked,
@@ -900,7 +929,7 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
     onPaid: (balanceMxn) => {
       setBalance(balanceMxn);
       toast("Saldo acreditado · " + peso(balanceMxn) + " MXN");
-      void afterSpend();
+      void refreshAccess();
     },
     onReady: () => {
       if (pendingPayment === card) pendingPayment = undefined;
@@ -927,7 +956,9 @@ function alternativeModel(): Model | undefined {
 
 function useModel(model: Model) {
   selectedId = model.id;
-  localStorage.setItem(PRO_STORE, model.tier === "normal" ? "" : model.id);
+  const fallback = catalog.find((m) => m.isDefault) ?? catalog[0];
+  try { localStorage.setItem(PRO_STORE, model.id === fallback?.id ? "" : model.id); } catch { /* private mode */ }
+  void pollGpu();
   updateModelPill();
   updateEstimate();
   renderWalletMain();
@@ -988,28 +1019,47 @@ function modelOption(m: Model) {
   option.type = "button";
   option.className = "model-option md-ripple";
   option.setAttribute("role", "option");
-  option.setAttribute("aria-selected", String(displayModel().id === m.id));
+  const selected = displayModel().id === m.id;
+  option.setAttribute("aria-selected", String(selected));
   option.dataset.model = m.tier;
   const ownGpu = m.tier === "normal";
-  const state = ownGpu ? gpu?.status.state ?? "unknown" : m.tier === "extra" ? "unknown" : "ready";
-  const perMessage = costOf(m, 500, Math.min(depth, m.maxOutput));
+  const state = !m.available ? "stuck" : ownGpu ? gpu?.status.state ?? "unknown" : m.tier === "extra" ? "unknown" : "ready";
   const head = document.createElement("span");
   head.className = "model-option-head";
   head.innerHTML = `<span class="model-dot" data-gpu="${state}" aria-hidden="true"></span>`;
   const name = document.createElement("strong");
   name.textContent = m.name;
-  const price = document.createElement("span");
-  price.className = "font-digits model-option-price";
-  price.textContent = "~$" + perMessage.toFixed(2) + " por mensaje";
-  head.append(name, price);
+  head.append(name);
+  if (m.detail) {
+    const detail = document.createElement("span");
+    detail.className = "font-digits model-option-detail";
+    detail.textContent = m.detail;
+    head.append(detail);
+  }
+  if (selected) {
+    const mark = document.createElement("span");
+    mark.className = "model-option-check";
+    mark.setAttribute("aria-hidden", "true");
+    mark.innerHTML = icons.check;
+    head.append(mark);
+  }
   const where = document.createElement("span");
   where.className = "model-option-where";
-  where.textContent = ownGpu
-    ? "GPU propia en AWS · " + gpuWords(state)
-    : m.tier === "extra"
-      ? "GPU propia en " + (m.servedOn ?? "Google Cloud") + " · arranca al usarla" + (m.textOnly ? " · solo texto" : "")
-      : "Respaldo siempre listo · " + (m.servedOn ?? "Amazon Bedrock") + " · solo texto";
+  where.textContent = !m.available
+    ? "No disponible por ahora. Puedes seguir explorando el chat."
+    : ownGpu
+      ? "GPU propia en AWS · " + (onOwnGpu() && isAuthorized(access) ? gpuWords(state) : "se enciende con una cuenta activa")
+      : m.tier === "extra"
+        ? "GPU propia en " + (m.servedOn ?? "Google Cloud") + " · se enciende al recibir un mensaje" + (m.textOnly ? " · solo texto" : "")
+        : "Respaldo siempre listo · " + (m.servedOn ?? "Amazon Bedrock") + " · solo texto";
   option.append(head, where);
+  if (m.available) {
+    const facts = document.createElement("span");
+    facts.className = "model-option-where font-digits";
+    facts.textContent = "~$" + costOf(m, 500, Math.min(depth, m.maxOutput)).toFixed(2) + " por mensaje"
+      + (m.contextLength ? " · contexto de " + m.contextLength.toLocaleString("es-MX") + " tokens" : "");
+    option.append(facts);
+  }
   option.addEventListener("click", () => {
     useModel(m);
     closeModelMenu();
@@ -1029,7 +1079,7 @@ function closeModelMenu() {
 
 modelButton.addEventListener("click", (event) => {
   event.stopPropagation();
-  if (!catalog.length) return;
+  if (!catalog.length) return void toast("No pudimos leer los modelos del chat. Intenta de nuevo en un momento.", "error");
   const open = modelMenu.hidden;
   closeGpuPanel();
   renderModelMenu();
@@ -1082,7 +1132,19 @@ function gpuWords(state: GpuStatus["state"]) {
   }
 }
 
+/** GPU pill for a model that does not run on the gateway's own GPU, or for a visitor: fixed text, no network. */
+function paintStaticGpuPill() {
+  const m = displayModel();
+  const label = !m.available ? "No disponible" : m.tier === "pro" ? "Siempre lista" : m.tier === "extra" ? "GPU bajo demanda" : "GPU";
+  gpuPill.dataset.state = !m.available ? "stuck" : m.tier === "pro" ? "ready" : "unknown";
+  $("gpu-label").textContent = label;
+  gpuPill.title = label + " · toca para ver el detalle";
+  $("model-dot").dataset.gpu = gpuPill.dataset.state;
+  if (!gpuPanel.hidden) renderGpuPanel();
+}
+
 function paintGpuPill() {
+  if (!onOwnGpu() || !isAuthorized(access)) return paintStaticGpuPill();
   const state = gpu?.status.state ?? "unknown";
   gpuPill.dataset.state = state;
   $("gpu-label").textContent = "GPU " + gpuWords(state);
@@ -1118,7 +1180,27 @@ function gpuStep(label: string, state: "done" | "wait" | "todo" | "fail", note: 
   return li;
 }
 
+/** What runs the chat's model, without asking it: an on-demand GPU is never probed from here (a probe could start it). */
+function renderStaticGpuPanel() {
+  const m = displayModel();
+  gpuPanel.dataset.state = "static";
+  const title = document.createElement("p");
+  title.className = "gpu-panel-title";
+  title.textContent = m.name + (m.detail ? " · " + m.detail : "");
+  const note = document.createElement("p");
+  note.className = "gpu-panel-note";
+  note.textContent = !m.available
+    ? "Este modelo no está disponible por ahora. Puedes seguir explorando el chat; no se envía ni se cobra nada."
+    : m.tier === "extra"
+      ? "Corre en una GPU propia" + (m.servedOn ? " (" + m.servedOn + ")" : "") + " que se enciende al recibir un mensaje de una cuenta con acceso y se apaga sola cuando nadie la usa. El primer arranque puede tardar varios minutos."
+      : m.tier === "pro"
+        ? "Corre en un servicio administrado que siempre está listo."
+        : "Corre en la GPU propia de Clabe402 en AWS. Su estado en vivo aparece cuando tu acceso está activo.";
+  gpuPanel.replaceChildren(title, note);
+}
+
 function renderGpuPanel() {
+  if (!onOwnGpu() || !isAuthorized(access)) return renderStaticGpuPanel();
   const status = gpu?.status;
   const state = status?.state ?? "unknown";
   const elapsed = gpuElapsed();
@@ -1188,7 +1270,7 @@ function renderGpuPanel() {
 }
 
 async function retryGpu(button: HTMLButtonElement) {
-  if (!account.key) return toast("Escribe tu primer mensaje y la GPU se prende sola.");
+  if (!isAuthorized(access)) return void openModal("access");
   button.disabled = true;
   try {
     const result = await warmup();
@@ -1231,6 +1313,14 @@ let gpuTick: ReturnType<typeof setInterval> | undefined;
 /** Reads /v1/gpu/status: every 5 s while it is starting, every 30 s otherwise, and not while the tab is hidden. */
 async function pollGpu() {
   clearTimeout(gpuTimer);
+  // Only a valid access on a model of the gateway's own GPU reads its status. A visitor, or a model on an on-demand
+  // GPU (Cloud Run), never polls: opening the chat must not touch any GPU.
+  if (!onOwnGpu() || !isAuthorized(access)) {
+    clearInterval(gpuTick);
+    gpu = undefined;
+    paintGpuPill();
+    return;
+  }
   if (document.hidden) return;
   try {
     gpu = { status: await gpuStatus(), receivedAt: Date.now() };
@@ -1249,6 +1339,8 @@ document.addEventListener("visibilitychange", () => {
 });
 
 function voucherBlocked() {
+  // Only a valid account limits vouchers: an old, paused or revoked key never stops a visitor from redeeming.
+  if (!isAuthorized(access)) return null;
   if (account.usedVoucher) return "Esta cuenta ya usó un voucher. Para seguir, recarga con CoDi.";
   if (Number(snapshot?.balance_mxn ?? 0) >= 0.01) return "Los vouchers son para empezar. Tu cuenta ya tiene saldo.";
   return null;
@@ -1256,7 +1348,16 @@ function voucherBlocked() {
 
 /* ─── Composer: task cards, depth selector & live estimate ────────────────── */
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-task]")) {
-  button.addEventListener("click", () => void submit(TASKS[button.dataset.task!] ?? ""));
+  button.addEventListener("click", () => {
+    const text = TASKS[button.dataset.task!] ?? "";
+    if (canSend(access) && displayModel().available) return void submit(text);
+    // Exploring: the example goes into the composer as a draft, ready for when the access is active.
+    input.value = text;
+    saveDraft();
+    autosize();
+    updateEstimate();
+    blockedSend();
+  });
 }
 
 /* ─── Image attachments: pick, paste or drop; downscaled to ≤1024px JPEG ──── */
@@ -1360,11 +1461,32 @@ form.addEventListener("submit", (event) => {
   if (busy) return stopBusy();
   const text = input.value;
   if (!text.trim() && !pendingImages.length) return input.focus();
+  // Known in advance: without access the message is not sent. The draft stays in the composer.
+  if (!canSend(access)) return void blockedSend();
+  if (!displayModel().available) return void blockedSend();
   input.value = "";
+  saveDraft();
   autosize();
   updateEstimate();
   void submit(text);
 });
+
+function saveDraft() {
+  try {
+    if (input.value) localStorage.setItem(DRAFT_STORE, input.value.slice(0, 12_000));
+    else localStorage.removeItem(DRAFT_STORE);
+  } catch { /* private mode */ }
+}
+input.addEventListener("input", saveDraft);
+
+/** A send that cannot happen yet: explain why without sending anything, and keep what was written. */
+function blockedSend() {
+  if (access === "UNAVAILABLE" || (canSend(access) && !displayModel().available)) {
+    toast(displayModel().name + " no está disponible por ahora. Tu mensaje sigue aquí.", "error");
+    return;
+  }
+  openModal("access");
+}
 
 const depthButtons = [...document.querySelectorAll<HTMLButtonElement>("[data-depth]")];
 const depthPill = document.getElementById("depth-pill");
@@ -1468,7 +1590,8 @@ function pulseBalanceHero() {
 
 function setBalance(value: string) {
   const target = Number(value);
-  $("open-wallet").dataset.empty = String(target < 0.01);
+  // Red "no balance" only for a real account; a visitor's $0.00 is just no access yet, not a warning.
+  $("open-wallet").dataset.empty = String(target < 0.01 && isAuthorized(access));
   if (snapshot) snapshot = { ...snapshot, balance_mxn: value };
   const from = displayedBalance;
   cancelBalanceTween?.();
@@ -1483,7 +1606,7 @@ function setBalance(value: string) {
 }
 
 async function refreshBalance() {
-  if (!account.key) {
+  if (!account.key || !isAuthorized(access)) {
     snapshot = undefined;
     setBalance("0");
     return;
@@ -1493,12 +1616,66 @@ async function refreshBalance() {
     setBalance(snapshot.balance_mxn);
     if (isOpen("wallet")) renderWalletMain();
   } catch (error) {
-    if ((error as { status?: number }).status === 401) {
-      account.forget();
-      snapshot = undefined;
-      setBalance("0");
+    // 401: the key was revoked or its account paused. It stays saved (an admin can lift a pause), but the chat
+    // goes back to exploration and shows no balance for it.
+    if ((error as { status?: number }).status === 401) await refreshAccess();
+  }
+}
+
+let accessPoll: ReturnType<typeof setTimeout> | undefined;
+/**
+ * Asks the gateway what the saved key may do (GET /v1/account/access) and repaints the page for that state. Never
+ * trusts what the browser remembers: a key, a cached balance or a "Redimido" from before the admin's cutoff
+ * counts only if the gateway accepts it now. The key is not deleted on 401.
+ */
+async function refreshAccess() {
+  clearTimeout(accessPoll);
+  if (!account.key) serverAccess = null;
+  else {
+    try {
+      serverAccess = await accessState();
+    } catch (error) {
+      const status = (error as { status?: number }).status;
+      // Without an answer (offline, 5xx) an earlier valid state stays; a definite refusal drops it.
+      if (status === 401 || status === 403) serverAccess = null;
     }
   }
+  applyAccess();
+  if (isAuthorized(access)) await refreshBalance();
+  else {
+    snapshot = undefined;
+    today = undefined;
+    setBalance("0");
+  }
+  // A $0.01 CoDi payment still waiting for its webhook: look again every 5 s while the tab is open.
+  if (serverAccess?.state === "pending") accessPoll = setTimeout(() => { if (!document.hidden) void refreshAccess(); }, 5_000);
+}
+
+/** Repaints everything that depends on the access state. */
+function applyAccess() {
+  const before = access;
+  access = resolveAccess({ server: serverAccess, redeeming, modelAvailable: catalog.length ? displayModel().available : undefined });
+  app.dataset.access = access.toLowerCase();
+  const chip = $("explore-chip");
+  chip.hidden = !(isExploring(access) || access === "EXPIRED");
+  $("explore-label").textContent = access === "EXPIRED" ? "Acceso vencido" : access === "ACTIVATING" ? "Activando acceso" : "Modo exploración";
+  renderHome();
+  updateModelPill();
+  if (before !== access) void pollGpu();
+  if (isOpen("wallet") || pinned("wallet")) renderWalletMain();
+}
+
+/** Home copy: a visitor gets a short "explore" intro instead of the greeting. */
+function renderHome() {
+  const exploring = !isAuthorized(access);
+  const hour = new Date().getHours();
+  $("greeting").textContent = exploring ? "Explora Clabe402"
+    : (hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches") + ". ¿En qué te ayudo?";
+  $("home-sub").textContent = exploring
+    ? "Conoce el chat y sus herramientas. Activa tu acceso anticipado para comenzar a conversar."
+    : "Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.";
+  const round = $("home-round");
+  round.hidden = !(exploring && roundOver);
 }
 
 function afterSpend() {
@@ -1507,7 +1684,7 @@ function afterSpend() {
 
 async function refreshWallet() {
   await refreshBalance();
-  today = account.key ? await usageToday().catch(() => undefined) : undefined;
+  today = account.key && isAuthorized(access) ? await usageToday().catch(() => undefined) : undefined;
   renderWalletMain();
 }
 
@@ -1519,9 +1696,164 @@ function messagesLeft(balanceMxn: number) {
   return perMessage > 0 ? Math.floor(balanceMxn / perMessage) : undefined;
 }
 
+/** A voucher form that activates the chat in place (wallet, activation modal, voucher modal). */
+function voucherActivationForm(id: string, code = "") {
+  const formEl = document.createElement("form");
+  formEl.className = "voucher-form stacked";
+  formEl.noValidate = true;
+  const label = document.createElement("label");
+  label.htmlFor = id;
+  label.textContent = "Código de voucher";
+  const field = document.createElement("input");
+  field.id = id;
+  field.className = "font-digits";
+  field.autocomplete = "off";
+  field.spellcheck = false;
+  field.maxLength = 40;
+  field.placeholder = "Introduce tu voucher";
+  field.setAttribute("autocapitalize", "characters");
+  field.value = code;
+  const button = document.createElement("button");
+  button.className = "btn-platinum md-ripple-dark";
+  button.type = "submit";
+  button.textContent = "Canjear voucher";
+  const error = document.createElement("p");
+  error.className = "error";
+  error.setAttribute("role", "alert");
+  formEl.append(label, field, button, error);
+  formEl.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (redeeming) return; // one redemption at a time: no duplicate requests
+    error.textContent = "";
+    if (!field.value.trim()) {
+      error.textContent = "Escribe el código de tu voucher.";
+      return field.focus();
+    }
+    button.disabled = true;
+    button.textContent = "Canjeando…";
+    try {
+      await activateWithVoucher(field.value);
+    } catch (err) {
+      error.textContent = voucherError(err);
+      if ((err as { code?: string }).code === "promo_slot_taken") void loadRound();
+      field.focus();
+    } finally {
+      button.disabled = false;
+      button.textContent = "Canjear voucher";
+    }
+  });
+  return formEl;
+}
+
+/**
+ * Redeems through the real voucher route, then asks the gateway for the new access and balance. Stays on the page:
+ * the draft in the composer is kept and nothing is sent until the person sends it.
+ */
+async function activateWithVoucher(code: string) {
+  redeeming = true;
+  applyAccess();
+  try {
+    const result = await redeemVoucher(code);
+    redeeming = false;
+    await refreshAccess();
+    if (modalView === "access" || modalView === "voucher") closeModal();
+    toast("Acceso activado. Tienes " + peso(result.balance_mxn) + " MXN disponibles.");
+    if (!pinned("wallet") && isOpen("wallet")) setPanel("wallet", false, false);
+    input.focus({ preventScroll: true });
+    return result;
+  } finally {
+    redeeming = false;
+    applyAccess();
+  }
+}
+
+/** The wallet for someone without access: the real panel, top-ups visible but off, voucher on. */
+function renderExplorationWallet(body: HTMLElement) {
+  const hero = document.createElement("div");
+  hero.className = "balance-hero";
+  const label = document.createElement("p");
+  label.className = "label";
+  const labelText = document.createElement("span");
+  labelText.textContent = "Saldo disponible";
+  const chip = document.createElement("span");
+  chip.className = "explore-chip explore-chip-inline";
+  chip.innerHTML = icons.eye + "<span></span>";
+  chip.querySelector("span")!.textContent = access === "EXPIRED" ? "Acceso vencido" : access === "ACTIVATING" ? "Activando acceso" : "Modo exploración";
+  label.append(labelText, chip);
+  const amount = document.createElement("p");
+  amount.className = "balance-amount";
+  const amountText = document.createElement("span");
+  amountText.className = "balance-amount-value";
+  amountText.textContent = peso(0);
+  const mxn = document.createElement("span");
+  mxn.className = "mxn font-digits";
+  mxn.textContent = "MXN";
+  amount.append(amountText, mxn);
+  const topup = document.createElement("div");
+  topup.className = "wallet-topup";
+  topup.setAttribute("role", "group");
+  topup.setAttribute("aria-label", "Montos de recarga");
+  for (const tier of TOPUP_TIERS) {
+    const chipButton = document.createElement("button");
+    chipButton.type = "button";
+    chipButton.disabled = true;
+    chipButton.textContent = "$" + tier;
+    chipButton.setAttribute("aria-pressed", String(tier === walletTopup));
+    topup.append(chipButton);
+  }
+  const methods = document.createElement("div");
+  methods.className = "wallet-methods";
+  methods.setAttribute("role", "group");
+  methods.setAttribute("aria-label", "Formas de pago");
+  for (const [icon, text] of [["qr", "QR CoDi"], ["phone", "Notificación"]] as const) {
+    const method = document.createElement("button");
+    method.type = "button";
+    method.disabled = true;
+    method.innerHTML = icons[icon] + "<span></span>";
+    method.querySelector("span")!.textContent = text;
+    methods.append(method);
+  }
+  const note = document.createElement("p");
+  note.className = "wallet-note";
+  note.textContent = serverAccess?.state === "pending"
+    ? "Estamos esperando la confirmación de tu pago de $0.01. En cuanto llegue, se activa tu acceso aquí mismo."
+    : serverAccess?.state === "not_granted"
+      ? "Tu pago de $0.01 llegó, pero ese acceso ya lo había ganado alguien más. Las recargas están disponibles después de activar tu acceso."
+      : "Las recargas están disponibles después de activar tu acceso.";
+  hero.append(label, amount, topup, methods, note);
+  body.append(hero);
+  if (access !== "ACTIVATING" || redeeming) body.append(voucherActivationForm("wallet-explore-voucher"));
+  const more = document.createElement("div");
+  more.className = "wallet-explore-more";
+  if (roundOver) {
+    const over = document.createElement("p");
+    over.className = "muted";
+    over.textContent = "Los accesos de esta ronda ya fueron redimidos. Puedes seguir explorando Clabe402.";
+    more.append(over);
+  } else {
+    const link = document.createElement("a");
+    link.className = "link-btn";
+    link.href = "/";
+    link.textContent = "Ver oportunidades de acceso";
+    more.append(link);
+  }
+  const apps = document.createElement("button");
+  apps.type = "button";
+  apps.className = "link-btn";
+  apps.textContent = "Usar Clabe402 en otra app";
+  apps.addEventListener("click", () => openModal("apps"));
+  more.append(apps);
+  body.append(more);
+}
+
 function renderWalletMain() {
   const body = $("wallet-body");
   body.replaceChildren();
+  if (!isAuthorized(access) || access === "EXPIRED" && !serverAccess?.can_topup) {
+    renderExplorationWallet(body);
+    appendWalletFoot(body);
+    return;
+  }
   const value = Number(snapshot?.balance_mxn ?? 0);
   const left = messagesLeft(value);
   const model = currentModel();
@@ -1559,7 +1891,7 @@ function renderWalletMain() {
   actions.className = "wallet-actions";
   const rechargeBtn = document.createElement("button");
   rechargeBtn.type = "button";
-  rechargeBtn.disabled = !RECHARGE_ENABLED;
+  rechargeBtn.disabled = !rechargeEnabled();
   rechargeBtn.className = "btn-platinum md-ripple-dark";
   rechargeBtn.innerHTML = icons.qr + `<span>Recargar $${walletTopup} con CoDi</span>`;
   const rechargeLabel = rechargeBtn.querySelector("span")!;
@@ -1584,7 +1916,7 @@ function renderWalletMain() {
   for (const tier of TOPUP_TIERS) {
     const chip = document.createElement("button");
     chip.type = "button";
-    chip.disabled = !RECHARGE_ENABLED;
+    chip.disabled = !rechargeEnabled();
     chip.className = "md-ripple";
     chip.dataset.topup = String(tier);
     chip.setAttribute("aria-pressed", String(tier === walletTopup));
@@ -1600,6 +1932,12 @@ function renderWalletMain() {
   }
 
   hero.append(label, amount, topup, equiv);
+  if (access === "EXPIRED") {
+    const expired = document.createElement("p");
+    expired.className = "wallet-note";
+    expired.textContent = "Tu acceso anticipado terminó. Recarga $10 MXN o más con CoDi para seguir conversando.";
+    hero.append(expired);
+  }
   body.append(hero, actions);
 
   const telemetry = document.createElement("div");
@@ -1693,6 +2031,10 @@ function renderWalletMain() {
     body.append(save);
   }
 
+  appendWalletFoot(body);
+}
+
+function appendWalletFoot(body: HTMLElement) {
   const foot = document.createElement("p");
   foot.className = "wallet-foot";
   foot.append(document.createTextNode("No guardamos lo que escribes. Solo medimos tokens para cobrarte exacto en pesos. "));
@@ -1714,24 +2056,16 @@ async function openRecharge() {
   walletPayment?.stop();
   const s = $("view-recharge");
   s.replaceChildren();
-  try {
-    await ensureAccount();
-  } catch (error) {
-    const p = document.createElement("p");
-    p.className = "error";
-    p.textContent = error instanceof Error ? error.message : "No pudimos preparar tu cuenta.";
-    return void s.append(p);
-  }
   let resumed = false;
   const card = paymentCard({
-    charge: null, allowCent, peso, initialAmount: walletTopup, allowCodi: RECHARGE_ENABLED,
+    charge: null, allowCent, peso, initialAmount: walletTopup, allowCodi: rechargeEnabled(), waitGpu: onOwnGpu(),
     title: "Elige cuánto recargar",
     text: "Te mandamos el cobro CoDi a tu celular o escaneas el código. El saldo llega en segundos.",
     voucherBlocked,
     onPaid: (balanceMxn) => {
       setBalance(balanceMxn);
       toast("Saldo acreditado · " + peso(balanceMxn) + " MXN");
-      void refreshWallet();
+      void refreshAccess().then(refreshWallet);
     },
     onReady: () => {
       if (resumed) return;
@@ -1749,9 +2083,16 @@ async function openRecharge() {
   s.append(card.el);
 }
 
-function renderVoucherView() {
+function renderVoucherView(code = "") {
   const s = $("view-voucher");
   s.replaceChildren();
+  if (!isAuthorized(access)) {
+    const intro = document.createElement("p");
+    intro.className = "muted";
+    intro.textContent = "Escribe el código que recibiste. Al canjearlo se activa tu acceso en este navegador y conservas lo que estabas escribiendo.";
+    s.append(intro, voucherActivationForm("wallet-voucher", code));
+    return;
+  }
   const intro = document.createElement("p");
   intro.className = "muted";
   intro.textContent = "Si alguien te dio un código, escríbelo aquí. Se abre una cuenta nueva con ese saldo, guardada en este navegador.";
@@ -1775,6 +2116,7 @@ function renderVoucherView() {
     try {
       const result = await redeemVoucher(field.value);
       setBalance(result.balance_mxn);
+      await refreshAccess();
       await refreshWallet();
       closeModal();
       toast("Voucher canjeado · " + peso(result.balance_mxn) + " MXN");
@@ -1785,13 +2127,126 @@ function renderVoucherView() {
         void respond();
       }
     } catch (err) {
-      error.textContent = err instanceof Error ? err.message : "No pudimos canjear ese código.";
+      error.textContent = voucherError(err);
     } finally {
       button.disabled = false;
     }
   });
   s.append(intro, formEl);
   field.focus();
+}
+
+/** "Activa tu acceso anticipado": what a send attempt opens without access. Never sends or charges anything. */
+function renderAccessView(code = "") {
+  const s = $("view-access");
+  s.replaceChildren();
+  const expired = access === "EXPIRED";
+  const pending = serverAccess?.state === "pending";
+  $("modal-title").textContent = expired ? "Tu acceso anticipado terminó" : modalTitles.access;
+  const intro = document.createElement("p");
+  intro.className = "muted";
+  intro.textContent = expired
+    ? "Puedes seguir explorando Clabe402." + (serverAccess?.can_topup ? " Para volver a conversar, recarga $10 MXN o más con CoDi." : "")
+    : pending
+      ? "Estamos esperando la confirmación de tu pago de $0.01. En cuanto llegue, tu acceso se activa aquí mismo y conservas tu mensaje."
+      : "Puedes explorar Clabe402 libremente. Para enviar mensajes necesitas activar tu acceso.";
+  s.append(intro);
+  if (roundOver && !expired) {
+    const over = document.createElement("p");
+    over.className = "access-round";
+    over.textContent = "Los accesos de esta ronda ya fueron redimidos. Puedes seguir explorando Clabe402.";
+    s.append(over);
+  }
+  if (serverAccess?.state === "not_granted") {
+    const lost = document.createElement("p");
+    lost.className = "access-round";
+    lost.textContent = "Tu pago de $0.01 llegó, pero ese acceso ya lo había ganado alguien más.";
+    s.append(lost);
+  }
+  if (!pending) s.append(voucherActivationForm("access-voucher", code));
+  const actions = document.createElement("div");
+  actions.className = "modal-actions access-actions";
+  if (expired && serverAccess?.can_topup) {
+    const topup = document.createElement("button");
+    topup.type = "button";
+    topup.className = "btn-ghost md-ripple";
+    topup.textContent = "Recargar con CoDi";
+    topup.addEventListener("click", () => openModal("recharge"));
+    actions.append(topup);
+  } else if (!roundOver) {
+    const chances = document.createElement("a");
+    chances.className = "btn-ghost md-ripple";
+    chances.href = "/";
+    chances.textContent = "Ver oportunidades de acceso";
+    actions.append(chances);
+  }
+  const keep = document.createElement("button");
+  keep.type = "button";
+  keep.className = "btn-ghost md-ripple";
+  keep.textContent = "Seguir explorando";
+  keep.addEventListener("click", () => {
+    closeModal();
+    input.focus({ preventScroll: true });
+  });
+  actions.append(keep);
+  s.append(actions);
+}
+
+/** The universal launcher: anyone can read and copy the commands; linking an app still needs a valid account. */
+function renderAppsView() {
+  const s = $("view-apps");
+  s.replaceChildren();
+  const intro = document.createElement("p");
+  intro.className = "muted";
+  intro.textContent = cliNpx
+    ? "Abre Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402. La primera vez podrás vincular tu cuenta o canjear un voucher."
+    : "Configura Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402 desde la portada.";
+  s.append(intro);
+  if (cliNpx) {
+    const listEl = document.createElement("ul");
+    listEl.className = "npx-list";
+    for (const [app, label] of [["", "Elige tu app"], ["codex", "Codex"], ["claude", "Claude Code"], ["opencode", "OpenCode"], ["grok", "Grok Build"]] as const) {
+      const command = "npx clabe402" + (app ? " " + app : "");
+      const li = document.createElement("li");
+      const text = document.createElement("span");
+      text.className = "npx-text";
+      const code = document.createElement("code");
+      code.className = "font-digits";
+      code.textContent = command;
+      const small = document.createElement("small");
+      small.textContent = label;
+      text.append(code, small);
+      const copy = document.createElement("button");
+      copy.type = "button";
+      copy.className = "api-copy md-ripple";
+      copy.setAttribute("aria-label", "Copiar " + command);
+      copy.innerHTML = icons.copy + "<span>Copiar</span>";
+      copy.addEventListener("click", async () => {
+        const ok = await copyText(command);
+        toast(ok ? "Comando copiado" : "No pudimos copiar. Copia el texto manualmente.", ok ? "ok" : "error");
+      });
+      li.append(text, copy);
+      listEl.append(li);
+    }
+    s.append(listEl);
+  }
+  const more = document.createElement("p");
+  more.className = "muted";
+  const link = document.createElement("a");
+  link.href = "/";
+  link.textContent = "Ver la configuración manual en la portada";
+  more.append(link);
+  s.append(more);
+}
+
+/** Cards of this round still open: only read when there is no access, from the public status route. */
+async function loadRound() {
+  try {
+    roundOver = roundExhausted(await earlyAccessRound());
+  } catch { /* the chat works without it */ }
+  renderHome();
+  if (!isAuthorized(access)) renderWalletMain();
+  if (modalView === "access") renderAccessView();
 }
 
 function renderEmailView() {
@@ -1854,28 +2309,33 @@ async function boot() {
   renderThreadList();
   renderConversation();
   mountGift();
-  renderWalletMain();
-  updateModelPill();
+  applyAccess();
   updateEstimate();
-  const hour = new Date().getHours();
-  $("greeting").textContent = (hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches") + ". ¿En qué te ayudo?";
+  try { if (!input.value) input.value = localStorage.getItem(DRAFT_STORE) ?? ""; } catch { /* private mode */ }
+  autosize();
   const fromHash = decodeURIComponent(location.hash.slice(1)).trim();
-  if (/^[\w-]{8,40}$/.test(fromHash)) {
-    history.replaceState(null, "", location.pathname + location.search);
-    openModal("voucher");
-    $<HTMLInputElement>("wallet-voucher").value = fromHash;
-  }
-  const [loaded, settings] = await Promise.all([models().catch(() => []), config().catch(() => ({ allow_test_cent: false })),
-    refreshBalance()]);
+  const hashCode = /^[\w-]{8,40}$/.test(fromHash) ? fromHash : "";
+  if (hashCode) history.replaceState(null, "", location.pathname + location.search);
+  // Public catalog and settings for everyone; the key (if any) is checked by the gateway, never trusted as is.
+  const [loaded, settings] = await Promise.all([models().catch(() => [] as Model[]), config().catch(() => ({ allow_test_cent: false, cli_npx: false })),
+    refreshAccess()]);
   catalog = loaded;
+  // A model kept from an older catalog (e.g. Qwen) no longer counts; only that one setting is cleared.
+  if (staleModelChoice(selectedId, catalog)) {
+    selectedId = "";
+    try { localStorage.removeItem(PRO_STORE); } catch { /* private mode */ }
+  }
   allowCent = settings.allow_test_cent;
+  cliNpx = settings.cli_npx === true;
   modelButton.dataset.ready = "true";
-  updateModelPill();
+  applyAccess();
   void pollGpu();
   updateEstimate();
   renderWalletMain();
+  if (!isAuthorized(access)) void loadRound();
   if (!busy && !pendingPayment) renderConversation();
-  input.focus({ preventScroll: true });
+  if (hashCode) openModal(isAuthorized(access) ? "voucher" : "access", hashCode);
+  else input.focus({ preventScroll: true });
 }
 
 void boot();
