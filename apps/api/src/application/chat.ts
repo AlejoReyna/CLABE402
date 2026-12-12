@@ -115,6 +115,8 @@ type ChatOptions = {
   nativeMaxUses?: number;
   /** True when this request arrived via /v1/messages with the native web_search tool. */
   messagesNative?: boolean;
+  /** Live SSE events (T5) only apply to plain chat completions; responses/messages keep their formats. */
+  liveEligible?: boolean;
   /**
    * Answers with this model when the chosen one is cold or unavailable (502/503/504/408). Used for
    * the judging lane, so a judge gets an answer while the GPU starts. The response names the model used.
@@ -145,6 +147,19 @@ const sseHeaders = {
   "Cache-Control": "no-cache, no-transform",
   "X-Accel-Buffering": "no",
 };
+
+/** Last `usage` object in a synthesized SSE body (the tool loop's final usage frame). */
+export function usageFromSse(text: string): Usage | undefined {
+  let usage: Usage | undefined;
+  for (const line of text.split("\n")) {
+    if (!line.startsWith("data:") || line.includes("[DONE]")) continue;
+    try {
+      const parsed = JSON.parse(line.slice(5).trim()) as { usage?: Usage };
+      if (parsed.usage && typeof parsed.usage.prompt_tokens === "number") usage = parsed.usage;
+    } catch { /* keep scanning */ }
+  }
+  return usage;
+}
 
 export function safeDomain(url: string): string | undefined {
   try {
@@ -410,6 +425,100 @@ export class ChatGateway {
     );
   }
 
+  private async callWithFallbacks(
+    model: Model, input: ChatRequest, maxTokens: number, signal: AbortSignal,
+    loop: LoopState, options: ChatOptions, imageParts: number,
+  ): Promise<{ response: Response; model: Model }> {
+    let response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
+    if (options.fallbackModel && [403, 404, 429].includes(response.status)) {
+      await response.body?.cancel().catch(() => undefined);
+      signal.throwIfAborted();
+      model = options.fallbackModel;
+      response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
+    }
+    const cold = options.coldFallbackModel;
+    if (cold && cold !== model && [502, 503, 504, 408].includes(response.status)
+      && !(cold.textOnly && imageParts > 0)) {
+      await response.body?.cancel().catch(() => undefined);
+      signal.throwIfAborted();
+      model = cold;
+      response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
+    }
+    return { response, model };
+  }
+
+  /** SSE that opens immediately and narrates the tool loop (T5), then replays the final frames. */
+  private liveStream(
+    model: Model, input: ChatRequest, maxTokens: number, signal: AbortSignal,
+    loop: LoopState, options: ChatOptions,
+    settle: (usage: Usage, model?: Model) => Promise<void>, release: () => Promise<void>,
+    upstreamAbort: AbortController, imageParts: number,
+  ): Response {
+    const encoder = new TextEncoder();
+    let ping: ReturnType<typeof setInterval> | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        const send = (text: string) => {
+          try {
+            controller.enqueue(encoder.encode(text));
+            return true;
+          } catch {
+            return false;
+          }
+        };
+        loop.onToolStart = (event) => {
+          const payload = event.name === "web_fetch"
+            ? { object: "clabe402.event", type: "tool_start", name: event.name, url: event.url ?? "", domain: event.domain ?? "" }
+            : { object: "clabe402.event", type: "tool_start", name: event.name, query: event.query ?? "" };
+          send("data: " + JSON.stringify(payload) + "\n\n");
+        };
+        ping = setInterval(() => send(": ping\n\n"), 10_000);
+        ping.unref?.();
+        void (async () => {
+          try {
+            const resolved = await this.callWithFallbacks(model, input, maxTokens, signal, loop, options, imageParts);
+            const { response } = resolved;
+            if (ping) clearInterval(ping);
+            if (!response.ok) {
+              await response.body?.cancel().catch(() => undefined);
+              await release();
+              send("data: " + JSON.stringify({ error: {
+                message: "El proveedor no pudo completar la solicitud.", type: "server_error", code: "upstream_error",
+              } }) + "\n\n");
+              send("data: [DONE]\n\n");
+              return;
+            }
+            const text = await response.text();
+            const usage = usageFromSse(text);
+            if (usage) await settle(usage, resolved.model);
+            else await release();
+            send("data: " + JSON.stringify({
+              object: "clabe402.event", type: "sources", items: loop.sources,
+            }) + "\n\n");
+            send(text.endsWith("\n\n") ? text : text + "\n\n");
+          } catch (error) {
+            await release().catch(() => undefined);
+            send("data: " + JSON.stringify({ error: {
+              message: "El proveedor no pudo completar la solicitud.", type: "server_error",
+              code: timeout(error) ? "upstream_timeout" : "upstream_error",
+            } }) + "\n\n");
+            send("data: [DONE]\n\n");
+          } finally {
+            if (ping) clearInterval(ping);
+            try {
+              controller.close();
+            } catch { /* already closed by the client */ }
+          }
+        })();
+      },
+      cancel: () => {
+        if (ping) clearInterval(ping);
+        upstreamAbort.abort();
+      },
+    });
+    return new Response(stream, { headers: sseHeaders });
+  }
+
   private async execute(
     account: string,
     model: Model,
@@ -453,11 +562,11 @@ export class ChatGateway {
     const upstreamAbort = new AbortController();
     const signal = options.signal ? AbortSignal.any([options.signal, upstreamAbort.signal]) : upstreamAbort.signal;
     const loop = newLoopState(this.effectiveWebMax(options));
-    const settle = (usage: Usage) => {
-      const price = quote(model.price, usage.prompt_tokens, usage.completion_tokens, this.exchange, this.markup);
+    const settle = (usage: Usage, settleModel: Model = model) => {
+      const price = quote(settleModel.price, usage.prompt_tokens, usage.completion_tokens, this.exchange, this.markup);
       const webPriceUsd = this.harness.webToolPriceUsdMicros ?? 8_000n;
       const webToolCostMxn = BigInt(loop.webChargedCalls) * webUnitMxn;
-      return this.ledger.settle(id, account, model.public.id, usage,
+      return this.ledger.settle(id, account, settleModel.public.id, usage,
         price.mxn + webToolCostMxn, price.usdMicros + BigInt(loop.webChargedCalls) * webPriceUsd,
         options.sessionId,
         loop.webChargedCalls > 0
@@ -465,22 +574,16 @@ export class ChatGateway {
           : undefined);
     };
     const release = () => this.ledger.release(id, account);
+    // Live progress (T5): only our chat asks for it (X-Clabe402-Events: 1) on plain chat
+    // completions with the server tool loop. The SSE opens now; tool_start frames, pings and
+    // the sources frame are emitted while the loop runs, then the normal frames follow.
+    if (options.clabe402Events && options.liveEligible && input.stream && this.wantsServerTools(input)) {
+      return this.liveStream(model, input, maxTokens, signal, loop, options, settle, release, upstreamAbort, imageParts);
+    }
     try {
-      let response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
-      if (options.fallbackModel && [403, 404, 429].includes(response.status)) {
-        await response.body?.cancel().catch(() => undefined);
-        signal.throwIfAborted();
-        model = options.fallbackModel;
-        response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
-      }
-      const cold = options.coldFallbackModel;
-      if (cold && cold !== model && [502, 503, 504, 408].includes(response.status)
-        && !(cold.textOnly && imageParts > 0)) {
-        await response.body?.cancel().catch(() => undefined);
-        signal.throwIfAborted();
-        model = cold;
-        response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
-      }
+      const resolved = await this.callWithFallbacks(model, input, maxTokens, signal, loop, options, imageParts);
+      model = resolved.model;
+      const response = resolved.response;
       if (!response.ok) {
         await response.body?.cancel();
         await release();

@@ -8,6 +8,8 @@ export type Message = {
   balanceAfter?: number;
   /** User only: downscaled image data URLs attached to this message (sent as image_url parts). */
   images?: string[];
+  /** Assistant only: web sources cited by this reply (chips under the bubble). */
+  sources?: Array<{ title: string; url: string }>;
 };
 export type Thread = { id: string; title: string; updatedAt: number; messages: Message[] };
 
@@ -31,6 +33,10 @@ export function loadThreads(): Thread[] {
           ...m, id: typeof m.id === "string" ? m.id : uid(), at: Number(m.at) || Date.now(),
           balanceAfter: typeof m.balanceAfter === "number" && Number.isFinite(m.balanceAfter) ? m.balanceAfter : undefined,
           images: Array.isArray(m.images) ? m.images.filter((i) => typeof i === "string" && i.startsWith("data:image/")).slice(0, 4) : undefined,
+          sources: Array.isArray(m.sources)
+            ? m.sources.filter((s) => s && typeof s.url === "string" && /^https?:\/\//.test(s.url))
+              .map((s) => ({ title: typeof s.title === "string" ? s.title : s.url, url: s.url })).slice(0, 20)
+            : undefined,
         })),
     }));
   } catch {

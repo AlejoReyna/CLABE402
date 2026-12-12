@@ -16,6 +16,34 @@ export function renderReply(target: HTMLElement, raw: string) {
   });
 }
 
+/** Source chips under an assistant reply: short title + domain, opened safely in a new tab. */
+export function renderSources(sources: Array<{ title: string; url: string }>): HTMLElement {
+  const wrap = document.createElement("div");
+  wrap.className = "source-chips";
+  for (const source of sources) {
+    let domain = source.url;
+    try {
+      domain = new URL(source.url).hostname;
+    } catch { /* keep the raw url as label */ }
+    const chip = document.createElement("a");
+    chip.className = "source-chip";
+    chip.href = source.url;
+    chip.target = "_blank";
+    chip.rel = "noopener noreferrer";
+    const title = source.title && source.title !== source.url ? source.title : domain;
+    const short = title.length > 48 ? title.slice(0, 47).trimEnd() + "…" : title;
+    const label = document.createElement("span");
+    label.className = "source-chip-title";
+    label.textContent = short;
+    const host = document.createElement("span");
+    host.className = "source-chip-domain";
+    host.textContent = domain;
+    chip.append(label, host);
+    wrap.append(chip);
+  }
+  return wrap;
+}
+
 function codeBlock(code: string, lang: string) {
   const wrap = document.createElement("div");
   wrap.className = "code";

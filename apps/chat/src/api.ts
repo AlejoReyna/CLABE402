@@ -155,8 +155,16 @@ export type ContentPart =
   | { type: "image_url"; image_url: { url: string } };
 export type ChatMessage = { role: "system" | "user" | "assistant"; content: string | ContentPart[] };
 export type StreamResult =
-  | { kind: "done"; text: string; usage?: { prompt_tokens: number; completion_tokens: number } }
+  | { kind: "done"; text: string; usage?: { prompt_tokens: number; completion_tokens: number }; sources: Source[] }
   | { kind: "payment"; charge: Charge | null; balance?: string };
+
+/** A web source the gateway found while answering (T5 live events). */
+export type Source = { title: string; url: string };
+
+/** Live gateway events (only with X-Clabe402-Events: 1, which only this chat sends). */
+export type Clabe402Event =
+  | { object: "clabe402.event"; type: "tool_start"; name: string; query?: string; url?: string; domain?: string }
+  | { object: "clabe402.event"; type: "sources"; items: Source[] };
 
 /** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge.
  *  `maxTokens` is the composer's depth selector, capped at the model's real server-side maximum. */
@@ -189,10 +197,10 @@ export const SERVER_TOOLS = [
 ];
 
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
-  signal: AbortSignal, maxTokens = 1024): Promise<StreamResult> {
+  signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void): Promise<StreamResult> {
   const response = await fetch(endpoint("/v1/chat/completions"), {
     method: "POST",
-    headers: authHeaders(true),
+    headers: { ...authHeaders(true), "X-Clabe402-Events": "1" },
     body: JSON.stringify({
       model: model.id, messages, stream: true, stream_options: { include_usage: true },
       tools: SERVER_TOOLS, tool_choice: "auto",
@@ -210,6 +218,7 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
   let buffer = "";
   let text = "";
   let usage: { prompt_tokens: number; completion_tokens: number } | undefined;
+  let sources: Source[] = [];
   for (;;) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -223,6 +232,11 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
         const data = raw.slice(5).trim();
         if (!data || data === "[DONE]") continue;
         const chunk = JSON.parse(data);
+        if (chunk.object === "clabe402.event") {
+          if (chunk.type === "sources" && Array.isArray(chunk.items)) sources = chunk.items;
+          onEvent?.(chunk as Clabe402Event);
+          continue;
+        }
         if (chunk.error) throw apiError(502, chunk);
         if (chunk.usage) usage = chunk.usage;
         const delta = chunk.choices?.[0]?.delta?.content;
@@ -233,5 +247,5 @@ export async function streamChat(model: Model, messages: ChatMessage[], onText: 
       }
     }
   }
-  return { kind: "done", text, usage };
+  return { kind: "done", text, usage, sources };
 }
