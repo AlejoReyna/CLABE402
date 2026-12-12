@@ -10,7 +10,8 @@ import {
 import { newMessageId, stopReason, toolInput } from "../domain/messages.js";
 import type { catalog } from "../domain/catalog.js";
 import { withRuntimeContext, type RuntimeContext } from "../domain/identity.js";
-import { executeServerTool, isServerToolName } from "../domain/web-tools.js";
+import { executeServerTool, executeServerToolDetailed, isServerToolName } from "../domain/web-tools.js";
+import { redactSecrets } from "../domain/secrets.js";
 import type { ChatRequest, LlmProvider, UsageLedger, WebSearchProvider } from "../ports/services.js";
 
 type Model = ReturnType<typeof catalog>[number];
@@ -130,7 +131,7 @@ async function settleStreamUsage(params: {
 /** One log line with why an upstream stream broke (a provider error frame, bad JSON, a reset). No request content. */
 function logStreamInterruption(model: string, error: unknown) {
   const reason = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
-  console.error("Stream del proveedor interrumpido", JSON.stringify({ model, reason: reason.slice(0, 300) }));
+  console.error("Stream del proveedor interrumpido", redactSecrets(JSON.stringify({ model, reason: reason.slice(0, 300) })));
 }
 
 /** A provider error sent inside a 200 stream ({"error": {...}}) becomes an interruption with its own code and message. */
