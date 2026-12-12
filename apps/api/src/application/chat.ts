@@ -664,10 +664,7 @@ export class ChatGateway {
             if (!response.ok) {
               await response.body?.cancel().catch(() => undefined);
               await release();
-              send("data: " + JSON.stringify({ error: {
-                message: "El proveedor no pudo completar la solicitud.", type: "server_error", code: "upstream_error",
-              } }) + "\n\n");
-              send("data: [DONE]\n\n");
+              send(this.failureFrame(this.failureForStatus(resolved.model, response.status, options)));
               return;
             }
             const text = await response.text();
@@ -680,11 +677,7 @@ export class ChatGateway {
             for (const frame of text.split("\n\n").filter(Boolean)) send(frame + "\n\n");
           } catch (error) {
             await release().catch(() => undefined);
-            send("data: " + JSON.stringify({ error: {
-              message: "El proveedor no pudo completar la solicitud.", type: "server_error",
-              code: timeout(error) ? "upstream_timeout" : "upstream_error",
-            } }) + "\n\n");
-            send("data: [DONE]\n\n");
+            send(this.failureFrame(this.failureForError(model, options, error)));
           } finally {
             if (ping) clearInterval(ping);
             this.streams.finish(record);
@@ -830,9 +823,7 @@ export class ChatGateway {
         return await render({ response: synthetic, model, promptBudget, upstreamAbort, settle, release, loop });
       } catch (error) {
         await release();
-        return timeout(error)
-          ? this.warmingUp(model, options.alternativeModelId)
-          : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
+        return this.failureResponse(this.failureForError(model, options, error));
       }
     }
     try {
@@ -842,29 +833,58 @@ export class ChatGateway {
       if (!response.ok) {
         await response.body?.cancel();
         await release();
-        return [502, 503, 504, 408].includes(response.status)
-          ? this.warmingUp(model, options.alternativeModelId)
-          : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
+        return this.failureResponse(this.failureForStatus(model, response.status, options));
       }
       return await render({ response, model, promptBudget, upstreamAbort, settle, release, loop });
     } catch (error) {
       await release();
-      return timeout(error)
-        ? this.warmingUp(model, options.alternativeModelId)
-        : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
+      return this.failureResponse(this.failureForError(model, options, error));
     }
+  }
+
+  /**
+   * The one decision "upstream failed → which API error" (F1), shared by the plain route
+   * (JSON response) and the live route (error frame): identical code and message either way.
+   */
+  private failureForStatus(model: Model, status: number, options: ChatOptions) {
+    if ([502, 503, 504, 408].includes(status)) {
+      if (model.runtime?.hosting === "managed") {
+        return { status: 503, code: "upstream_unavailable", message: `${model.public.label} no respondió. Reintenta en un momento.`, extras: {} as Record<string, unknown> };
+      }
+      const alternative = options.alternativeModelId && options.alternativeModelId !== model.public.id
+        ? options.alternativeModelId : undefined;
+      return {
+        status: 503, code: "gpu_warming_up",
+        message: alternative
+          ? `La GPU dedicada está arrancando. Reintenta en 1-3 minutos o usa el modelo ${alternative}, que responde ya.`
+          : "La GPU dedicada está arrancando. Reintenta en 1-3 minutos.",
+        extras: alternative ? { alternative_model: alternative } as Record<string, unknown> : {} as Record<string, unknown>,
+      };
+    }
+    return { status: 502, code: "upstream_error", message: "El proveedor no pudo completar la solicitud.", extras: {} as Record<string, unknown> };
+  }
+
+  private failureForError(model: Model, options: ChatOptions, error: unknown) {
+    return timeout(error)
+      ? this.failureForStatus(model, 503, options)
+      : { status: 502, code: "upstream_error", message: "El proveedor no pudo completar la solicitud.", extras: {} as Record<string, unknown> };
+  }
+
+  private failureResponse(info: ReturnType<ChatGateway["failureForStatus"]>): Response {
+    return apiError(info.status, info.code, info.message, info.extras);
+  }
+
+  /** Error frame for the live SSE (F1): same code/message as the JSON route, plus [DONE]. */
+  private failureFrame(info: ReturnType<ChatGateway["failureForStatus"]>): string {
+    const type = info.status >= 500 ? "server_error" : info.status === 402 ? "insufficient_quota"
+      : info.status === 429 ? "rate_limit_error" : "invalid_request_error";
+    return "data: " + JSON.stringify({ error: { message: info.message, type, code: info.code, param: null, ...info.extras } }) + "\n\n" +
+      "data: [DONE]\n\n";
   }
 
   /** 503 for a cold GPU. When another catalog model can answer now, the error names it. */
   private warmingUp(model: Model, alternativeModelId?: string) {
-    if (model.runtime?.hosting === "managed") {
-      return apiError(503, "upstream_unavailable", `${model.public.label} no respondió. Reintenta en un momento.`);
-    }
-    const alternative = alternativeModelId && alternativeModelId !== model.public.id ? alternativeModelId : undefined;
-    return apiError(503, "gpu_warming_up", alternative
-      ? `La GPU dedicada está arrancando. Reintenta en 1-3 minutos o usa el modelo ${alternative}, que responde ya.`
-      : "La GPU dedicada está arrancando. Reintenta en 1-3 minutos.",
-    alternative ? { alternative_model: alternative } : {});
+    return this.failureResponse(this.failureForStatus(model, 503, { alternativeModelId }));
   }
 
   private stream(body: ReadableStream<Uint8Array>, model: string, promptBudget: number, upstreamAbort: AbortController,
