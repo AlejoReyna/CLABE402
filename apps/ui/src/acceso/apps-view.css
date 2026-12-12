@@ -112,6 +112,25 @@
 [data-app="grok"] .apps-terminal-lights { display: none; }
 
 
+/* One command per app (shown once the npm package is published) and the manual setup folded under it. */
+.apps-quick { padding: 1.25rem 1rem 1rem; }
+.apps-quick-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.apps-quick-line { display: flex; align-items: center; gap: .6rem; }
+.apps-quick-line pre {
+  flex: 1; min-width: 0; padding: .9rem 1rem; border: 1px solid var(--border-mid); border-radius: .7rem;
+  background: var(--bg-input); color: var(--platinum); font-size: .95rem; line-height: 1.4; overflow-x: auto; white-space: pre;
+}
+.apps-quick-dollar { color: var(--text-muted); user-select: none; }
+.apps-quick-line button { min-height: 2.75rem; padding-inline: 1.05rem; flex-shrink: 0; }
+.apps-quick p { margin-top: .7rem; color: var(--text-secondary); font-size: .82rem; line-height: 1.6; }
+.apps-manual:not(.is-flat) { border-top: 1px solid var(--border-hair); }
+.apps-manual > summary { padding: .85rem 1rem; cursor: pointer; font-size: .84rem; color: var(--text-secondary); list-style: none; }
+.apps-manual > summary::-webkit-details-marker { display: none; }
+.apps-manual > summary::before { content: "▸"; display: inline-block; margin-right: .5rem; transition: transform 170ms; }
+.apps-manual[open] > summary::before { transform: rotate(90deg); }
+.apps-manual[open] > summary { color: var(--text-main); }
+.apps-manual.is-flat > summary { display: none; }
+
 .apps-reset { border-top: 1px solid var(--border-hair); }
 .apps-reset summary { padding: .85rem 1rem; cursor: pointer; font-size: .84rem; }
 .apps-reset summary span { margin-left: .6rem; color: var(--text-secondary); font-size: .76rem; }
@@ -131,6 +150,7 @@
   [data-app="codex"] .apps-prompt, [data-app="grok"] .apps-prompt { order: 1; align-self: stretch; }
   [data-app="opencode"] .apps-console > .apps-step + .apps-step { border-left: 0; border-top: 1px solid var(--border-hair); }
   #apps-terminal-format { display: none; }
+  .apps-quick-line pre { font-size: .82rem; padding-inline: .8rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .apps-view *, .apps-view *::after { transition: none !important; animation: none !important; }

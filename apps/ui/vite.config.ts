@@ -4,7 +4,7 @@ export default defineConfig({
   build: {
     target: "es2022",
     // acceso.html = portada / (acceso anticipado); index.html = panel web (/demo, /fund, /pay).
-    rollupOptions: { input: { main: "index.html", acceso: "acceso.html" } },
+    rollupOptions: { input: { main: "index.html", acceso: "acceso.html", vincular: "vincular.html" } },
   },
   server: {
     host: "127.0.0.1",
