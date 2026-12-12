@@ -146,7 +146,8 @@ const chat = new ChatGateway(store, upstream, async (account) => {
 }, settings.fx, settings.markup, settings.minReservation, runtime,
 settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
   ? new HttpWebSearch({ apiKey: settings.WEB_SEARCH_API_KEY }) : undefined,
-{ webSearchMaxPerRequest: settings.WEB_SEARCH_MAX_PER_REQUEST });
+{ webSearchMaxPerRequest: settings.WEB_SEARCH_MAX_PER_REQUEST,
+  webToolPriceUsdMicros: settings.webToolPriceUsdMicros });
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(

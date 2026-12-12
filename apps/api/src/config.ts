@@ -82,6 +82,8 @@ const schema = z.object({
   WEB_SEARCH_API_KEY: z.string().trim().min(1).optional(),
   // Max web tool executions (web_search/web_fetch) per request, across all loop rounds.
   WEB_SEARCH_MAX_PER_REQUEST: z.coerce.number().int().min(0).max(100).default(5),
+  // Price per executed web_search/web_fetch call (Tavily), in USD. Cache hits and duplicates excluded.
+  WEB_SEARCH_PRICE_USD: decimalSetting.default("0.008"),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
   // Smallest hold per chat request. Lower it to 0.01 only to prove a 0.01 MXN top-up end to end.
@@ -141,5 +143,6 @@ export function config(env: NodeJS.ProcessEnv) {
     fx: decimal(values.USD_TO_MXN_RATE),
     markup: decimal(values.MARKUP_MULTIPLIER),
     minReservation: decimal(values.MIN_CHAT_RESERVE_MXN),
+    webToolPriceUsdMicros: decimal(values.WEB_SEARCH_PRICE_USD),
   };
 }
