@@ -1,0 +1,51 @@
+import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import type { AdminOtpNotifier } from "../ports/services.js";
+
+export interface SesSender {
+  send(command: SendEmailCommand): Promise<unknown>;
+}
+
+/**
+ * OTP del Admin Console por SES v2 directo (misma cadena de credenciales/región
+ * que el adaptador de regalos). El remitente debe ser una identidad verificada en SES.
+ */
+export class SesAdminOtpAdapter implements AdminOtpNotifier {
+  private readonly client: SesSender;
+
+  constructor(
+    private readonly fromEmail: string,
+    region: string,
+    client?: SesSender,
+  ) {
+    this.client = client ?? new SESv2Client({ region });
+  }
+
+  async sendAdminOtp(payload: { to: string; code: string; expiresMinutes: number }): Promise<boolean> {
+    try {
+      await this.client.send(new SendEmailCommand({
+        FromEmailAddress: this.fromEmail,
+        Destination: { ToAddresses: [payload.to] },
+        Content: {
+          Simple: {
+            Subject: { Data: "Tu código de acceso al panel Clabe402", Charset: "UTF-8" },
+            Body: {
+              Text: {
+                Data: [
+                  `Tu código de acceso al Admin Console de Clabe402 es: ${payload.code}`,
+                  "",
+                  `Expira en ${payload.expiresMinutes} minutos y solo sirve una vez.`,
+                  "Si no pediste este código, ignora este correo: nadie podrá entrar sin él.",
+                  "Nunca compartas este código con nadie.",
+                ].join("\n"),
+                Charset: "UTF-8",
+              },
+            },
+          },
+        },
+      }));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

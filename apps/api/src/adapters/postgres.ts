@@ -267,6 +267,59 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return Boolean(row);
   }
 
+  // ---- Admin Console 2FA por correo (codigos de un solo uso + sesiones cortas) ----
+
+  /** Invalida cualquier codigo vivo previo para el correo y guarda el nuevo (solo el hash HMAC). */
+  async createAdminOtp(email: string, codeHash: string, expiresAt: Date) {
+    await this.db.execute(sql`
+      UPDATE admin_login_codes SET used_at = now() WHERE email = ${email} AND used_at IS NULL`);
+    await this.db.execute(sql`
+      INSERT INTO admin_login_codes (email, code_hash, expires_at) VALUES (${email}, ${codeHash}, ${expiresAt})`);
+  }
+
+  /** Consume atomica: solo un intento con el hash correcto y vigente gana. */
+  async consumeAdminOtp(email: string, codeHash: string): Promise<boolean> {
+    const { rows } = await this.db.execute<{ id: string }>(sql`
+      UPDATE admin_login_codes SET used_at = now()
+      WHERE id = (SELECT id FROM admin_login_codes
+        WHERE email = ${email} AND code_hash = ${codeHash} AND used_at IS NULL AND expires_at > now()
+        ORDER BY created_at DESC LIMIT 1)
+      RETURNING id`);
+    return rows.length > 0;
+  }
+
+  /** Suma un intento fallido al codigo vivo; al llegar a 5 el codigo se invalida. */
+  async registerAdminOtpFailure(email: string): Promise<number> {
+    const { rows: [row] } = await this.db.execute<{ attempts: number }>(sql`
+      UPDATE admin_login_codes
+      SET attempts = attempts + 1, used_at = CASE WHEN attempts + 1 >= 5 THEN now() ELSE used_at END
+      WHERE id = (SELECT id FROM admin_login_codes
+        WHERE email = ${email} AND used_at IS NULL AND expires_at > now()
+        ORDER BY created_at DESC LIMIT 1)
+      RETURNING attempts`);
+    return row?.attempts ?? 5;
+  }
+
+  async createAdminSession(tokenHash: string, expiresAt: Date) {
+    await this.db.execute(sql`
+      INSERT INTO admin_sessions (token_hash, expires_at) VALUES (${tokenHash}, ${expiresAt})`);
+  }
+
+  async adminSessionValid(tokenHash: string): Promise<boolean> {
+    const { rows } = await this.db.execute<{ id: string }>(sql`
+      SELECT id FROM admin_sessions
+      WHERE token_hash = ${tokenHash} AND revoked_at IS NULL AND expires_at > now() LIMIT 1`);
+    if (!rows.length) return false;
+    void this.db.execute(sql`
+      UPDATE admin_sessions SET last_seen_at = now() WHERE id = ${rows[0]!.id}`).catch(() => undefined);
+    return true;
+  }
+
+  async revokeAdminSession(tokenHash: string) {
+    await this.db.execute(sql`
+      UPDATE admin_sessions SET revoked_at = now() WHERE token_hash = ${tokenHash} AND revoked_at IS NULL`);
+  }
+
   /** Balance minus live reservations, in micro-pesos. Read-only: no row lock. */
   async spendableMicros(account: string) {
     const { rows: [row] } = await this.db.execute<{ spendable: string }>(sql`

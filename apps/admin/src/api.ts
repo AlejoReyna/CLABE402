@@ -14,6 +14,15 @@ export const clearKey = () => {
 };
 export const hasKey = () => getKey().length > 0;
 
+// Sesion 2FA (12 h, server-side): tras llave + OTP el panel descarta la llave larga
+// y guarda solo este token, en sessionStorage de esta pestana.
+const SESSION_STORE = "clabe402.admin_session";
+export const getSessionToken = () => sessionStorage.getItem(SESSION_STORE) ?? "";
+export const setSessionToken = (value: string) => sessionStorage.setItem(SESSION_STORE, value);
+export const clearSession = () => sessionStorage.removeItem(SESSION_STORE);
+export const hasSession = () => getSessionToken().length > 0;
+export const hasCredential = () => hasSession() || hasKey();
+
 export type AdminAccount = {
   id: string; handle: string; name: string | null; email: string | null;
   balance_micros: string; balance_mxn: string; low_balance_threshold_mxn: string;
@@ -56,7 +65,7 @@ export class ApiError extends Error {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(GATEWAY + path, {
     ...init,
-    headers: { Authorization: "Bearer " + getKey(), "Content-Type": "application/json", ...(init.headers ?? {}) },
+    headers: { Authorization: "Bearer " + (getSessionToken() || getKey()), "Content-Type": "application/json", ...(init.headers ?? {}) },
   });
   const body = await res.json().catch(() => null) as { error?: { message?: string; code?: string } } | null;
   if (!res.ok) throw new ApiError(res.status, body?.error?.message ?? `HTTP ${res.status}`, body);
@@ -95,4 +104,10 @@ export const api = {
   errors: (hours = 24) => request<AdminErrors>(`/v1/admin/errors${qs({ hours })}`),
   warmup: () => request<{ status: string; model: string }>("/v1/admin/config/warmup", { method: "POST" }),
   validateKey: () => request<unknown>("/v1/admin/config"),
+  // 2FA: la llave pide el codigo por correo; el codigo + la llave crean la sesion.
+  requestCode: () => request<{ sent: boolean; email_masked: string; expires_in_minutes: number }>(
+    "/v1/admin/auth/request-code", { method: "POST" }),
+  verifyCode: (code: string) => request<{ session_token: string; expires_at: string }>(
+    "/v1/admin/auth/verify-code", { method: "POST", body: JSON.stringify({ code }) }),
+  logout: () => request<{ ok: boolean }>("/v1/admin/auth/logout", { method: "POST" }),
 };
