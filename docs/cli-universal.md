@@ -56,9 +56,10 @@ Contra un gateway local: `CLABE402_URL=http://127.0.0.1:8787 node apps/cli/dist/
 
 ## Publicar en npm (lo hace Alexis)
 
-1. Elige la licencia y cámbiala en `apps/cli/package.json` (hoy dice `UNLICENSED`).
-2. Sube `version` en `apps/cli/package.json`.
-3. Revisa el contenido: `cd apps/cli && pnpm build && npm pack --dry-run` (solo `dist/`, `README.md` y `package.json`).
-4. Prueba el tarball fuera del monorepo: `npm pack`, luego en una carpeta vacía `npm i ./clabe402-X.Y.Z.tgz && npx clabe402 --version`.
-5. `npm login` con la cuenta dueña del nombre y `npm publish` desde `apps/cli` (hay `publishConfig.access = public`).
-6. Activa los comandos en la web: `CLI_NPX_ENABLED=1` en el entorno del gateway y despliega.
+La licencia es propietaria, con todos los derechos reservados: `"license": "UNLICENSED"` y `apps/cli/LICENSE`.
+
+1. Sube `version` en `apps/cli/package.json`.
+2. Revisa el contenido: `cd apps/cli && pnpm build && npm pack --dry-run` (solo `dist/`, `README.md`, `LICENSE` y `package.json`).
+3. Prueba el tarball fuera del monorepo: `npm pack`, luego en una carpeta vacía `npm i ./clabe402-X.Y.Z.tgz && npx clabe402 --version`.
+4. `npm login` con la cuenta dueña del nombre y `npm publish` desde `apps/cli` (hay `publishConfig.access = public`).
+5. Activa los comandos en la web: `CLI_NPX_ENABLED=1` en el entorno del gateway y despliega.
