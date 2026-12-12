@@ -38,7 +38,7 @@ const sampleThreads = (now: number) => [
   ] },
 ];
 
-test("chat: clean start, voucher-only 402 inside the thread, auto-retry after redeem, wallet and threads",
+test("chat: exploration start, activation by voucher without auto-send, wallet and threads",
   { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 60_000 }, async (t) => {
     // The fixture upstream is always warm; let this voucher-only flow wake/report it like before.
     const f = await fixture(true, undefined, 1n, {
@@ -53,6 +53,8 @@ test("chat: clean start, voucher-only 402 inside the thread, auto-retry after re
     async function open(width: number, height: number, seed?: (now: number) => unknown) {
       const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 2, reducedMotion: "reduce",
         hasTouch: width < 600, isMobile: width < 600 });
+      // Offline-safe: the page's web fonts come from a CDN; the test never waits on it (system fonts are the fallback).
+      await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) => route.fulfill({ status: 200, contentType: "text/css", body: "" }));
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       const errors: string[] = [];
@@ -95,34 +97,31 @@ test("chat: clean start, voucher-only 402 inside the thread, auto-retry after re
       assert.deepEqual(pinned, width >= 1180 ? { threads: "pinned", wallet: "pinned" } : { threads: "closed", wallet: "closed" });
       await shot(page, tag + "-1-chat-limpio");
 
-      // 2. First message with no balance: anonymous account, 402 inside the thread.
-      // Preview mode: the card offers no CoDi charging (no amounts/methods/QR) — voucher only.
-      await page.fill("#input", "Explícame de forma sencilla, con un ejemplo, qué es la fotosíntesis");
+      // 2. First message without access: no account is created and nothing reaches the gateway's inference; the
+      // activation modal opens and the draft stays in the composer.
+      const calls = f.state.calls;
+      const draft = "Explícame de forma sencilla, con un ejemplo, qué es la fotosíntesis";
+      await page.fill("#input", draft);
       await page.click("#send");
-      await page.waitForSelector(".msg.pay .pay-http-label");
-      const payText = await page.textContent(".msg.pay");
-      assert.match(payText!, /Se te acabó el saldo/);
-      assert.match(payText!, /HTTP 402 · SALDO INSUFICIENTE/);
-      assert.doesNotMatch(payText!, /token|llave|URL/i);
-      assert.ok(await page.locator(".msg.pay .amounts:not(.amounts-more)").isHidden());
-      assert.ok(await page.locator(".msg.pay .methods").isHidden());
-      assert.ok(await page.locator(".msg.pay .qr").isHidden());
-      assert.ok(await page.locator(".msg.pay .voucher-form input").isVisible());
-      await page.locator(".msg.pay").scrollIntoViewIfNeeded();
-      await shot(page, tag + "-2-hilo-qr-saldo-agotado");
-      const key = await page.evaluate(() => localStorage.getItem("rfl.k"));
-      assert.match(key!, /^sk-refill-/);
+      await page.waitForSelector("#view-access:not([hidden])");
+      assert.equal(await page.textContent("#modal-title"), "Activa tu acceso anticipado");
+      assert.equal(await page.inputValue("#input"), draft);
+      assert.equal(await page.evaluate(() => localStorage.getItem("rfl.k")), null);
+      assert.equal(f.state.calls, calls);
+      await shot(page, tag + "-2-activa-tu-acceso");
 
-      // 3. Redeeming a voucher credits the balance → card turns paid → the chat retries the message by itself.
+      // 3. Redeeming a voucher there activates the chat in place: toast with the backend's balance, no auto-send.
       const voucher = newVoucherCode();
       await f.store.createVouchers({ codes: [voucher.normalized], campaign: "chat-browser", amount: 50_000_000n,
         maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
-      await page.fill(".msg.pay .voucher-form input", voucher.display);
-      await page.click(".msg.pay .voucher-form button[type=submit]");
-      await page.waitForSelector(".pay-card[data-state=paid]", { timeout: 10_000 });
-      // Same lines as `clabe402 recargar` in the terminal: voucher credited, GPU ready, and the thread goes on.
-      await page.waitForSelector(".msg.pay .steps li[data-key=go]", { timeout: 45_000 });
-      assert.match(await page.textContent(".msg.pay .steps") ?? "", /Voucher canjeado.*GPU lista.*Sigo con tu mensaje/s);
+      await page.fill("#access-voucher", voucher.display);
+      await page.click("#view-access button[type=submit]");
+      await page.waitForFunction(() => /Acceso activado\. Tienes \$50\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""));
+      assert.ok(await page.locator("#explore-chip").isHidden());
+      assert.equal(await page.inputValue("#input"), draft);
+      assert.equal(f.state.calls, calls, "nothing is sent by itself after the redeem");
+      assert.match(await page.evaluate(() => localStorage.getItem("rfl.k")) ?? "", /^sk-refill-/);
+      await page.click("#send");
       await page.waitForSelector(".msg.assistant .bubble:not(.typing)", { timeout: 10_000 });
       assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Listo desde el gateway/);
       assert.match(await page.textContent("#balance-pill") ?? "", /^\$(49\.\d\d|50\.00)$/);
@@ -159,8 +158,8 @@ test("chat: clean start, voucher-only 402 inside the thread, auto-retry after re
       await page.waitForFunction(() => /Muy pronto/.test(document.querySelector("#view-email .status")?.textContent ?? ""));
       await page.click("#modal-close");
 
-      // Recarga CoDi y regalar están desactivados de momento; el canje de voucher sigue activo.
-      assert.ok(await page.locator(".wallet-actions .btn-platinum").isDisabled());
+      // With a valid access CoDi top-ups are on (the gateway allows them); gifting stays off; vouchers stay on.
+      assert.ok(await page.locator(".wallet-actions .btn-platinum").isEnabled());
       assert.ok(await page.locator(".wallet-actions button:has-text('Regalar')").isDisabled());
       assert.ok(await page.locator(".wallet-actions button:has-text('Canjear voucher')").isEnabled());
 
