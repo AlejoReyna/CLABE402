@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  IMAGE_TRIM_PLACEHOLDER, IMAGE_TRIM_TARGET_BYTES, trimOldImages, type HistoryMessage,
+  IMAGE_TRIM_PLACEHOLDER, IMAGE_TRIM_TARGET_BYTES, estimateContextTokens, trimOldImages, type HistoryMessage,
 } from "../../chat/src/threads.js";
+
+test("T11 estimación de contexto: prompt real + bytes/4 + 765 por imagen", () => {
+  assert.equal(estimateContextTokens(10_000, "abcd", 0), 10_001);
+  assert.equal(estimateContextTokens(10_000, "", 2), 10_000 + 2 * 765);
+  assert.equal(estimateContextTokens(0, "áéíó", 0), 2); // 4 caracteres × 2 bytes UTF-8 / 4
+});
 
 const img = (n: number) => "data:image/png;base64," + "A".repeat(n);
 const bytes = (messages: HistoryMessage[]) => new TextEncoder().encode(JSON.stringify(messages)).length;

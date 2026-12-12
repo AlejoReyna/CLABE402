@@ -11,6 +11,8 @@ const VOUCHER_STORE = "rfl.voucher";
 export type Model = {
   id: string; tier: "normal" | "pro" | "extra"; name: string; input: number; output: number; maxOutput: number;
   servedOn?: string; textOnly?: boolean;
+  /** /v1/models context_length when the model exposes it (drives the context meter). */
+  contextLength?: number;
 };
 export type ApiError = Error & { status: number; code?: string };
 
@@ -136,6 +138,7 @@ export function models(): Promise<Model[]> {
       input: Number(m.pricing_mxn_per_million?.input ?? 0),
       output: Number(m.pricing_mxn_per_million?.output ?? 0),
       maxOutput: Number(m.max_output_tokens ?? 2048),
+      ...(typeof m.context_length === "number" && m.context_length > 0 ? { contextLength: m.context_length } : {}),
     } satisfies Model));
   })().catch((error) => {
     modelCache = undefined;

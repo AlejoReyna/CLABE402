@@ -12,7 +12,7 @@ import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
 import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
 import { renderReply, renderSources } from "./render";
-import { clearThreads, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when } from "./threads";
+import { clearThreads, estimateContextTokens, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when } from "./threads";
 import type { Message, Thread } from "./threads";
 
 const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español de México, salvo que te escriban en otro " +
@@ -397,6 +397,7 @@ function renderConversation(opts: { staggerMessages?: boolean } = {}) {
   const last = thread?.messages.at(-1);
   if (last?.role === "user") list.append(retryNode());
   if (!home.hidden) playHomeEnter();
+  updateEstimate();
   scrollDown(false);
 }
 
@@ -783,6 +784,7 @@ async function respond() {
     thread.messages.push(answer);
     thread.updatedAt = Date.now();
     saveThreads(threads);
+    updateEstimate();
     li.replaceWith(messageNode(answer));
     renderThreadList();
     setStatus("200", "OK" + (inTokens !== undefined && outTokens !== undefined
@@ -1357,6 +1359,24 @@ function updateEstimate() {
   $("estimate").textContent = estIn
     ? `~${(estIn + maxOut).toLocaleString("es-MX")} tok · ~$${estCost.toFixed(4)} MXN`
     : `Est. ~$${estCost.toFixed(4)} MXN`;
+  updateContextMeter(m);
+}
+
+/** "Contexto: N%" against the model's context_length, only when it exposes one (T11). */
+function updateContextMeter(m: Model) {
+  const meter = $("context-meter");
+  if (!m.contextLength) {
+    meter.hidden = true;
+    return;
+  }
+  const thread = active();
+  const last = thread ? [...thread.messages].reverse().find((msg) => msg.role === "assistant" && msg.inTokens !== undefined) : undefined;
+  const base = last?.inTokens ?? (last ? 0 : Math.ceil((SYSTEM_PROMPT.length + input.value.length) / 4));
+  const tokens = estimateContextTokens(base, last ? input.value : "", pendingImages.length);
+  const pct = Math.min(999, Math.round((tokens / m.contextLength) * 100));
+  meter.hidden = false;
+  meter.textContent = "Contexto: " + pct + "%";
+  meter.dataset.warn = String(pct >= 80);
 }
 
 /* ─── Balance and the "Tu saldo" rail ─────────────────────────────────────── */

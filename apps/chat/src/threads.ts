@@ -102,6 +102,12 @@ export function trimOldImages<T extends HistoryMessage>(input: readonly T[]): { 
   return { messages, trimmed };
 }
 
+/** Context-meter estimate (T11): real prompt tokens of the last reply + the new message
+ *  estimated at 4 bytes/token and 765 tokens per image. */
+export function estimateContextTokens(lastPromptTokens: number, newText: string, imageCount: number): number {
+  return Math.max(0, lastPromptTokens) + Math.ceil(utf8Bytes(newText) / 4) + Math.max(0, imageCount) * 765;
+}
+
 const day = 86_400_000;
 export function when(at: number) {
   const now = new Date();
