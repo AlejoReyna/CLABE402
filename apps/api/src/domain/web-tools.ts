@@ -148,3 +148,26 @@ export async function executeServerToolDetailed(
 export async function executeServerTool(provider: WebSearchProvider, name: string, rawArguments: string): Promise<string> {
   return (await executeServerToolDetailed(provider, name, rawArguments)).text;
 }
+
+/** Stable key for de-duplicating identical calls within one request (name + normalized arguments). */
+export function serverToolCallKey(name: string, rawArguments: string): string {
+  const normalize = (value: unknown): unknown => {
+    if (typeof value === "string") return value.trim().replace(/\s+/g, " ").toLowerCase();
+    if (Array.isArray(value)) return value.map(normalize);
+    if (value && typeof value === "object") {
+      return Object.fromEntries(Object.keys(value as Record<string, unknown>).sort()
+        .map((k) => [k, normalize((value as Record<string, unknown>)[k])]));
+    }
+    return value;
+  };
+  try {
+    return name + "\n" + JSON.stringify(normalize(JSON.parse(rawArguments || "{}")));
+  } catch {
+    return name + "\n" + rawArguments.trim();
+  }
+}
+
+/** Notice handed to the model when the per-request web tool budget runs out (LiteLLM-style, in Spanish). */
+export const WEB_TOOL_LIMIT_NOTICE =
+  "Esta turno ya usó su máximo número de búsquedas web (max_uses_exceeded). " +
+  "La búsqueda web ya no está disponible en este turno, así que responde ahora usando solo los resultados de búsqueda anteriores.";

@@ -80,6 +80,8 @@ const schema = z.object({
   WEB_SEARCH_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
   // Tavily key (secret). Without it web tools stay disabled: not announced, not executed.
   WEB_SEARCH_API_KEY: z.string().trim().min(1).optional(),
+  // Max web tool executions (web_search/web_fetch) per request, across all loop rounds.
+  WEB_SEARCH_MAX_PER_REQUEST: z.coerce.number().int().min(0).max(100).default(5),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
   // Smallest hold per chat request. Lower it to 0.01 only to prove a 0.01 MXN top-up end to end.

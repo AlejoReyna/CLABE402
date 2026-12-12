@@ -10,7 +10,10 @@ import {
 import { newMessageId, stopReason, toolInput } from "../domain/messages.js";
 import type { catalog } from "../domain/catalog.js";
 import { withRuntimeContext, type RuntimeContext } from "../domain/identity.js";
-import { executeServerTool, executeServerToolDetailed, isServerToolName } from "../domain/web-tools.js";
+import {
+  WEB_TOOL_LIMIT_NOTICE, executeServerToolDetailed, isServerToolName, serverToolCallKey,
+  type ServerToolExecution, type ServerToolSource,
+} from "../domain/web-tools.js";
 import { redactSecrets } from "../domain/secrets.js";
 import type { ChatRequest, LlmProvider, UsageLedger, WebSearchProvider } from "../ports/services.js";
 
@@ -63,9 +66,55 @@ const streamChoice = z.object({
   }),
 });
 
+export type HarnessOptions = {
+  /** Max web tool executions per request across all rounds (default 5). */
+  webSearchMaxPerRequest?: number;
+  /** Price per executed web call in USD micros (default 0.008 USD = 8000). */
+  webToolPriceUsdMicros?: bigint;
+  /** Injectable delay for upstream retries (tests pass an instant sleep). */
+  sleep?: (ms: number) => Promise<void>;
+};
+
+export type ToolStartEvent = {
+  name: string;
+  query?: string;
+  url?: string;
+  domain?: string;
+};
+
+/** Per-request state accumulated by the server tool loop: billing counts, sources, native executions. */
+export type LoopState = {
+  /** Executions that actually hit Tavily (cache hits / duplicates excluded). Billed in T4. */
+  webChargedCalls: number;
+  /** Web tool executions attempted against the provider (counts toward the per-request cap). */
+  webExecutedCalls: number;
+  sources: ServerToolSource[];
+  executions: Array<ServerToolExecution & { name: string }>;
+  dedup: Map<string, ServerToolExecution>;
+  /** Effective cap for this request (min of harness max and Anthropic max_uses when present). */
+  webMaxPerRequest: number;
+  /** Live-progress hook (X-Clabe402-Events): fired before each real execution. */
+  onToolStart?: (event: ToolStartEvent) => void;
+};
+
+export function newLoopState(webMaxPerRequest: number, onToolStart?: LoopState["onToolStart"]): LoopState {
+  return {
+    webChargedCalls: 0, webExecutedCalls: 0, sources: [], executions: [], dedup: new Map(),
+    webMaxPerRequest, onToolStart,
+  };
+}
+
 type ChatOptions = {
   sessionId?: string;
   fallbackModel?: Model;
+  /** True only when the request carried `X-Clabe402-Events: 1` (our chat). Enables live SSE events. */
+  clabe402Events?: boolean;
+  /** Chat "Buscar en la web" toggle for prefetch models (T7): stripped before the upstream. */
+  clabe402Web?: boolean;
+  /** Anthropic native web_search max_uses for this request, when the client declared it. */
+  nativeMaxUses?: number;
+  /** True when this request arrived via /v1/messages with the native web_search tool. */
+  messagesNative?: boolean;
   /**
    * Answers with this model when the chosen one is cold or unavailable (502/503/504/408). Used for
    * the judging lane, so a judge gets an answer while the GPU starts. The response names the model used.
@@ -88,6 +137,7 @@ type ExecuteContext = {
   upstreamAbort: AbortController;
   settle: (usage: Usage) => Promise<void>;
   release: () => Promise<void>;
+  loop: LoopState;
 };
 
 const sseHeaders = {
@@ -95,6 +145,14 @@ const sseHeaders = {
   "Cache-Control": "no-cache, no-transform",
   "X-Accel-Buffering": "no",
 };
+
+export function safeDomain(url: string): string | undefined {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+}
 
 function countDeltaChars(delta: z.infer<typeof streamChoice>["delta"]) {
   let chars = (delta.content?.length ?? 0) + (delta.reasoning_content?.length ?? 0);
@@ -159,6 +217,7 @@ export class ChatGateway {
     private readonly minReservation = 100_000n,
     private readonly runtime: RuntimeContext = {},
     private readonly webSearch?: WebSearchProvider,
+    private readonly harness: HarnessOptions = {},
   ) {}
 
   async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
@@ -248,14 +307,51 @@ export class ChatGateway {
    * SSE stream): usage is aggregated across rounds so the existing settle bills every token once.
    * Calls to client tools are never executed here — they pass through untouched.
    */
-  private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal): Promise<Response> {
+  private effectiveWebMax(options: ChatOptions): number {
+    const harnessMax = this.harness.webSearchMaxPerRequest ?? 5;
+    return options.nativeMaxUses !== undefined ? Math.min(harnessMax, options.nativeMaxUses) : harnessMax;
+  }
+
+  /**
+   * Executes one server tool call under the per-request rules: identical repeats return the
+   * previous result without executing or charging (T3), and once the cap is reached new calls
+   * get the LiteLLM-style notice instead of running. Only real executions count toward the cap
+   * and are recorded for billing (T4), live events (T5) and native Messages blocks (T6).
+   */
+  private async executeOneTool(loop: LoopState, name: string, rawArguments: string): Promise<string> {
+    const search = this.webSearch!;
+    const key = serverToolCallKey(name, rawArguments);
+    const previous = loop.dedup.get(key);
+    if (previous) return previous.text;
+    if (loop.webExecutedCalls >= loop.webMaxPerRequest) return WEB_TOOL_LIMIT_NOTICE;
+    loop.webExecutedCalls++;
+    let query: string | undefined;
+    let url: string | undefined;
+    try {
+      const parsed = JSON.parse(rawArguments || "{}") as Record<string, unknown>;
+      query = typeof parsed.query === "string" ? parsed.query : undefined;
+      url = typeof parsed.url === "string" ? parsed.url : undefined;
+    } catch { /* the executor reports malformed arguments */ }
+    loop.onToolStart?.({ name, query, url, domain: url ? safeDomain(url) : undefined });
+    const execution = await executeServerToolDetailed(search, name, rawArguments);
+    if (execution.charged) loop.webChargedCalls++;
+    loop.dedup.set(key, execution);
+    loop.executions.push({ ...execution, name });
+    for (const source of execution.sources) {
+      if (!loop.sources.some((s) => s.url === source.url)) loop.sources.push(source);
+    }
+    return execution.text;
+  }
+
+  private async callUpstream(model: Model, input: ChatRequest, maxTokens: number, signal?: AbortSignal,
+    loop?: LoopState, options: ChatOptions = {}): Promise<Response> {
     const searchEnabled = this.webSearch && this.webSearch.enabled !== false
       ? this.runtime.searchEnabled ?? true : false;
     const contextual = withRuntimeContext(input, model, { ...this.runtime, ...model.runtime, searchEnabled });
     if (!this.wantsServerTools(contextual) || !this.webSearch) {
       return this.provider.complete(contextual, model.upstream, maxTokens, signal);
     }
-    const search = this.webSearch;
+    const state = loop ?? newLoopState(this.effectiveWebMax(options));
     const maxToolRounds = 3;
     let current: ChatRequest = { ...contextual, stream: false, stream_options: undefined };
     let usage: Usage = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
@@ -282,7 +378,7 @@ export class ChatGateway {
       for (const call of serverCalls) {
         results.push({
           role: "tool", tool_call_id: call.id,
-          content: await executeServerTool(search, call.function.name, call.function.arguments),
+          content: await this.executeOneTool(state, call.function.name, call.function.arguments),
         });
       }
       current = {
@@ -357,13 +453,14 @@ export class ChatGateway {
       return this.ledger.settle(id, account, model.public.id, usage, price.mxn, price.usdMicros, options.sessionId);
     };
     const release = () => this.ledger.release(id, account);
+    const loop = newLoopState(this.effectiveWebMax(options));
     try {
-      let response = await this.callUpstream(model, input, maxTokens, signal);
+      let response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
       if (options.fallbackModel && [403, 404, 429].includes(response.status)) {
         await response.body?.cancel().catch(() => undefined);
         signal.throwIfAborted();
         model = options.fallbackModel;
-        response = await this.callUpstream(model, input, maxTokens, signal);
+        response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
       }
       const cold = options.coldFallbackModel;
       if (cold && cold !== model && [502, 503, 504, 408].includes(response.status)
@@ -371,7 +468,7 @@ export class ChatGateway {
         await response.body?.cancel().catch(() => undefined);
         signal.throwIfAborted();
         model = cold;
-        response = await this.callUpstream(model, input, maxTokens, signal);
+        response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
       }
       if (!response.ok) {
         await response.body?.cancel();
@@ -380,7 +477,7 @@ export class ChatGateway {
           ? this.warmingUp(model, options.alternativeModelId)
           : apiError(502, "upstream_error", "El proveedor no pudo completar la solicitud.");
       }
-      return await render({ response, model, promptBudget, upstreamAbort, settle, release });
+      return await render({ response, model, promptBudget, upstreamAbort, settle, release, loop });
     } catch (error) {
       await release();
       return timeout(error)
