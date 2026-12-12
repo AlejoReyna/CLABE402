@@ -10,10 +10,21 @@ export interface LlmProvider {
 
 export type WebSearchResult = { title: string; url: string; snippet: string };
 
-/** Server-side internet access executed by the gateway for web_search/web_fetch tool calls. */
+export type WebFetchResult = { url: string; title?: string; text: string };
+
+/**
+ * Server-side internet access executed by the gateway for web_search/web_fetch tool calls.
+ * `charged` marks an execution that actually hit the external provider (Tavily): cache hits
+ * return `charged: false` and are never billed. Providers that only implement search/fetch are
+ * assumed charged on every call.
+ */
 export interface WebSearchProvider {
+  /** False when the provider has no credentials configured: the gateway disables web tools. */
+  enabled?: boolean;
   search(query: string, count?: number): Promise<WebSearchResult[]>;
-  fetch(url: string): Promise<{ url: string; title?: string; text: string }>;
+  fetch(url: string): Promise<WebFetchResult>;
+  searchDetailed?(query: string, count?: number): Promise<{ results: WebSearchResult[]; charged: boolean }>;
+  fetchDetailed?(url: string): Promise<{ page: WebFetchResult; charged: boolean }>;
 }
 
 export interface PaymentProvider {

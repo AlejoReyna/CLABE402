@@ -59,29 +59,91 @@ function toolArguments(raw: string): Record<string, unknown> {
 
 const truncate = (text: string, max: number) => text.length <= max ? text : text.slice(0, max) + "…";
 
+export type ServerToolSource = { title: string; url: string };
+
+export type ServerToolExecution = {
+  /** Tool result JSON handed back to the model. */
+  text: string;
+  /** True when the call actually hit Tavily (cache hits and duplicates are not charged). */
+  charged: boolean;
+  /** True when this is a web tool that ran against the provider (search/fetch), even if it failed. */
+  webExecuted: boolean;
+  sources: ServerToolSource[];
+  query?: string;
+  url?: string;
+  domain?: string;
+  /** True when the provider call failed (the text carries the error JSON). */
+  failed?: boolean;
+};
+
+function domainOf(url: string): string | undefined {
+  try {
+    return new URL(url).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+const errorExecution = (message: string): ServerToolExecution => ({
+  text: JSON.stringify({ error: message }), charged: false, webExecuted: false, sources: [], failed: true,
+});
+
 /** Executes one server tool call. Failures come back as tool JSON so the model can recover honestly. */
-export async function executeServerTool(provider: WebSearchProvider, name: string, rawArguments: string): Promise<string> {
+export async function executeServerToolDetailed(
+  provider: WebSearchProvider, name: string, rawArguments: string,
+): Promise<ServerToolExecution> {
   const args = toolArguments(rawArguments);
   try {
+    if (provider.enabled === false) {
+      return errorExecution("La búsqueda web no está disponible en este despliegue.");
+    }
     if (name === WEB_SEARCH_TOOL) {
       const query = String(args.query ?? "").trim();
-      if (!query) return JSON.stringify({ error: "web_search requiere query." });
+      if (!query) return errorExecution("web_search requiere query.");
       const count = typeof args.count === "number" && Number.isFinite(args.count)
         ? Math.min(10, Math.max(1, Math.round(args.count))) : 5;
-      const results = await provider.search(query.slice(0, 400), count);
-      return JSON.stringify({ query, results: results.map((r) => ({
-        title: r.title, url: r.url, snippet: truncate(r.snippet, 500),
-      })) });
+      const detailed = provider.searchDetailed
+        ? await provider.searchDetailed(query.slice(0, 400), count)
+        : { results: await provider.search(query.slice(0, 400), count), charged: true };
+      return {
+        text: JSON.stringify({
+          query,
+          results: detailed.results.map((r) => ({ title: r.title, url: r.url, snippet: truncate(r.snippet, 500) })),
+        }),
+        charged: detailed.charged,
+        webExecuted: true,
+        sources: detailed.results.map((r) => ({ title: r.title, url: r.url })),
+        query,
+      };
     }
     if (name === WEB_FETCH_TOOL) {
       const url = String(args.url ?? "").trim();
-      if (!url) return JSON.stringify({ error: "web_fetch requiere url." });
-      const page = await provider.fetch(url);
-      return JSON.stringify({ url: page.url, ...(page.title ? { title: page.title } : {}), text: truncate(page.text, 8_000) });
+      if (!url) return errorExecution("web_fetch requiere url.");
+      const detailed = provider.fetchDetailed
+        ? await provider.fetchDetailed(url)
+        : { page: await provider.fetch(url), charged: true };
+      const page = detailed.page;
+      return {
+        text: JSON.stringify({
+          url: page.url, ...(page.title ? { title: page.title } : {}), text: truncate(page.text, 8_000),
+        }),
+        charged: detailed.charged,
+        webExecuted: true,
+        sources: [{ title: page.title ?? page.url, url: page.url }],
+        url: page.url,
+        domain: domainOf(page.url),
+      };
     }
-    return JSON.stringify({ error: `Herramienta no soportada por el servidor: ${name}` });
+    return errorExecution(`Herramienta no soportada por el servidor: ${name}`);
   } catch (error) {
     console.error("web tool falló:", name, error instanceof Error ? error.name : "error");
-    return JSON.stringify({ error: "La herramienta web no pudo completar la petición. Responde con lo que sabes y di que no pudiste verificarlo en internet." });
+    return {
+      text: JSON.stringify({ error: "La herramienta web no pudo completar la petición. Responde con lo que sabes y di que no pudiste verificarlo en internet." }),
+      charged: false, webExecuted: true, sources: [], failed: true,
+    };
   }
+}
+
+export async function executeServerTool(provider: WebSearchProvider, name: string, rawArguments: string): Promise<string> {
+  return (await executeServerToolDetailed(provider, name, rawArguments)).text;
 }
