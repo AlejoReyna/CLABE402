@@ -106,6 +106,12 @@ cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml
 
 Exporta `TEST_DATABASE_URL` con una base PostgreSQL aislada. Para ejecutar la prueba de navegador, exporta también `TEST_BROWSER` con la ruta del ejecutable de Chrome o Chromium. Con `TEST_SCREENSHOT` puedes guardar una captura de la prueba web. Las pruebas realizan cobros únicamente contra el servicio aislado de pruebas.
 
+Las respuestas en vivo del chat (`X-Clabe402-Events: 1`) se pueden reanudar tras una desconexión
+desde `GET /v1/chat/streams/:id?after=<n>`: el gateway guarda los frames en memoria (TTL 5 min,
+máx. 200 respuestas, 2 MB por respuesta) y no aborta el upstream al desconectarse el chat.
+Esto funciona con **una sola instancia** (Lightsail hoy); con varias réplicas haría falta un
+store compartido.
+
 Consulta la [especificación](therealmasterprompt.md), el [despliegue vLLM en Modal](infra/modal/README.md) y el [material de entrega](docs/ENTREGA.md).
 
 - [Reglas oficiales de Hackatón México](https://hackatonmexico.com/reglas)

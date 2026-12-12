@@ -99,6 +99,89 @@ export type LoopState = {
   onToolStart?: (event: ToolStartEvent) => void;
 };
 
+/**
+ * Resumable live streams (T8), in memory only: one instance (Lightsail today) holds the
+ * frames of each chat response (5 min TTL, at most 200 responses, 2 MB each) so a chat that
+ * disconnects can resume by frame id instead of losing the answer. The upstream is never
+ * aborted just because the reader went away.
+ */
+export type StreamFrame = { id: number; text: string };
+export type StreamRecord = {
+  id: string;
+  account: string;
+  frames: StreamFrame[];
+  bytes: number;
+  seq: number;
+  done: boolean;
+  createdAt: number;
+  subscribers: Set<ReadableStreamDefaultController<Uint8Array>>;
+};
+
+export class ResumableStreams {
+  private readonly map = new Map<string, StreamRecord>();
+  constructor(
+    private readonly ttlMs = 5 * 60_000,
+    private readonly maxRecords = 200,
+    private readonly maxBytes = 2 * 1024 * 1024,
+    private readonly now: () => number = () => Date.now(),
+  ) {}
+
+  private prune() {
+    const cutoff = this.now() - this.ttlMs;
+    for (const [id, record] of this.map) {
+      if (record.createdAt < cutoff) this.map.delete(id);
+    }
+    while (this.map.size > this.maxRecords) {
+      const oldest = this.map.keys().next().value as string;
+      this.map.delete(oldest);
+    }
+  }
+
+  create(account: string): StreamRecord {
+    this.prune();
+    const record: StreamRecord = {
+      id: randomUUID(), account, frames: [], bytes: 0, seq: 0, done: false,
+      createdAt: this.now(), subscribers: new Set(),
+    };
+    this.map.set(record.id, record);
+    this.prune();
+    return record;
+  }
+
+  get(id: string): StreamRecord | undefined {
+    this.prune();
+    return this.map.get(id);
+  }
+
+  /** Stores (until the 2 MB cap) and fan-outs one framed chunk to every live subscriber. */
+  append(record: StreamRecord, chunk: string, encoder: TextEncoder): void {
+    if (record.done) return;
+    const frame: StreamFrame = { id: ++record.seq, text: `id: ${record.seq}\n${chunk}` };
+    const size = encoder.encode(frame.text).byteLength;
+    if (record.bytes + size <= this.maxBytes) {
+      record.frames.push(frame);
+      record.bytes += size;
+    }
+    for (const controller of [...record.subscribers]) {
+      try {
+        controller.enqueue(encoder.encode(frame.text));
+      } catch {
+        record.subscribers.delete(controller);
+      }
+    }
+  }
+
+  finish(record: StreamRecord): void {
+    record.done = true;
+    for (const controller of [...record.subscribers]) {
+      try {
+        controller.close();
+      } catch { /* already closed */ }
+    }
+    record.subscribers.clear();
+  }
+}
+
 export function newLoopState(webMaxPerRequest: number, onToolStart?: LoopState["onToolStart"]): LoopState {
   return {
     webChargedCalls: 0, webExecutedCalls: 0, sources: [], executions: [], dedup: new Map(),
@@ -238,6 +321,9 @@ function parseStreamChunk(data: string) {
 }
 
 export class ChatGateway {
+  /** In-memory resumable streams (T8); single-instance only, see README. */
+  readonly streams = new ResumableStreams();
+
   constructor(
     private readonly ledger: UsageLedger,
     private readonly provider: LlmProvider,
@@ -538,25 +624,30 @@ export class ChatGateway {
     return { response, model };
   }
 
-  /** SSE that opens immediately and narrates the tool loop (T5), then replays the final frames. */
+  /**
+   * SSE that opens immediately and narrates the tool loop (T5), then replays the final frames.
+   * Every frame is stored with an incremental id (T8): if this reader disconnects, the producer
+   * keeps running (the upstream is NOT aborted) and the chat resumes from /v1/chat/streams/:id.
+   */
   private liveStream(
+    account: string,
     model: Model, input: ChatRequest, maxTokens: number, signal: AbortSignal,
     loop: LoopState, options: ChatOptions,
     settle: (usage: Usage, model?: Model) => Promise<void>, release: () => Promise<void>,
-    upstreamAbort: AbortController, imageParts: number,
+    imageParts: number,
   ): Response {
     const encoder = new TextEncoder();
+    const record = this.streams.create(account);
+    const send = (text: string) => this.streams.append(record, text, encoder);
+    let started = false;
     let ping: ReturnType<typeof setInterval> | undefined;
+    let activeController: ReadableStreamDefaultController<Uint8Array> | undefined;
     const stream = new ReadableStream<Uint8Array>({
       start: (controller) => {
-        const send = (text: string) => {
-          try {
-            controller.enqueue(encoder.encode(text));
-            return true;
-          } catch {
-            return false;
-          }
-        };
+        activeController = controller;
+        record.subscribers.add(controller);
+        if (started) return;
+        started = true;
         loop.onToolStart = (event) => {
           const payload = event.name === "web_fetch"
             ? { object: "clabe402.event", type: "tool_start", name: event.name, url: event.url ?? "", domain: event.domain ?? "" }
@@ -586,7 +677,7 @@ export class ChatGateway {
             send("data: " + JSON.stringify({
               object: "clabe402.event", type: "sources", items: loop.sources,
             }) + "\n\n");
-            send(text.endsWith("\n\n") ? text : text + "\n\n");
+            for (const frame of text.split("\n\n").filter(Boolean)) send(frame + "\n\n");
           } catch (error) {
             await release().catch(() => undefined);
             send("data: " + JSON.stringify({ error: {
@@ -596,18 +687,50 @@ export class ChatGateway {
             send("data: [DONE]\n\n");
           } finally {
             if (ping) clearInterval(ping);
-            try {
-              controller.close();
-            } catch { /* already closed by the client */ }
+            this.streams.finish(record);
           }
         })();
       },
       cancel: () => {
-        if (ping) clearInterval(ping);
-        upstreamAbort.abort();
+        // The reader went away: unsubscribe only. The producer keeps running (T8) so the
+        // chat can resume; billing still settles exactly once when the answer completes.
+        if (activeController) record.subscribers.delete(activeController);
       },
     });
-    return new Response(stream, { headers: sseHeaders });
+    return new Response(stream, { headers: { ...sseHeaders, "X-Clabe402-Stream-Id": record.id } });
+  }
+
+  /** Replays the frames after `after` and follows live ones. Owner only: other accounts get null. */
+  resumeStream(id: string, account: string, after: number): Response | null {
+    const record = this.streams.get(id);
+    if (!record || record.account !== account) return null;
+    const encoder = new TextEncoder();
+    let self: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const stream = new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        self = controller;
+        record.subscribers.add(controller);
+        for (const frame of record.frames) {
+          if (frame.id <= after) continue;
+          try {
+            controller.enqueue(encoder.encode(frame.text));
+          } catch {
+            record.subscribers.delete(controller);
+            return;
+          }
+        }
+        if (record.done) {
+          record.subscribers.delete(controller);
+          try {
+            controller.close();
+          } catch { /* already closed */ }
+        }
+      },
+      cancel: () => {
+        if (self) record.subscribers.delete(self);
+      },
+    });
+    return new Response(stream, { headers: { ...sseHeaders, "X-Clabe402-Stream-Id": record.id } });
   }
 
   private async execute(
@@ -671,7 +794,8 @@ export class ChatGateway {
     // the sources frame are emitted while the loop runs, then the normal frames follow.
     if (options.clabe402Events && options.liveEligible && input.stream
       && (this.wantsServerTools(input, model) || this.prefetchActive(model, input, options))) {
-      return this.liveStream(model, input, maxTokens, signal, loop, options, settle, release, upstreamAbort, imageParts);
+      // Deliberately not the client signal: a disconnect must not abort the upstream (T8).
+      return this.liveStream(account, model, input, maxTokens, upstreamAbort.signal, loop, options, settle, release, imageParts);
     }
     // Native web_search short-circuit (T6): Claude Code asks for a search directly, no model call.
     // A synthetic zero-usage reply reaches the Messages renderer, which builds the native blocks
