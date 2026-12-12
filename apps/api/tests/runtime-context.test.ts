@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Usage } from "@refillmx/shared";
 import { ChatGateway } from "../src/application/chat.js";
-import { HttpWebSearch, parseDuckDuckGoHtml } from "../src/adapters/web-search.js";
+import { HttpWebSearch } from "../src/adapters/web-search.js";
 import { createChatInput } from "../src/domain/chat.js";
 import { catalog } from "../src/domain/catalog.js";
 import { RUNTIME_CONTEXT_MARKER } from "../src/domain/identity.js";
@@ -262,13 +262,3 @@ test("web_fetch rejects non-https and private hosts before any network call", as
   await assert.rejects(web.fetch("https://169.254.169.254/latest/meta-data/"), /IP no pública/);
 });
 
-test("DuckDuckGo HTML parser decodes result targets and snippets", () => {
-  const html = `
-    <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa%3Fx%3D1">Título &amp; uno</a>
-    <a class="result__snippet" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa">Resumen <b>uno</b></a>
-    <a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fb">Segundo</a>`;
-  const results = parseDuckDuckGoHtml(html, 5);
-  assert.equal(results.length, 2);
-  assert.deepEqual(results[0], { title: "Título & uno", url: "https://example.com/a?x=1", snippet: "Resumen uno" });
-  assert.equal(results[1]!.url, "https://example.com/b");
-});

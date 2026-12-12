@@ -31,6 +31,8 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
 
 export type FixtureAppOptions = {
   inviteRequired?: boolean; adminToken?: string; adminApiKey?: string;
+  webSearch?: import("../src/ports/services.js").WebSearchProvider;
+  harness?: import("../src/application/chat.js").HarnessOptions;
   priorityCampaigns?: string[]; publicGpuInflight?: { total: number; perAccount: number }; priorityRatePerMinute?: number;
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   gpuStatus?: () => Promise<import("../src/domain/gpu-status.js").GpuStatus>;
@@ -118,7 +120,8 @@ export async function fixture(
     new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
   const gateway = new ChatGateway(store, llm, async (account) =>
-    charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n, minReservation);
+    charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n, minReservation,
+    appOptions.webSearch ? { searchEnabled: true } : {}, appOptions.webSearch, appOptions.harness);
   const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
   const indexPage = serveStatic({ path: ui + "index.html" });
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,

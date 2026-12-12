@@ -17,6 +17,8 @@ const extraModelSchema = z.object({
   inputUsd: decimalSetting.default("0.40"),
   outputUsd: decimalSetting.default("1.20"),
   vision: z.boolean().default(false),
+  /** Web access mode for this extra model: "loop" (tool loop), "prefetch" (gateway search first) or "off". */
+  serverTools: z.enum(["loop", "prefetch", "off"]).default("loop"),
   /** Context the vLLM was started with (--max-model-len). Longer requests go to the primary model. */
   maxContext: z.number().int().min(1024).max(10_000_000).optional(),
   provider: z.string().trim().min(1).max(60).optional(),
@@ -47,6 +49,7 @@ const schema = z.object({
     https.optional()),
   UPSTREAM_SECONDARY_API_KEY: optionalString,
   UPSTREAM_SECONDARY_LABEL: optionalString,
+  UPSTREAM_SECONDARY_SERVER_TOOLS: z.enum(["loop", "prefetch", "off"]).default("loop"),
   // Where the secondary runs, for its identity block. Defaults to "Amazon Bedrock" for a bedrock host.
   UPSTREAM_SECONDARY_PROVIDER: optionalString,
   UPSTREAM_SECONDARY_REGION: optionalString,
@@ -78,8 +81,15 @@ const schema = z.object({
   UPSTREAM_VISION_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   // Server-executed web_search/web_fetch tools (domain/web-tools.ts). On unless "0".
   WEB_SEARCH_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
-  // Tavily key when set; without it, adapters/web-search.ts falls back to DuckDuckGo HTML.
+  // Tavily key (secret). Without it web tools stay disabled: not announced, not executed.
   WEB_SEARCH_API_KEY: z.string().trim().min(1).optional(),
+  // Max web tool executions (web_search/web_fetch) per request, across all loop rounds.
+  WEB_SEARCH_MAX_PER_REQUEST: z.coerce.number().int().min(0).max(100).default(5),
+  // Price per executed web_search/web_fetch call (Tavily), in USD. Cache hits and duplicates excluded.
+  WEB_SEARCH_PRICE_USD: decimalSetting.default("0.008"),
+  // Resumable live streams (F4): memory caps for the in-RAM frame store on small instances.
+  RESUMABLE_STREAMS_MAX: z.coerce.number().int().min(1).max(1_000).default(50),
+  RESUMABLE_STREAM_MAX_BYTES: z.coerce.number().int().min(1_024).max(10_000_000).default(512 * 1024),
   USD_TO_MXN_RATE: decimalSetting.default("19.77"),
   MARKUP_MULTIPLIER: decimalSetting.default("1.20"),
   // Smallest hold per chat request. Lower it to 0.01 only to prove a 0.01 MXN top-up end to end.
@@ -139,5 +149,6 @@ export function config(env: NodeJS.ProcessEnv) {
     fx: decimal(values.USD_TO_MXN_RATE),
     markup: decimal(values.MARKUP_MULTIPLIER),
     minReservation: decimal(values.MIN_CHAT_RESERVE_MXN),
+    webToolPriceUsdMicros: decimal(values.WEB_SEARCH_PRICE_USD),
   };
 }

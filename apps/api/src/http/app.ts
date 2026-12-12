@@ -19,7 +19,9 @@ import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
 import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
 import { createResponsesInput, toChatRequest } from "../domain/responses.js";
-import { createMessagesInput, messagesToChat, toAnthropicError } from "../domain/messages.js";
+import {
+  createMessagesInput, messagesToChat, nativeMaxUsesOf, toAnthropicError, webSearchShortcutQuery,
+} from "../domain/messages.js";
 import { fitsContext, modelRoutingStrategy } from "../domain/model-routing.js";
 import { redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
@@ -140,7 +142,7 @@ export function createApp({
   app.use("/v1/*", cors({
     origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin,
       ...terminalOrigins].includes(origin) ? origin : undefined,
-    allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session"],
+    allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session", "X-Clabe402-Events"],
     allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
     maxAge: 600,
   }));
@@ -583,6 +585,18 @@ export function createApp({
     }
   }
 
+  // Resumable live streams (T8): replay frames after `after` and follow the rest live.
+  authenticated.post("/chat/streams/:id/cancel", async (c) => {
+    return chat.cancelStream(c.req.param("id"), c.get("account"))
+      ? c.json({ ok: true })
+      : apiError(404, "stream_not_found", "No se encontró esa transmisión.");
+  });
+  authenticated.get("/chat/streams/:id", async (c) => {
+    const afterRaw = c.req.query("after") ?? "0";
+    if (!/^\d{1,12}$/.test(afterRaw)) return apiError(400, "invalid_cursor", "El cursor `after` es inválido.");
+    const response = chat.resumeStream(c.req.param("id"), c.get("account"), Number(afterRaw));
+    return response ?? apiError(404, "stream_not_found", "No se encontró esa transmisión.");
+  });
   authenticated.post("/chat/completions", async (c) => {
     const account = c.get("account");
     const priority = await isPriority(account);
@@ -596,6 +610,8 @@ export function createApp({
     return trialLane(c, account, input.data, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
       sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
+      clabe402Events: c.req.header("X-Clabe402-Events") === "1", liveEligible: true,
+      clabe402Web: input.data.clabe402_web === true,
     })));
   });
 
@@ -641,12 +657,17 @@ export function createApp({
     if (!models.some((m) => m.public.id === chatRequest.model)) chatRequest.model = models[0]!.public.id;
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return toAnthropicError(resolved.error!);
+    const nativeMaxUses = nativeMaxUsesOf(input.data);
+    const shortcutQuery = webSearchShortcutQuery(input.data);
     const response = await trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
       signal: c.req.raw.signal,
       maxCompletionTokens,
+      nativeMaxUses,
+      messagesNative: nativeMaxUses !== undefined,
+      shortcutQuery,
       suggestCharge: publicOrigin ? async (targetAccount: string) => {
         if (!await store.rate("automatic:" + targetAccount, 6) || !await store.rate("automatic:global", 60)) {
           return null;

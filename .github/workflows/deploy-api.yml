@@ -101,6 +101,10 @@ jobs:
           GPU_MODEL: ${{ vars.GPU_MODEL }}
           UPSTREAM_VISION_ENABLED: ${{ vars.UPSTREAM_VISION_ENABLED }}
           WEB_SEARCH_ENABLED: ${{ vars.WEB_SEARCH_ENABLED }}
+          WEB_SEARCH_MAX_PER_REQUEST: ${{ vars.WEB_SEARCH_MAX_PER_REQUEST }}
+          WEB_SEARCH_PRICE_USD: ${{ vars.WEB_SEARCH_PRICE_USD }}
+          RESUMABLE_STREAMS_MAX: ${{ vars.RESUMABLE_STREAMS_MAX }}
+          RESUMABLE_STREAM_MAX_BYTES: ${{ vars.RESUMABLE_STREAM_MAX_BYTES }}
           WEB_SEARCH_API_KEY: ${{ secrets.WEB_SEARCH_API_KEY }}
           MIN_CHAT_RESERVE_MXN: ${{ vars.MIN_CHAT_RESERVE_MXN }}
           # Segundo modelo en un servicio administrado (Amazon Bedrock): siempre prendido, no usa la GPU.
@@ -115,6 +119,7 @@ jobs:
           UPSTREAM_SECONDARY_REGION: ${{ vars.UPSTREAM_SECONDARY_REGION }}
           UPSTREAM_SECONDARY_VISION: ${{ vars.UPSTREAM_SECONDARY_VISION }}
           UPSTREAM_SECONDARY_STREAM: ${{ vars.UPSTREAM_SECONDARY_STREAM }}
+          UPSTREAM_SECONDARY_SERVER_TOOLS: ${{ vars.UPSTREAM_SECONDARY_SERVER_TOOLS }}
           # Más modelos en GPUs propias de Google Cloud Run (JSON con URL y llave de cada uno): secreto.
           UPSTREAM_EXTRA_MODELS: ${{ secrets.UPSTREAM_EXTRA_MODELS }}
           # Carril del jurado y tope para el público en la GPU.

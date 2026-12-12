@@ -25,6 +25,12 @@ export function quote(usdPrice: Price, prompt: number, completion: number, fx: b
   return { mxn: (numerator + denominator / 2n) / denominator, usdMicros };
 }
 
+/** MXN micros (with fx/markup applied) for one executed web tool call priced in USD micros. */
+export function webToolUnitMxn(priceUsdMicros: bigint, fx: bigint, markup: bigint): bigint {
+  const denominator = SCALE ** 2n;
+  return (priceUsdMicros * fx * markup + denominator / 2n) / denominator;
+}
+
 export function estimatedCardSavings(confirmedTopups: bigint) {
   return (confirmedTopups * 55n + 500n) / 1000n;
 }
