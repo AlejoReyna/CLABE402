@@ -264,6 +264,21 @@ export function usageFromSse(text: string): Usage | undefined {
   return usage;
 }
 
+/**
+ * Privacy/length guard for the prefetch query (F5): code fences removed, secrets redacted,
+ * whitespace collapsed and truncated to 300 chars at a word boundary. Empty means: don't search.
+ */
+export function prefetchQuery(text: string): string {
+  const withoutCode = text
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/```[\s\S]*$/g, " ");
+  const redacted = redactSecrets(withoutCode).replace(/\s+/g, " ").trim();
+  if (redacted.length <= 300) return redacted;
+  const cut = redacted.slice(0, 300);
+  const lastSpace = cut.lastIndexOf(" ");
+  return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim();
+}
+
 /** Text of the last user message (string content or text parts), for gateway prefetch. */
 export function lastUserText(input: ChatRequest): string {
   const message = [...input.messages].reverse().find((m) => m.role === "user");
@@ -533,22 +548,32 @@ export class ChatGateway {
       && Boolean(this.webSearch && this.webSearch.enabled !== false && this.runtime.searchEnabled !== false);
   }
 
-  /** Runs the gateway prefetch search (T7) and inserts its results ahead of the conversation. */
+  /**
+   * Runs the gateway prefetch search (T7/F5) and appends its results to the FIRST system
+   * message (the runtime-context block): Qwen templates reject a second system message and
+   * Gemma does not admit the system role at all. Creates one at the head only if none exists.
+   */
   private async applyPrefetch(contextual: ChatRequest, state: LoopState, model: Model, input: ChatRequest, options: ChatOptions): Promise<ChatRequest> {
     if (!this.prefetchActive(model, input, options)) return contextual;
-    const query = lastUserText(contextual);
+    const query = prefetchQuery(lastUserText(contextual));
     if (!query) return contextual;
     const results = await this.executeOneTool(state, "web_search", JSON.stringify({ query }));
-    const prefetchMessage: ChatRequest["messages"][number] = {
-      role: "system",
-      content: "Resultados de búsqueda web obtenidos por el gateway antes de responder:\n" + results +
-        "\nSi usas estos datos, cita las URLs de las fuentes.",
-    };
-    const insertAt = contextual.messages[0]?.role === "system" ? 1 : 0;
-    return {
-      ...contextual,
-      messages: [...contextual.messages.slice(0, insertAt), prefetchMessage, ...contextual.messages.slice(insertAt)],
-    };
+    const note = "Resultados de búsqueda web obtenidos por el gateway antes de responder:\n" + results +
+      "\nSi usas estos datos, cita las URLs de las fuentes.";
+    // Merge every system/developer message into the first one (position 0), then append the note:
+    // templates reject a second system message, so the upstream request carries exactly one.
+    const isSystem = (m: ChatRequest["messages"][number]) => m.role === "system" || m.role === "developer";
+    const systemTexts: string[] = [];
+    const rest: ChatRequest["messages"] = [];
+    for (const message of contextual.messages) {
+      if (!isSystem(message)) { rest.push(message); continue; }
+      if (typeof message.content === "string") { if (message.content) systemTexts.push(message.content); }
+      else if (Array.isArray(message.content)) {
+        for (const part of message.content) if ("text" in part && part.text) systemTexts.push(part.text);
+      }
+    }
+    const first: ChatRequest["messages"][number] = { role: "system", content: [...systemTexts, note].join("\n\n") };
+    return { ...contextual, messages: [first, ...rest] };
   }
 
   /**

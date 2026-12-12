@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ChatGateway } from "../src/application/chat.js";
+import { ChatGateway, prefetchQuery } from "../src/application/chat.js";
 import { catalog, type ServerToolsMode } from "../src/domain/catalog.js";
 import { webToolUnitMxn } from "../src/domain/money.js";
 import { serverToolDefinitions } from "../src/domain/web-tools.js";
@@ -79,6 +79,56 @@ test("T7 prefetch: busca con el último mensaje del usuario, antepone resultados
   assert.match(String(prefetch!.content), /example\.com\/fuente/);
   assert.equal(settled[0]!.web?.webToolCalls, 1);
   assert.equal(settled[0]!.web?.webToolCostMxn, webToolUnitMxn(8_000n, fx, markup));
+});
+
+test("F5 prefetch: un solo system en la posición 0 y la query va recortada, sin código ni secretos", async () => {
+  const longText = "¿Cómo va el clima? " + "palabra ".repeat(400) +
+    "\n```python\nprint('secreto-en-codigo')\n```\nMi llave es sk-imaginario1234567890 y sigue el texto ".repeat(3);
+  const searches: string[] = [];
+  const { gateway, seen } = harness([finalReply], searches);
+  const response = await gateway.run("acct", withMode("prefetch"), {
+    model: base.public.id,
+    messages: [
+      { role: "system", content: "Eres amable." },
+      { role: "user", content: longText },
+    ],
+    clabe402_web: true,
+  } as ChatRequest);
+  assert.equal(response.status, 200);
+  assert.equal(searches.length, 1);
+  const query = searches[0]!;
+  assert.ok(query.length <= 300, `query de ${query.length} caracteres`);
+  assert.ok(!query.includes("```"), "sin bloques de código");
+  assert.ok(!query.includes("secreto-en-codigo"));
+  assert.ok(!query.includes("sk-imaginario1234567890"), "sin el secreto");
+  assert.ok(!query.includes("[secreto oculto]") || query.length <= 300);
+  const systems = seen[0]!.messages.map((m, i) => ({ role: m.role, i })).filter((m) => m.role === "system" || m.role === "developer");
+  assert.equal(systems.length, 1, "un solo mensaje system");
+  assert.equal(systems[0]!.i, 0, "el system va primero");
+  const first = String(seen[0]!.messages[0]!.content);
+  assert.ok(first.includes("Resultados de búsqueda web"), "los resultados se anexan al primer system");
+});
+
+test("F5 prefetchQuery: quita fences, redacta y corta en límite de palabra", () => {
+  assert.equal(prefetchQuery("hola\n```js\nx()\n```\nmundo"), "hola mundo");
+  assert.equal(prefetchQuery("```\ntodo código"), "");
+  assert.ok(!prefetchQuery("usa sk-imaginario1234567890 para entrar").includes("sk-imaginario"));
+  const long = prefetchQuery("palabra ".repeat(200));
+  assert.ok(long.length <= 300);
+  assert.ok(!long.endsWith("palab"), "corte en palabra completa");
+});
+
+test("F5 prefetch sin texto útil tras limpiar: no busca ni cobra", async () => {
+  const searches: string[] = [];
+  const { gateway, settled } = harness([finalReply], searches);
+  const response = await gateway.run("acct", withMode("prefetch"), {
+    model: base.public.id,
+    messages: [{ role: "user", content: "```python\nprint(1)\n```" }],
+    clabe402_web: true,
+  } as ChatRequest);
+  assert.equal(response.status, 200);
+  assert.deepEqual(searches, []);
+  assert.equal(settled[0]!.web, undefined);
 });
 
 test("T7 prefetch sin toggle: no busca y responde directo", async () => {
