@@ -838,6 +838,22 @@ button.model-pill:hover { border-color: rgba(255, 255, 255, 0.14); background: v
 .md-toast { animation: md-toast-in 340ms var(--md-ease-decel); }
 .md-toast-out { animation: md-toast-out 200ms var(--md-ease-accel) forwards; }
 
+/* ─── Live web-tool status & source chips (T5) ────────────────────────────── */
+.tool-status {
+  margin: .45rem 0 0; font-size: .8rem; color: var(--text-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.source-chips { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .55rem; }
+.source-chip {
+  display: inline-flex; align-items: baseline; gap: .4rem; max-width: 100%;
+  padding: .3rem .6rem; border-radius: 9999px; text-decoration: none;
+  background: var(--bg-card); border: 1px solid var(--border-mid); color: var(--text-main);
+  font-size: .74rem; transition: background-color var(--md-dur-short) var(--md-ease-decel), border-color var(--md-dur-short);
+}
+.source-chip:hover { background: var(--bg-card-hover); border-color: var(--border-strong); }
+.source-chip-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 16rem; }
+.source-chip-domain { color: var(--text-muted); font-size: .68rem; white-space: nowrap; }
+
 /* ─── Privacy page ────────────────────────────────────────────────────────── */
 body.doc-page { overflow: auto; background: var(--bg-page); }
 .doc { max-width: 42rem; margin: 0 auto; padding: 2.5rem 1.2rem 4rem; display: grid; gap: .9rem; line-height: 1.6; }

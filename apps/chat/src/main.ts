@@ -11,7 +11,7 @@ import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
 import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
-import { renderReply } from "./render";
+import { renderReply, renderSources } from "./render";
 import { clearThreads, loadThreads, saveThreads, titleFrom, uid, when } from "./threads";
 import type { Message, Thread } from "./threads";
 
@@ -598,6 +598,7 @@ function messageNode(message: Message) {
     replayEnter(isApi ? apiView : bubble, "x");
   });
   li.append(head, bubble, apiView);
+  if (message.sources?.length) li.append(renderSources(message.sources));
   const receipt = receiptNode(message);
   if (receipt) li.append(receipt);
   return li;
@@ -690,11 +691,15 @@ async function respond() {
   bubble.innerHTML = "<i></i><i></i><i></i>";
   const counter = document.createElement("p");
   counter.className = "stream-count font-digits";
+  const toolStatus = document.createElement("p");
+  toolStatus.className = "tool-status";
+  toolStatus.hidden = true;
+  toolStatus.setAttribute("aria-live", "polite");
   const track = document.createElement("div");
   track.className = "md-linear-track";
   track.setAttribute("aria-hidden", "true");
   track.innerHTML = '<div class="md-linear-bar"></div>';
-  li.append(head, track, bubble, counter);
+  li.append(head, track, bubble, toolStatus, counter);
   list.append(li);
   replayEnter(li, "y");
   scrollDown();
@@ -724,6 +729,7 @@ async function respond() {
     const startBalance = snapshot ? Number(snapshot.balance_mxn) : undefined;
     setStatus("", "Respondiendo…", "busy");
     const result = await streamChat(model, [{ role: "system", content: SYSTEM_PROMPT }, ...history], (partial) => {
+      toolStatus.hidden = true;
       text = partial;
       track.remove(); // first chunk: the indeterminate bar has done its job
       bubble.classList.remove("typing");
@@ -739,7 +745,14 @@ async function respond() {
         $("open-wallet").dataset.live = "true";
       }
       if (nearBottom()) scrollDown(false);
-    }, controller.signal, usedDepth);
+    }, controller.signal, usedDepth, (event) => {
+      if (event.type !== "tool_start") return;
+      toolStatus.hidden = false;
+      toolStatus.textContent = event.name === "web_fetch"
+        ? "Leyendo: " + (event.domain || event.url || "una página") + "…"
+        : "Buscando: " + (event.query || "…");
+      if (nearBottom()) scrollDown(false);
+    });
     if (result.kind === "payment") {
       li.remove();
       setStatus("402", "Payment Required · recarga con CoDi", "pay");
@@ -752,6 +765,7 @@ async function respond() {
     const answer: Message = {
       id: uid(), role: "assistant", text: result.text || "…", model: model.id, at: Date.now(),
       prompt: promptText, inTokens, outTokens, costMxn,
+      sources: result.sources.length ? result.sources : undefined,
       balanceAfter: startBalance !== undefined && costMxn !== undefined ? Math.max(0, startBalance - costMxn) : undefined,
       maxTokens: Math.min(usedDepth, model.maxOutput),
     };

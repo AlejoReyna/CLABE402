@@ -140,7 +140,7 @@ export function createApp({
   app.use("/v1/*", cors({
     origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin,
       ...terminalOrigins].includes(origin) ? origin : undefined,
-    allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session"],
+    allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session", "X-Clabe402-Events"],
     allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
     maxAge: 600,
   }));
@@ -596,6 +596,7 @@ export function createApp({
     return trialLane(c, account, input.data, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
       sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
+      clabe402Events: c.req.header("X-Clabe402-Events") === "1", liveEligible: true,
     })));
   });
 
