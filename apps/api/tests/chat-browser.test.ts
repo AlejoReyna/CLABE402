@@ -141,12 +141,13 @@ test("chat: clean start, voucher-only 402 inside the thread, auto-retry after re
       // 4. Wallet: balance, messages left, today's spend, actions.
       if (width < 1280) await page.click("#open-wallet-panel");
       await page.waitForSelector(".telemetry-grid");
-      await page.waitForFunction(() => /Mensajes\s*2/.test(document.getElementById("wallet")?.textContent ?? ""));
+      // T9: tras la primera respuesta el chat pide un título (una tercera llamada cobrada).
+      await page.waitForFunction(() => /Mensajes\s*3/.test(document.getElementById("wallet")?.textContent ?? ""));
       const wallet = await page.textContent("#wallet");
       assert.match(wallet!, /Saldo disponible/);
       assert.match(wallet!, /Alcance estimado\s*~[\d,]+ msg/);
       assert.match(wallet!, /HOY LLEVAS/);
-      assert.match(wallet!, /Mensajes\s*2/);
+      assert.match(wallet!, /Mensajes\s*3/);
       assert.match(wallet!, /Recargar \$\d+ con CoDi/);
       for (const label of ["Canjear voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
       await shot(page, tag + "-4-panel-saldo");
