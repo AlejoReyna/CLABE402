@@ -95,7 +95,6 @@ jobs:
           ADMIN_TOKEN: ${{ secrets.ADMIN_TOKEN }}
           ADMIN_2FA_EMAIL: ${{ secrets.ADMIN_2FA_EMAIL }}
           ADMIN_2FA_FROM_EMAIL: ${{ secrets.ADMIN_2FA_FROM_EMAIL }}
-          ADMIN_CUTOVER: ${{ vars.ADMIN_CUTOVER }}
           GPU_INSTANCE_ID: ${{ vars.GPU_INSTANCE_ID }}
           GPU_AWS_REGION: ${{ vars.GPU_AWS_REGION }}
           GPU_AWS_ACCESS_KEY_ID: ${{ vars.GPU_AWS_ACCESS_KEY_ID }}
