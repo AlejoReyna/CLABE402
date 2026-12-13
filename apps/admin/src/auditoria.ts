@@ -157,7 +157,7 @@ function renderShell() {
 async function load() {
   const view = $("#view");
   try {
-    if (state.tab === "summary") view.innerHTML = renderSummary(await get("/summary"));
+    if (state.tab === "summary") view.innerHTML = renderSummary(await get<Json>("/summary"));
     if (state.tab === "payments") view.innerHTML = renderPayments(await get<Page<Payment>>("/payments" + qs({
       status: state.filters.status, method: state.filters.method, result: state.filters.result, offset: state.offset, limit: 50 })));
     if (state.tab === "events") view.innerHTML = renderEvents(await get<Page<PeyEvent>>("/pey-events" + qs({
@@ -168,7 +168,7 @@ async function load() {
         get<{ checks: Check[]; generated_at: string }>("/integrity")]);
       view.innerHTML = renderIntegrity(integrity) + renderLedger(ledger);
     }
-    if (state.tab === "status") view.innerHTML = renderStatus(await get("/status"));
+    if (state.tab === "status") view.innerHTML = renderStatus(await get<Json>("/status"));
     bindView();
   } catch (error) {
     if (error instanceof AuditError && error.status === 401) {
@@ -214,7 +214,7 @@ const select = (key: keyof typeof state.filters, label: string, options: [string
     <select data-filter="${key}" class="input !h-8 !py-0 !w-auto text-[13px]">
       <option value="">Todos</option>${options.map(([v, l]) => `<option value="${v}" ${state.filters[key] === v ? "selected" : ""}>${l}</option>`).join("")}
     </select></label>`;
-const exports = (view: string) => `<span class="flex gap-2 ml-auto">
+const exportButtons = (view: string) => `<span class="flex gap-2 ml-auto">
   <button type="button" data-export="${view}" data-format="csv" class="md-ripple btn-ghost h-8 px-3 text-[12px] inline-flex items-center gap-1.5">${ic("download")} CSV</button>
   <button type="button" data-export="${view}" data-format="json" class="md-ripple btn-ghost h-8 px-3 text-[12px] inline-flex items-center gap-1.5">${ic("download")} JSON</button></span>`;
 const pager = (page: Page<unknown>) => `<div class="flex items-center gap-2 justify-end text-xs text-[#71717a] p-3">
@@ -279,7 +279,7 @@ function renderPayments(page: Page<Payment>) {
       ${select("status", "Estado", [["PAID", "Pagado"], ["PENDING", "Esperando"], ["EXPIRED", "Expirado"], ["FAILED", "Rechazado"]])}
       ${select("method", "Método", [["qr", "QR"], ["push", "Celular"], ["link", "Enlace"]])}
       ${select("result", "Resultado pey", Object.entries(RESULT_LABEL))}
-      ${exports("payments")}
+      ${exportButtons("payments")}
     </div>
     <p class="px-4 pb-3 text-xs text-[#71717a]">Cada fila une el cobro que pedimos a pey, los webhooks firmados que llegaron y el abono en el ledger. Toca una fila para ver su línea de tiempo.</p>
     ${table(["Creado", "Tipo", "Monto", "Id de cobro en pey", "Respuesta de pey", "Webhooks", "Abono", "Cadena"], rows, "Sin cobros con estos filtros.")}
@@ -339,7 +339,7 @@ function renderEvents(page: Page<PeyEvent>) {
     <div class="flex flex-wrap items-center gap-3 p-4">
       ${select("direction", "Tipo", [["outbound_create", "Cobros pedidos"], ["inbound_webhook", "Webhooks"]])}
       ${select("result", "Resultado", Object.entries(RESULT_LABEL))}
-      ${exports("pey-events")}
+      ${exportButtons("pey-events")}
     </div>
     <p class="px-4 pb-3 text-xs text-[#71717a]">Cada llamada a pey, aunque no haya abonado nada: firmas inválidas, duplicados y rechazos incluidos. No se guarda el cuerpo del webhook, solo su huella SHA-256.</p>
     ${table(["Hora", "Llamada", "Resultado", "Monto", "Detalle", "Id de cobro / transactionId", "webhook-id", "Cobro"], rows, "Aún no hay registros.")}
@@ -366,7 +366,7 @@ function renderLedger(page: Page<LedgerEntry>) {
   return `<section class="bento-surface overflow-hidden">
     <div class="flex flex-wrap items-center gap-3 p-4">
       ${select("type", "Tipo", [["TOPUP_CODI", "Recarga CoDi"], ["USAGE_LLM", "Uso del modelo"], ["ADJUSTMENT", "Ajuste"], ["ADMIN_ADJUST", "Ajuste del admin"]])}
-      ${exports("ledger")}
+      ${exportButtons("ledger")}
     </div>
     ${table(["#", "Hora", "Cuenta", "Tipo", "Monto", "Saldo después", "Origen", "transactionId de pey"], rows, "Sin movimientos.")}
     ${pager(page)}</section>`;
