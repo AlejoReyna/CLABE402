@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="es-MX">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#000000" />
+    <meta name="robots" content="__DOCS_ROBOTS__" />
+    <meta
+      name="description"
+      content="Documentación técnica de Clabe402: usa modelos de pesos abiertos desde tu editor o API, paga en MXN con CoDi a través del API de Pey y resuelve HTTP 402."
+    /><!-- __DOCS_CANONICAL__ -->
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>Documentación · Clabe402</title>
+  </head>
+  <body>
+    <a class="skip-link" href="#content">Ir al contenido principal</a>
+    <header class="nav">
+      <button
+        class="menu"
+        type="button"
+        aria-label="Abrir menú de navegación"
+        aria-controls="sidebar-nav"
+        aria-expanded="false"
+      >
+        <span aria-hidden="true">≡</span>
+      </button>
+      <a class="brand" href="#/">
+        <img class="brand-logo" src="/favicon.png" alt="" width="22" height="22" />
+        <span class="brand-name">clabe<span class="mark">402</span></span>
+        <span class="tag">docs</span>
+      </a>
+      <nav class="top" aria-label="Principal">
+        <a href="#/inicio-rapido" data-top="guias">Guías</a>
+        <a href="#/cli" data-top="cli">CLI y editores</a>
+        <a href="#/chat" data-top="referencia">Referencia de la API</a>
+        <a href="#/cambios" data-top="cambios">Cambios</a>
+      </nav>
+      <div class="nav-end">
+        <a
+          class="nav-ext"
+          href="https://www.clabe402.xyz/chat/"
+          target="_blank"
+          rel="noopener noreferrer"
+          >Abrir chat <span aria-hidden="true">↗</span></a
+        >
+      </div>
+    </header>
+    <div class="backdrop" id="backdrop" hidden></div>
+    <div class="layout">
+      <aside class="side" id="sidebar-nav" aria-label="Navegación de documentación">
+        <div class="side-search">
+          <label class="sr-only" for="docs-filter">Buscar por título, ruta o código de error</label>
+          <input
+            id="docs-filter"
+            type="search"
+            autocomplete="off"
+            spellcheck="false"
+            placeholder="Filtrar guías, /v1/…, 402, 529…"
+          />
+          <p class="side-filter-status" id="docs-filter-status" role="status" aria-live="polite"></p>
+        </div>
+        <nav class="side-nav" id="side-nav" aria-label="Secciones"></nav>
+      </aside>
+      <main class="content" id="content" tabindex="-1"></main>
+    </div>
+    <div class="sr-only" id="live-region" role="status" aria-live="polite" aria-atomic="true"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
