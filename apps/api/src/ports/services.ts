@@ -155,3 +155,30 @@ export interface AdminStore {
   adminListCharges(input: { status?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminCharge>>;
   adminListLedger(input: { account?: string; type?: string; limit: number; offset: number }): Promise<AdminListResult<AdminLedgerEntry>>;
 }
+
+/** Append-only record of every call to pey, for the jury's audit view. Never throws, never blocks a payment. */
+export interface PeyEventRecorder {
+  outbound(event: {
+    chargeId: string;
+    method: Charge["method"];
+    amount: bigint;
+    result: "created" | "rejected" | "timeout" | "error";
+    httpStatus?: number;
+    latencyMs: number;
+    peyChargeId?: string;
+  }): void;
+  inbound(event: {
+    result: "credited" | "duplicate" | "unauthorized" | "invalid" | "mismatch" | "unmatched" | "ignored" | "error";
+    signatureValid: boolean;
+    bodySha256: string;
+    webhookId?: string;
+    webhookTimestamp?: Date;
+    eventType?: string;
+    method?: Charge["method"];
+    amount?: bigint;
+    providerId?: string;
+    transactionId?: string;
+    chargeId?: string;
+    paidAt?: Date;
+  }): void;
+}

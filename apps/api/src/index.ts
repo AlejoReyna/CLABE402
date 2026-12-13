@@ -4,6 +4,8 @@ import { serveStatic } from "@hono/node-server/serve-static";
 import { config } from "./config.js";
 import { PostgresStore } from "./adapters/postgres.js";
 import { PeyHttp } from "./adapters/pey.js";
+import { PeyEventLog } from "./adapters/pey-events.js";
+import { AuditStore } from "./adapters/audit-store.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
 import { SesAdminOtpAdapter } from "./adapters/ses-otp-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
@@ -133,7 +135,11 @@ const models = catalog(settings.fx, settings.markup, {
 for (const id of settings.CHAT_VISIBLE_MODELS) {
   if (!models.some((m) => m.public.id === id)) console.warn("CHAT_VISIBLE_MODELS:", id, "no está en el catálogo; el chat lo muestra como no disponible");
 }
-const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET);
+const peyEvents = new PeyEventLog(store.pool);
+// Jury links and account aliases are keyed with the admin key: rotating it revokes every link at once.
+const adminKey = settings.ADMIN_API_KEY ?? settings.ADMIN_TOKEN;
+const audit = adminKey ? new AuditStore(store.pool, adminKey) : undefined;
+const charges = new Charges(store, pey, settings.PEY_WEBHOOK_SECRET, peyEvents);
 // Runtime facts the model will state about itself: explicit env wins; otherwise the known
 // deployments of this repo (AWS g6e L40S / Modal L40S) are inferred, and anything else is
 // honestly reported as unconfigured instead of guessed.
@@ -157,7 +163,7 @@ settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
   webToolPriceUsdMicros: settings.webToolPriceUsdMicros,
   resumableMaxRecords: settings.RESUMABLE_STREAMS_MAX,
   resumableMaxBytes: settings.RESUMABLE_STREAM_MAX_BYTES });
-const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store);
+const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store, peyEvents);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(
     settings.GIFT_EMAIL_LAMBDA_NAME,
@@ -179,7 +185,7 @@ const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
-  store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => {
+  store, charges, chat, webhook, gifts, giftVouchers, models, ...(audit ? { audit } : {}), warmup: () => {
     // Wake every model at once: the EC2 GPU and each Cloud Run service start in parallel while the judge reads.
     for (const { client } of extraClients) void client.warmup(10_000);
     return gpu.warmup();
@@ -232,6 +238,14 @@ app.get("/admin", (c) => c.redirect("/admin/"));
 app.get("/admin/", adminPage);
 app.get("/admin/assets/*", serveStatic({ root: adminDist, rewriteRequestPath: (path) => path.replace(/^\/admin/, "") }));
 app.get("/admin/favicon.png", serveStatic({ path: adminDist + "favicon.png" }));
+// Jury view: same build, its own page. The link carries its secret after #, which never reaches the server.
+const auditPage = serveStatic({ path: adminDist + "auditoria.html" });
+app.get("/auditoria", (c) => c.redirect("/auditoria/"));
+app.get("/auditoria/", (c, next) => {
+  c.header("X-Robots-Tag", "noindex, nofollow");
+  c.header("Referrer-Policy", "no-referrer");
+  return auditPage(c, next);
+});
 
 const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("Clabe402 · puerto", port));
 
