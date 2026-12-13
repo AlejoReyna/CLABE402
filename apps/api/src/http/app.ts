@@ -25,6 +25,7 @@ import {
 import { fitsContext, modelRoutingStrategy } from "../domain/model-routing.js";
 import { redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
+import { docsHostSite } from "./docs-site.js";
 import { createAdminRouter } from "./admin.js";
 import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
@@ -90,6 +91,10 @@ type Deps = {
   earlyAccessPerIpDaily?: number;
   /** Models the web chat shows (CHAT_VISIBLE_MODELS / CHAT_DEFAULT_MODEL). Empty = the whole catalog. */
   chatModels?: ChatModelPolicy;
+  /** Built static docs directory (apps/docs/dist/) served on docsHost before the invite gate. */
+  docsDist?: string;
+  /** Hostname that serves the static documentation site (defaults to docs.clabe402.xyz). */
+  docsHost?: string;
 };
 
 const defaultTrial = { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: false };
@@ -112,7 +117,7 @@ export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
-  earlyAccessPerIpDaily = 3, chatModels = { visible: [] },
+  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, docsDist, docsHost,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -130,6 +135,9 @@ export function createApp({
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
   });
+  if (docsDist) {
+    app.use("*", docsHostSite(docsDist, docsHost));
+  }
   // Registra cada respuesta de error de /v1/* (sin texto, cuenta ni IP) para ver qué falla en /admin.
   // Tope en memoria para que un barrido de bots no llene la tabla.
   let errorWindow = { minute: 0, count: 0 };
