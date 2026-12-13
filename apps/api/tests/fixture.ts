@@ -73,6 +73,8 @@ export async function fixture(
     upstreamModels: [] as unknown[],
     onChatCompletion: undefined as undefined | ((body: Record<string, unknown>) => Response | undefined),
     peyRequests: [] as { path: string; body: Record<string, unknown> }[],
+    /** When set, the fake pey answers every charge with this HTTP status. */
+    peyStatus: undefined as number | undefined,
   };
   const provider = new Hono();
   const usage = { prompt_tokens: 220, completion_tokens: 100, total_tokens: 320 };
@@ -112,6 +114,7 @@ export async function fixture(
   provider.post("/codi/:channel", async (c) => {
     const body = await c.req.json();
     state.peyRequests.push({ path: c.req.path, body });
+    if (state.peyStatus) return Response.json({ error: "rejected" }, { status: state.peyStatus });
     if (c.req.param("channel") === "pn") return c.json({ transactionId: randomUUID(), codiId: "00000000000000000000" });
     return c.json({ id: randomUUID(), qrString: "isolated-test-qr-fixture" }, 201);
   });
