@@ -37,7 +37,9 @@ export function inviteGate(authenticate: (key: string) => Promise<string | undef
     c.header("X-Robots-Tag", "noindex, nofollow");
     const path = c.req.path;
     // The Admin Console (/admin/ pages and /v1/admin/*) skips the voucher gate: its API checks ADMIN_API_KEY itself.
+    // The jury view (/auditoria and /v1/audit/*) also checks its own link-based session.
     if (openPaths.has(path) || path.startsWith("/v1/admin/") || path === "/admin" || path.startsWith("/admin/")
+      || path.startsWith("/v1/audit/") || path === "/auditoria" || path.startsWith("/auditoria/")
       || c.req.method === "OPTIONS") return next();
     // The home page, the chat page and their static files are public so anyone can see them. Everything else under
     // /v1/ (warmup, models, demo sessions, chat, charges) stays behind the voucher, so a visitor spends nothing.

@@ -23,6 +23,14 @@ async function errorExcerpt(body: Response["body"], key: string) {
   }
 }
 
+/** pey answered with a non-2xx status. Carries the status so the audit log can record it; no body is kept. */
+export class PeyRejected extends Error {
+  constructor(readonly status: number) {
+    super("Pey rejected the charge");
+    this.name = "PeyRejected";
+  }
+}
+
 export class PeyHttp implements PaymentProvider {
   constructor(
     private readonly url: string,
@@ -52,7 +60,7 @@ export class PeyHttp implements PaymentProvider {
         event: "pey_charge_rejected", status: response.status,
         excerpt: redactSecrets(await errorExcerpt(response.body, this.key)),
       });
-      throw new Error("Pey rejected the charge");
+      throw new PeyRejected(response.status);
     }
     const result: unknown = await response.json();
     if (push) return { providerId: z.object({ transactionId: z.string().min(1) }).parse(result).transactionId };
