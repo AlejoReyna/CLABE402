@@ -1,6 +1,21 @@
 # Plan: acceso de auditor de solo lectura para el jurado y registro de llamadas a pey
 
-Estado: propuesta, sin implementar. Escrito el 13 de diciembre de 2026 contra `main` en `a6377f2`.
+Estado: implementado en la rama `claude/project-thread-gks2x7` (sin merge ni despliegue). Escrito el 13 de diciembre de 2026 contra `main` en `a6377f2`.
+
+## Lo que quedó implementado
+
+- Migración `apps/api/db/015_audit.sql`: tablas `pey_events` (solo inserción, trigger `pey_events_immutable`), `auditor_grants`, `auditor_sessions` y `auditor_access_log` (solo inserción), más el índice `ledger_topup_charge` para unir abonos con cobros.
+- Registro de pey: `apps/api/src/adapters/pey-events.ts`, llamado desde `Charges` (cobros creados, rechazados, timeout, error) y `PaymentWebhook` (abonado, duplicado, firma inválida, inválido, monto distinto, sin cobro, ignorado, error). Nunca guarda el cuerpo del webhook, solo su sha256. Si falla, el pago sigue igual.
+- API del auditor: `apps/api/src/http/audit.ts` y `apps/api/src/adapters/audit-store.ts`, montada en `/v1/audit`. Solo `GET` (más canjear y cerrar sesión), cada consulta en `BEGIN TRANSACTION READ ONLY` con `statement_timeout` de 3 s, columnas de lista cerrada y alias HMAC (`cuenta-…`, `cobro-…`) en vez de ids internos.
+- Enlaces de juez: tarjeta "Acceso de jueces (solo lectura)" en la configuración del panel. Rutas `GET/POST /v1/admin/auditors`, `POST /v1/admin/auditors/:id/revoke` y `GET /v1/admin/auditors/:id/log`. Caducidad por defecto 21 de diciembre de 2026 a las 23:59 CDMX, máximo 30 días.
+- Vista `/auditoria/` (`apps/admin/auditoria.html`, `apps/admin/src/auditoria.ts`): Resumen, Cadena de pagos, Registros de pey, Ledger e integridad, Estado, con filtros y exportación CSV o JSON de hasta 2000 filas.
+- Pruebas: `apps/api/tests/audit.test.ts`. Operación: sección nueva en `docs/admin-operacion.md`.
+
+Notas de operación:
+
+- `pey_events` empieza a llenarse cuando se despliega. Los pagos de antes se ven en la cadena con el `transactionId` y el `webhook-id` que ya guarda el ledger.
+- Los secretos de los enlaces se firman con la llave de admin (`ADMIN_API_KEY` o `ADMIN_TOKEN`). Si cambia esa llave, todos los enlaces de juez dejan de servir y hay que crear nuevos.
+- Sin llave de admin configurada, `/v1/audit` responde 404.
 
 ## Resumen
 
