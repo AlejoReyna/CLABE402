@@ -22,6 +22,8 @@ const gw = (partial: Partial<GatewaySlice>): GatewaySlice => ({
   healthOk: true,
   healthAt: new Date().toISOString(),
   miniListed: true,
+  nanoListed: false,
+  deploymentMode: "single",
   latencyMs: { value: 50, at: new Date().toISOString(), source: "test" },
   errorRatePct: { value: null, at: null, source: "N/D" },
   streamingOk: null,

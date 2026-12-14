@@ -39,6 +39,18 @@ export class AlertEngine {
       this.state.failStreak = 0;
     }
 
+    if (
+      snap.gateway.deploymentMode === "dual"
+      && snap.gateway.miniListed
+      && snap.gateway.nanoListed === false
+      && !this.cooldown("nano_not_published")
+    ) {
+      out.push(mk("info", "nano_not_published", "NANO NO EN CATÁLOGO", snap, now,
+        [`Esperado id ${this.s.GATEWAY_NANO_MODEL_ID} en modo dual`],
+        "Nano probado en GCP pero aún no publicado en gateway.",
+        "Añadir a UPSTREAM_EXTRA_MODELS y CHAT_VISIBLE_MODELS antes de campaña."));
+    }
+
     if (profile !== "normal" && cr.activeInstances === 0 && (cr.minInstances ?? 0) >= 1) {
       if (!this.cooldown("gpu_off_unexpected")) {
         out.push(mk("critical", "gpu_off_unexpected", "GPU INESPERADAMENTE APAGADA", snap, now,

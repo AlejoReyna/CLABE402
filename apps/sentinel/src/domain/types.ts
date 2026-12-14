@@ -55,10 +55,14 @@ export interface VllmSlice {
   lastOkInferenceAt: string | null;
 }
 
+export type GcpDeploymentMode = "single" | "dual";
+
 export interface GatewaySlice {
   healthOk: boolean | null;
   healthAt: string | null;
   miniListed: boolean | null;
+  nanoListed: boolean | null;
+  deploymentMode: GcpDeploymentMode;
   latencyMs: Measurement<number>;
   errorRatePct: Measurement<number>;
   streamingOk: boolean | null;

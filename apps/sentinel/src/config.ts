@@ -14,6 +14,9 @@ const schema = z.object({
   GATEWAY_ORIGIN: z.string().url().refine((u) => u.startsWith("https://"), "HTTPS requerido")
     .default("https://www.clabe402.xyz"),
   GATEWAY_MINI_MODEL_ID: z.string().default("gemma-4-26b"),
+  GATEWAY_NANO_MODEL_ID: z.string().default("qwen3-1.7b"),
+  /** single = solo Mini en producción; dual = Mini+Nano compartiendo media RTX (cuando estén en catálogo). */
+  GCP_DEPLOYMENT_MODE: z.enum(["single", "dual"]).default("single"),
   SENTINEL_ALLOW_PROBE: z.enum(["0", "1"]).default("0").transform((v) => v === "1"),
   PROBE_API_KEY: z.string().trim().min(1).optional(),
   PROBE_MAX_TOKENS: z.coerce.number().int().min(1).max(64).default(8),
