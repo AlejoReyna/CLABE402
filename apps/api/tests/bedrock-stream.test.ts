@@ -139,7 +139,7 @@ test("an upstream error answers as an error, not as a replayed stream", async ()
   assert.equal(released(), 1, "the hold goes back");
 });
 
-test("native stream: a provider error frame is logged with its own message and nothing is billed", async (t) => {
+test("native stream: a provider error frame is logged by category, without its message, and nothing is billed", async (t) => {
   const upstream = await fakeBedrock(text);
   const logged = t.mock.method(console, "error", () => undefined);
   const { ledger, settled, released } = recordingLedger();
@@ -150,9 +150,9 @@ test("native stream: a provider error frame is logged with its own message and n
     assert.match(out[0]!, /upstream_stream_error/);
     assert.equal(out.at(-1), "[DONE]");
   } finally { upstream.close(); }
-  const lines = logged.mock.calls.map((call) => call.arguments.map(String).join(" "));
-  assert.ok(lines.some((line) => /Stream del proveedor interrumpido/.test(line) && /stream_options is not supported/.test(line)),
-    "the log names the provider's reason");
+  const lines = JSON.stringify(logged.mock.calls.map((call) => call.arguments));
+  assert.match(lines, /Stream del proveedor interrumpido.*provider_error/);
+  assert.doesNotMatch(lines, /stream_options is not supported/);
   assert.equal(settled.length, 0);
   assert.equal(released(), 1);
 });
