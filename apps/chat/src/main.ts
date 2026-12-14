@@ -1942,7 +1942,7 @@ function renderExplorationWallet(body: HTMLElement) {
   } else {
     const link = document.createElement("a");
     link.className = "link-btn";
-    link.href = "/";
+    link.href = "/acceso";
     link.textContent = "Ver oportunidades de acceso";
     more.append(link);
   }
@@ -2292,7 +2292,7 @@ function renderAccessView(code = "") {
   } else if (!roundOver) {
     const chances = document.createElement("a");
     chances.className = "btn-ghost md-ripple";
-    chances.href = "/";
+    chances.href = "/acceso";
     chances.textContent = "Ver oportunidades de acceso";
     actions.append(chances);
   }
@@ -2316,7 +2316,7 @@ function renderAppsView() {
   intro.className = "muted";
   intro.textContent = cliNpx
     ? "Abre Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402. La primera vez podrás vincular tu cuenta o canjear un voucher."
-    : "Configura Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402 desde la portada.";
+    : "Configura Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402 desde la página de acceso (/acceso).";
   s.append(intro);
   if (cliNpx) {
     const listEl = document.createElement("ul");
@@ -2349,8 +2349,8 @@ function renderAppsView() {
   const more = document.createElement("p");
   more.className = "muted";
   const link = document.createElement("a");
-  link.href = "/";
-  link.textContent = "Ver la configuración manual en la portada";
+  link.href = "/acceso";
+  link.textContent = "Ver la configuración manual en la página de acceso";
   more.append(link);
   s.append(more);
 }

@@ -101,14 +101,14 @@ export const quickstart = (): string => `
 
 ${heading("inicio-rapido", "requisitos", "Requisitos")}
 <ul>
-  <li>Una cuenta con acceso activo en <a href="https://www.clabe402.xyz/" target="_blank" rel="noopener noreferrer">www.clabe402.xyz</a> (por voucher o recarga CoDi) y saldo disponible.</li>
+  <li>Una cuenta con acceso activo en <a href="https://www.clabe402.xyz/acceso" target="_blank" rel="noopener noreferrer">www.clabe402.xyz/acceso</a> (por voucher o recarga CoDi) y saldo disponible.</li>
   <li><code>curl</code> y <code>jq</code> (o Python 3 / Node 22+ con el SDK oficial <code>openai</code>).</li>
   <li>Tu llave de API con prefijo técnico <code>sk-refill-</code> (nunca la subas a un repositorio).</li>
 </ul>
 
 ${heading("inicio-rapido", "obtener-llave", "1. Obtén tu llave y distingue las variables")}
 <ol>
-  <li>Si ya activaste tu acceso en el navegador, vuelve a la portada en <a href="https://www.clabe402.xyz/" target="_blank" rel="noopener noreferrer">www.clabe402.xyz</a> en ese mismo navegador.</li>
+  <li>Si ya activaste tu acceso en el navegador, vuelve a la página de acceso en <a href="https://www.clabe402.xyz/acceso" target="_blank" rel="noopener noreferrer">www.clabe402.xyz/acceso</a> en ese mismo navegador.</li>
   <li>Haz clic en <strong>Configurar en otra app</strong> en la barra superior.</li>
   <li>En el bloque <strong>Tu API Key</strong>, usa el botón de ojo (<strong>Mostrar API Key</strong>) o haz clic en <strong>Copiar</strong>.</li>
   <li>Si prefieres trabajar desde la terminal sin copiar tu llave del navegador, usa <a href="#/cli"><code>npx clabe402</code></a> para vincular tu terminal con una llave propia e independiente.</li>
@@ -188,8 +188,8 @@ ${heading("chat-web", "exploracion", "Qué puedes hacer sin cuenta (modo explora
 ${heading("chat-web", "activar", "Cómo activar el acceso")}
 <p>Las opciones disponibles dependen de lo que muestre la pantalla en ese momento:</p>
 <ul>
-  <li><strong>Canjear voucher:</strong> ingresa tu código (por ejemplo <code>CL402-XXXX</code>) directamente en el modal o en la tarjeta <strong>Redime un voucher</strong> de la portada y haz clic en <strong>Canjear voucher</strong>.</li>
-  <li><strong>Oportunidades con CoDi en la portada:</strong> desde <strong>Ver oportunidades de acceso</strong> (<a href="https://www.clabe402.xyz/" target="_blank" rel="noopener noreferrer">www.clabe402.xyz</a>) pueden aparecer tarjetas promocionales de <strong>Recarga con QR CoDi</strong> o <strong>Notificación push CoDi</strong> por <code>$0.01 MXN</code> sujetas a cupo diario. Si el cupo del día terminó, verás <strong>Cupo de hoy agotado</strong>.</li>
+  <li><strong>Canjear voucher:</strong> ingresa tu código (por ejemplo <code>CL402-XXXX</code>) directamente en el modal o en la tarjeta <strong>Redime un voucher</strong> de la página de acceso y haz clic en <strong>Canjear voucher</strong>.</li>
+  <li><strong>Oportunidades con CoDi en la página de acceso:</strong> desde <strong>Ver oportunidades de acceso</strong> (<a href="https://www.clabe402.xyz/acceso" target="_blank" rel="noopener noreferrer">www.clabe402.xyz/acceso</a>) pueden aparecer tarjetas promocionales de <strong>Recarga con QR CoDi</strong> o <strong>Notificación push CoDi</strong> por <code>$0.01 MXN</code> sujetas a cupo diario. Si el cupo del día terminó, verás <strong>Cupo de hoy agotado</strong>.</li>
 </ul>
 
 ${callout(
@@ -217,9 +217,9 @@ ${table(
 
 ${heading("chat-web", "recuperacion", "Cómo recuperarte si falla")}
 <ul>
-  <li><strong>El voucher dice ya usado o vencido:</strong> cada código es de un solo uso; solicita un código vigente o revisa las opciones de acceso en la portada.</li>
+  <li><strong>El voucher dice ya usado o vencido:</strong> cada código es de un solo uso; solicita un código vigente o revisa las opciones en la página de acceso.</li>
   <li><strong>El cobro CoDi venció antes de aprobarlo:</strong> no se realizó cargo; genera un QR nuevo o envía otro cobro Push.</li>
-  <li><strong>El navegador no recuerda tu sesión:</strong> si abriste ventana privada o borraste datos del sitio, vuelve a iniciar con tu llave en la portada o vincula tu terminal.</li>
+  <li><strong>El navegador no recuerda tu sesión:</strong> si abriste ventana privada o borraste datos del sitio, vuelve a iniciar con tu llave en la página de acceso o vincula tu terminal.</li>
 </ul>`;
 
 const cliQuick = `# Sin instalación global (requiere Node 22+ y la app destino instalada)
