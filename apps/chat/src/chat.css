@@ -172,6 +172,8 @@ ul, ol { list-style: none; }
   font-size: .78rem; font-weight: 700; color: var(--muted);
 }
 .model-chip[aria-pressed="true"] { color: var(--gold); border-color: #6b5626; background: var(--gold-soft); }
+.web-chip { display: inline-flex; align-items: center; gap: .28rem; }
+.web-chip svg { width: .85rem; height: .85rem; }
 .send {
   display: grid; place-items: center; width: 2.5rem; height: 2.5rem; border-radius: 50%; flex: none;
   background: var(--gold); color: #1a160c;

@@ -16,6 +16,7 @@ import gift from "lucide/icons/gift.svg?raw";
 import qr from "lucide/icons/qr-code.svg?raw";
 import mail from "lucide/icons/mail.svg?raw";
 import retry from "lucide/icons/rotate-ccw.svg?raw";
+import globe from "lucide/icons/globe.svg?raw";
 
-export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry };
+export const icons = { menu, wallet, send, stop, x, back, plus, trash, lock, book, pen, code, languages, ticket, gift, qr, mail, retry, globe };
 export type IconName = keyof typeof icons;

@@ -704,6 +704,8 @@ async function runPrompt(prompt: string, model: string) {
       method: "POST", headers: headers(true),
       body: JSON.stringify({
         model, messages: [{ role: "user", content: prompt }], max_tokens: 256, stream: true,
+        ...(document.getElementById("web-search") && (document.getElementById("web-search") as HTMLInputElement).checked
+          ? { web_search: true } : {}),
       }),
     });
     if (response.status === 402) {
@@ -965,6 +967,7 @@ function launch() {
       <p id="pricing" class="subtle pricing"></p>
       <label for="prompt">Mensaje</label>
       <textarea id="prompt" rows="3" maxlength="6000" required>Escribe una función TypeScript que convierta centavos a pesos mexicanos.</textarea>
+      <label class="web-toggle"><input id="web-search" type="checkbox" checked> Buscar en internet (Wikipedia y noticias)</label>
       <button id="run-prompt" class="secondary" type="submit">${icon.play} Ejecutar solicitud</button>
     </form>
     <p id="prompt-error" class="error" role="status"></p>

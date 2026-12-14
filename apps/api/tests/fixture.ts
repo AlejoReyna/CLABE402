@@ -11,6 +11,7 @@ import type { Charge } from "@refillmx/shared";
 import { PostgresStore } from "../src/adapters/postgres.js";
 import { PeyHttp } from "../src/adapters/pey.js";
 import { UpstreamHttp } from "../src/adapters/upstream.js";
+import type { WebToolRunner } from "../src/adapters/web-tools.js";
 import { ChatGateway } from "../src/application/chat.js";
 import { Charges } from "../src/application/charges.js";
 import { PaymentWebhook } from "../src/application/webhook.js";
@@ -28,7 +29,7 @@ export async function listen(app: { fetch: Hono["fetch"] }) {
   } };
 }
 
-export type FixtureAppOptions = { inviteRequired?: boolean; adminToken?: string };
+export type FixtureAppOptions = { inviteRequired?: boolean; adminToken?: string; webTools?: WebToolRunner };
 
 export async function fixture(
   enableSecondary = false, bankAccountId?: string, minReservation?: bigint, appOptions: FixtureAppOptions = {},
@@ -107,14 +108,15 @@ export async function fixture(
   const charges = new Charges(store,
     new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
+  const { webTools, ...createAppOptions } = appOptions;
   const gateway = new ChatGateway(store, llm, async (account) =>
-    charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n, minReservation);
+    charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n, minReservation, webTools);
   const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
   const indexPage = serveStatic({ path: ui + "index.html" });
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined,
-    terminalOrigins: ["https://terminal.example"], ...appOptions });
+    terminalOrigins: ["https://terminal.example"], ...createAppOptions });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/logo.png", serveStatic({ root: ui }));

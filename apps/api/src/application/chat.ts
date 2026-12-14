@@ -9,6 +9,7 @@ import {
 } from "../domain/responses.js";
 import { newMessageId, stopReason, toolInput } from "../domain/messages.js";
 import type { catalog } from "../domain/catalog.js";
+import { WEB_TOOLS, webSearchSystemHint, type WebToolRunner } from "../adapters/web-tools.js";
 import type { ChatRequest, LlmProvider, UsageLedger } from "../ports/services.js";
 
 type Model = ReturnType<typeof catalog>[number];
@@ -120,9 +121,13 @@ export class ChatGateway {
     private readonly exchange: bigint,
     private readonly markup: bigint,
     private readonly minReservation = 100_000n,
+    private readonly webTools?: WebToolRunner,
   ) {}
 
   async run(account: string, model: Model, input: ChatRequest, options: ChatOptions = {}) {
+    if (input.web_search && this.webTools) {
+      return this.runWithWebTools(account, model, input, options, this.webTools);
+    }
     return this.execute(account, model, input, options, {}, async ({
       response, model: resolved, promptBudget, upstreamAbort, settle, release,
     }) => {
@@ -137,6 +142,112 @@ export class ChatGateway {
       await settle(body.usage);
       return Response.json({ ...body, model: resolved.public.id });
     });
+  }
+
+  private async runWithWebTools(
+    account: string,
+    model: Model,
+    input: ChatRequest,
+    options: ChatOptions,
+    runTool: WebToolRunner,
+  ): Promise<Response> {
+    const hint = webSearchSystemHint();
+    const workingMessages = input.messages.map((m) => ({ ...m }));
+    const firstSystem = workingMessages.findIndex((m) => m.role === "system");
+    if (firstSystem >= 0 && typeof workingMessages[firstSystem]!.content === "string") {
+      workingMessages[firstSystem] = {
+        ...workingMessages[firstSystem]!,
+        content: workingMessages[firstSystem]!.content + "\n\n" + hint,
+      };
+    } else if (firstSystem === -1) {
+      workingMessages.unshift({ role: "system", content: hint });
+    }
+
+    const { web_search: _ws, ...baseInput } = input;
+    const maxRounds = 2;
+    for (let round = 0; round < maxRounds; round++) {
+      let roundOutcome:
+        | { kind: "final"; body: z.infer<typeof providerReply>; model: string; content: string }
+        | { kind: "tools"; message: z.infer<typeof providerChoice>["message"] }
+        | undefined;
+
+      const probeResponse = await this.execute(account, model, {
+        ...baseInput,
+        messages: workingMessages,
+        stream: false,
+        tools: WEB_TOOLS,
+        tool_choice: "auto",
+      }, options, {}, async ({ response, model: resolved, settle }) => {
+        model = resolved;
+        const body = providerReply.parse(await response.json());
+        await settle(body.usage);
+        const parsed = providerChoice.safeParse(body.choices[0]);
+        const message = parsed.success ? parsed.data.message : { content: "", tool_calls: [] };
+        const toolCalls = message.tool_calls ?? [];
+        if (toolCalls.length > 0) {
+          roundOutcome = { kind: "tools", message };
+        } else {
+          roundOutcome = { kind: "final", body, model: resolved.public.id, content: message.content ?? "" };
+        }
+        return new Response(null, { status: 204 });
+      });
+
+      if (!roundOutcome) return probeResponse;
+      if (roundOutcome.kind === "final") {
+        if (!input.stream) return Response.json({ ...roundOutcome.body, model: roundOutcome.model });
+        return this.streamDirectReply(roundOutcome.model, roundOutcome.content, roundOutcome.body.usage);
+      }
+
+      const calls = (roundOutcome.message.tool_calls ?? []).slice(0, 4);
+      workingMessages.push({
+        role: "assistant",
+        content: roundOutcome.message.content ?? null,
+        tool_calls: calls.map((tc) => ({
+          id: tc.id,
+          type: "function" as const,
+          function: { name: tc.function.name, arguments: tc.function.arguments },
+        })),
+      });
+      const results = await Promise.all(
+        calls.map((tc) => runTool(tc.function.name, tc.function.arguments, options.signal)),
+      );
+      for (let i = 0; i < calls.length; i++) {
+        workingMessages.push({ role: "tool", tool_call_id: calls[i]!.id, content: results[i]! });
+      }
+    }
+
+    return this.execute(account, model, {
+      ...baseInput,
+      messages: workingMessages,
+      tools: undefined,
+      tool_choice: undefined,
+    }, options, {}, async ({ response, model: resolved, promptBudget, upstreamAbort, settle, release }) => {
+      if (input.stream && response.body && response.headers.get("content-type")?.includes("text/event-stream")) {
+        return this.stream(response.body, resolved.public.id, promptBudget, upstreamAbort, settle, release);
+      }
+      if (input.stream) {
+        upstreamAbort.abort();
+        throw new Error("Expected an upstream stream");
+      }
+      const body = providerReply.parse(await response.json());
+      await settle(body.usage);
+      return Response.json({ ...body, model: resolved.public.id });
+    });
+  }
+
+  private streamDirectReply(model: string, content: string, usage: Usage) {
+    const encoder = new TextEncoder();
+    const id = "chatcmpl-" + randomUUID().replaceAll("-", "");
+    const created = Math.floor(Date.now() / 1000);
+    const frames = [
+      JSON.stringify({
+        id, object: "chat.completion.chunk", created, model,
+        choices: [{ index: 0, delta: { role: "assistant", content }, finish_reason: "stop" }],
+      }),
+      JSON.stringify({ id, object: "chat.completion.chunk", created, model, choices: [], usage }),
+    ];
+    const body = frames.map((frame) => "data: " + frame + "\n\n").join("") + "data: [DONE]\n\n";
+    return new Response(encoder.encode(body), { headers: sseHeaders });
   }
 
   async runResponses(account: string, model: Model, input: ChatRequest, options: ResponsesOptions = {}) {

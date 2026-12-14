@@ -3,8 +3,9 @@ import { after, before, test } from "node:test";
 import { newVoucherCode } from "../src/domain/voucher.js";
 import { fixture } from "./fixture.js";
 
+const ADMIN_TEST_TOKEN = "test-admin-token-with-at-least-32-chars";
 let env: Awaited<ReturnType<typeof fixture>>;
-before(async () => { env = await fixture(false, undefined, undefined, { inviteRequired: true }); });
+before(async () => { env = await fixture(false, undefined, undefined, { inviteRequired: true, adminToken: ADMIN_TEST_TOKEN }); });
 after(async () => { await env.close(); });
 
 const ip = () => "198.51.100." + Math.floor(Math.random() * 250 + 1);
@@ -83,4 +84,35 @@ test("forged or revoked keys are refused", async () => {
   // This key was never seen by the gate, so its 30 s positive cache cannot mask the revocation.
   const other = await fetch(env.url + "/v1/account/balance", { headers: { Authorization: "Bearer " + key } });
   assert.equal(other.status, 401);
+});
+
+test("admin token and valid sk-refill key unlock the invite gate via POST /v1/auth/gate", async () => {
+  const wrong = await fetch(env.url + "/v1/auth/gate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": ip() },
+    body: JSON.stringify({ token: "wrong-admin-token-0000000000000000" }),
+  });
+  assert.equal(wrong.status, 401);
+
+  const adminRes = await fetch(env.url + "/v1/auth/gate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": ip() },
+    body: JSON.stringify({ token: ADMIN_TEST_TOKEN }),
+  });
+  assert.equal(adminRes.status, 200);
+  const adminCookie = (adminRes.headers.get("Set-Cookie") ?? "").split(";")[0]!;
+  assert.match(adminCookie, /^c402=sk-refill-/);
+  const adminBody = await adminRes.json() as { api_key: string; admin: boolean };
+  assert.equal(adminBody.admin, true);
+  assert.equal((await fetch(env.url + "/", { headers: { Cookie: adminCookie } })).status, 200);
+
+  const keyRes = await fetch(env.url + "/v1/auth/gate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": ip() },
+    body: JSON.stringify({ token: adminBody.api_key }),
+  });
+  assert.equal(keyRes.status, 200);
+  const keyBody = await keyRes.json() as { api_key: string; admin: boolean };
+  assert.equal(keyBody.admin, false);
+  assert.equal(keyBody.api_key, adminBody.api_key);
 });
