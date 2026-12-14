@@ -7,7 +7,7 @@ import { PeyHttp } from "./adapters/pey.js";
 import { PeyEventLog } from "./adapters/pey-events.js";
 import { AuditStore } from "./adapters/audit-store.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
-import { SesAdminOtpAdapter } from "./adapters/ses-otp-email.js";
+import { SesAdminOtpAdapter, SesLoginCodeAdapter } from "./adapters/ses-otp-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
 import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
@@ -180,6 +180,17 @@ const adminOtpNotifier = settings.ADMIN_2FA_FROM_EMAIL
       : undefined,
   )
   : undefined;
+const loginFromEmail = settings.EMAIL_LOGIN_FROM_EMAIL ?? settings.ADMIN_2FA_FROM_EMAIL;
+const loginCodeNotifier = settings.EMAIL_LOGIN_ENABLED && loginFromEmail
+  ? new SesLoginCodeAdapter(
+    loginFromEmail,
+    settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+    undefined,
+    settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_SECRET_ACCESS_KEY
+      ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
+      : undefined,
+  )
+  : undefined;
 const gifts = new GiftCertificates(store, giftEmail, settings.PUBLIC_ORIGIN);
 const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
@@ -197,6 +208,10 @@ const app = createApp({
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
   adminApiKey: settings.ADMIN_API_KEY, adminOtpEmail: settings.ADMIN_2FA_EMAIL, adminOtpNotifier, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
+  emailLogin: {
+    enabled: settings.EMAIL_LOGIN_ENABLED, signupsPerIpDaily: settings.EMAIL_LOGIN_SIGNUPS_PER_IP_DAY,
+    ...(loginCodeNotifier ? { notifier: loginCodeNotifier } : {}),
+  },
   chatModels: { visible: settings.CHAT_VISIBLE_MODELS, ...(settings.CHAT_DEFAULT_MODEL ? { default: settings.CHAT_DEFAULT_MODEL } : {}) },
   trial: {
     maxInflight: settings.TRIAL_MAX_INFLIGHT, ratePerMinute: settings.TRIAL_RATE_PER_MINUTE,

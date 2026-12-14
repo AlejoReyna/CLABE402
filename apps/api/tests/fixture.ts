@@ -47,6 +47,8 @@ export type FixtureAppOptions = {
   /** More catalog models (e.g. Gemma on Cloud Run). The fixture's one upstream serves them, keyed by upstream id. */
   extraModels?: ExtraModelOption[];
   chatModels?: { visible: string[]; default?: string };
+  /** Email sign-up. With enabled and no notifier, a fake one captures the codes in env.loginCodes. */
+  emailLogin?: { enabled: boolean; notifier?: import("../src/ports/services.js").LoginCodeNotifier; signupsPerIpDaily?: number };
 };
 
 export async function fixture(
@@ -145,6 +147,11 @@ export async function fixture(
   const appOptionsWithOtp = createOptions.adminOtpEmail && !createOptions.adminOtpNotifier
     ? { ...createOptions, adminOtpNotifier: { async sendAdminOtp(p: { to: string; code: string; expiresMinutes: number }) { otpSent.push({ ...p }); return true; } } }
     : createOptions;
+  const loginCodes: { to: string; code: string; expiresMinutes: number }[] = [];
+  if (appOptionsWithOtp.emailLogin?.enabled && !appOptionsWithOtp.emailLogin.notifier) {
+    appOptionsWithOtp.emailLogin = { ...appOptionsWithOtp.emailLogin,
+      notifier: { async sendLoginCode(p) { loginCodes.push({ ...p }); return true; } } };
+  }
   const auditKey = createOptions.adminApiKey ?? createOptions.adminToken;
   const audit = auditKey ? new AuditStore(store.pool, auditKey) : undefined;
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store, peyEvents), models,
@@ -235,7 +242,7 @@ export async function fixture(
     return chargeSchema.parse(await response.json());
   };
 
-  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, otpSent, peyEvents, audit,
+  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, otpSent, peyEvents, audit, loginCodes,
     lastOtpCode: () => otpSent[otpSent.length - 1]?.code, close: async () => {
     server.close();
     upstream.close();

@@ -107,6 +107,8 @@ async function deploy() {
     "VOUCHER_ACCESS_HOURS", "PROMO_BUDGET_MXN_DAY", "PROMO_BUDGET_MXN_TOTAL", "EARLY_ACCESS_ENABLED", "EARLY_ACCESS_BONUS_MXN",
     "EARLY_ACCESS_DAILY", "EARLY_ACCESS_SLOTS", "TRIAL_MAX_INFLIGHT", "TRIAL_RATE_PER_MINUTE", "TRIAL_MAX_COMPLETION_TOKENS", "TRIAL_WAKES_GPU", "VOUCHER_MAX_PER_IP_DAY",
     "CLI_NPX_ENABLED", "CHAT_VISIBLE_MODELS", "UPSTREAM_EXTRA_TIMEOUT_MS", "CHAT_DEFAULT_MODEL",
+    // Registro con correo (correo -> código -> plataforma, saldo $0.00): apagado si falta EMAIL_LOGIN_ENABLED=1.
+    "EMAIL_LOGIN_ENABLED", "EMAIL_LOGIN_FROM_EMAIL", "EMAIL_LOGIN_SIGNUPS_PER_IP_DAY",
     ...optionalSecretNames,
   ]) {
     if (process.env[name]) environment[name] = process.env[name];

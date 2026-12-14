@@ -28,6 +28,7 @@ import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
 import { docsHostSite } from "./docs-site.js";
 import { createAdminRouter } from "./admin.js";
 import { createAuditRouter } from "./audit.js";
+import { createEmailLoginRouter } from "./email-login.js";
 import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
 import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
@@ -98,6 +99,11 @@ type Deps = {
   docsDist?: string;
   /** Hostname that serves the static documentation site (defaults to docs.clabe402.xyz). */
   docsHost?: string;
+  /**
+   * Registro y entrada a la plataforma con correo y código (EMAIL_LOGIN_ENABLED). Cuenta con saldo 0 y llave de la
+   * plataforma; nunca una sesión del panel admin. Sin esto, /v1/auth/email/* responde 404.
+   */
+  emailLogin?: { enabled: boolean; notifier?: import("../ports/services.js").LoginCodeNotifier; signupsPerIpDaily?: number };
 };
 
 const defaultTrial = { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: false };
@@ -120,7 +126,7 @@ export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
-  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost,
+  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost, emailLogin,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -168,7 +174,7 @@ export function createApp({
     maxAge: 600,
   }));
   if (inviteRequired) {
-    app.use("*", inviteGate((key) => store.authenticate(key)));
+    app.use("*", inviteGate((key) => store.authenticate(key), { emailLogin: Boolean(emailLogin?.enabled) }));
     app.get("/robots.txt", (c) => c.text(robotsTxt));
   }
   app.use("/v1/*", async (c, next) => {
@@ -210,7 +216,8 @@ export function createApp({
     }
     return c.json(await gpuStatus());
   });
-  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled }));
+  const emailLoginEnabled = Boolean(emailLogin?.enabled);
+  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled, email_login: emailLoginEnabled }));
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
   const maxOutputTokens = Math.min(maxCompletionTokens ?? defaultMaxCompletionTokens, 4096);
   // The chat's model list, public so a visitor can read it before getting access. Built from this gateway's own
@@ -440,6 +447,17 @@ export function createApp({
     }
     return c.body(null, 204);
   });
+
+  // Registro y entrada con correo: correo -> código -> llave de la plataforma (saldo 0). No prende la GPU, no regala
+  // saldo y su llave no abre /v1/admin ni /v1/audit, que solo aceptan sus propias sesiones.
+  app.route("/v1/auth/email", createEmailLoginRouter({
+    store, digest: (value) => charges.recipientKey(value), enabled: emailLoginEnabled,
+    ...(emailLogin?.notifier ? { notifier: emailLogin.notifier } : {}),
+    signupsPerIpDaily: emailLogin?.signupsPerIpDaily ?? 20,
+    onSession: (c, apiKey) => {
+      if (inviteRequired) setCookie(c, gateCookie, apiKey, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400 });
+    },
+  }));
 
   // Admin Console API (/v1/admin/*): timing-safe ADMIN_API_KEY, 404 when unconfigured.
   // Includes the legacy paid-voucher mint (POST /vouchers with method) and charge lookup.

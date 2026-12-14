@@ -93,6 +93,11 @@ export interface AdminOtpNotifier {
   sendAdminOtp(payload: { to: string; code: string; expiresMinutes: number }): Promise<boolean>;
 }
 
+/** Código para entrar a la plataforma (chat/API) con correo. Nunca menciona ni abre el panel admin. */
+export interface LoginCodeNotifier {
+  sendLoginCode(payload: { to: string; code: string; expiresMinutes: number }): Promise<boolean>;
+}
+
 export type GiftIssueResult =
   | { ok: true; senderHandle: string; balance: bigint; recipientHandle?: string }
   | { ok: false; reason: "insufficient_balance"; balance: bigint }
