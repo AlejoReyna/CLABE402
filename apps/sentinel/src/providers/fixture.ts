@@ -55,6 +55,8 @@ export function fixtureGateway(s: Settings, file: FixtureState | null): GatewayS
     healthOk: true,
     healthAt: now,
     miniListed: true,
+    nanoListed: false,
+    deploymentMode: "single",
     latencyMs: { value: 120, at: now, source: "fixture" },
     errorRatePct: nd(),
     streamingOk: null,
