@@ -108,6 +108,22 @@ export async function redeemVoucher(code: string) {
   return body;
 }
 
+/** Sign up or sign in with an email: the gateway mails a 6-digit code (POST /v1/auth/email/request-code). */
+export async function requestEmailCode(email: string) {
+  return await call("/auth/email/request-code", {
+    method: "POST", body: JSON.stringify({ email: email.trim() }), credentials: "same-origin",
+  }) as { sent: boolean; email_masked: string; expires_in_minutes: number };
+}
+
+/** Trades the emailed code for this account's platform key (zero balance when new). It never opens the admin panel. */
+export async function verifyEmailCode(email: string, code: string) {
+  const body = await call("/auth/email/verify-code", {
+    method: "POST", body: JSON.stringify({ email: email.trim(), code: code.trim() }), credentials: "same-origin",
+  }) as { api_key: string; handle: string; balance_mxn: string; created: boolean };
+  account.set(body.api_key, false);
+  return body;
+}
+
 /** What the saved key may do now. Throws an ApiError with status 401 when there is no valid key (revoked or paused). */
 export async function accessState(): Promise<ServerAccess> {
   const parsed = parseServerAccess(await call("/account/access"));
@@ -122,7 +138,7 @@ export async function earlyAccessRound() {
 
 export const balance = async (): Promise<Account> => accountSchema.parse(await call("/account/balance"));
 export const usageToday = async (): Promise<UsageToday> => usageTodaySchema.parse(await call("/account/usage/today"));
-export const config = async () => (await publicCall("/public/config")) as { allow_test_cent: boolean; cli_npx?: boolean };
+export const config = async () => (await publicCall("/public/config")) as { allow_test_cent: boolean; cli_npx?: boolean; email_login?: boolean };
 
 /** A CoDi charge: QR to scan, or (with a 10-digit phone) a push request straight to the bank app. */
 export async function createCharge(amount: number, phoneMx?: string): Promise<Charge> {

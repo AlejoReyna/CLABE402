@@ -276,7 +276,121 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
-window.addEventListener("hashchange", () => render(true));
+const sideEl = document.getElementById("sidebar-nav")!;
+let routeSwitchTimer = 0;
+let routeEnterTimer = 0;
+let lastRenderedHash = "";
 
+function playRouteEnter(wasHome: boolean): void {
+  if (reduceMotion) return;
+  window.clearTimeout(routeEnterTimer);
+  content.classList.remove("is-switching-out", "is-switching-in");
+  sideEl.classList.remove("is-entering");
+  void content.offsetWidth;
+  content.classList.add("is-switching-in");
+  if (wasHome && !document.body.classList.contains("home")) {
+    sideEl.classList.add("is-entering");
+  }
+  routeEnterTimer = window.setTimeout(() => {
+    content.classList.remove("is-switching-in");
+    sideEl.classList.remove("is-entering");
+  }, 420);
+}
+
+document.addEventListener("click", (event) => {
+  if (
+    reduceMotion ||
+    event.defaultPrevented ||
+    event.button !== 0 ||
+    event.metaKey ||
+    event.ctrlKey ||
+    event.shiftKey ||
+    event.altKey
+  ) {
+    return;
+  }
+  const link = (event.target as HTMLElement).closest<HTMLAnchorElement>('a[href^="#/"]');
+  if (!link) return;
+  const href = link.getAttribute("href");
+  if (!href) return;
+  const { slug: nextSlug } = parseHash(href);
+  if (nextSlug === activeSlug) return;
+
+  event.preventDefault();
+  window.clearTimeout(routeSwitchTimer);
+  const wasHome = document.body.classList.contains("home");
+  content.classList.remove("is-switching-in");
+  content.classList.add("is-switching-out");
+
+  routeSwitchTimer = window.setTimeout(() => {
+    lastRenderedHash = href;
+    location.hash = href;
+    content.classList.remove("is-switching-out");
+    render(true);
+    playRouteEnter(wasHome);
+  }, 220);
+});
+
+window.addEventListener("hashchange", () => {
+  if (location.hash === lastRenderedHash) return;
+  lastRenderedHash = location.hash;
+  const wasHome = document.body.classList.contains("home");
+  render(true);
+  playRouteEnter(wasHome);
+});
+
+/* Seamless entrance when arriving from landing & smooth exit to /chat/ in local preview */
+const reduceMotion =
+  typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function applyLandingEntrance(): void {
+  if (reduceMotion) return;
+  try {
+    const stamp = Number(sessionStorage.getItem("clabe402.fromLanding") ?? 0);
+    sessionStorage.removeItem("clabe402.fromLanding");
+    if (stamp && Date.now() - stamp < 6000) {
+      document.body.classList.add("from-landing");
+      window.setTimeout(() => document.body.classList.remove("from-landing"), 700);
+    }
+  } catch {
+    /* private mode */
+  }
+}
+
+window.addEventListener("pageshow", () => {
+  document.body.classList.remove("is-leaving");
+});
+
+const isLocalDev = location.hostname === "127.0.0.1" || location.hostname === "localhost";
+const chatExtLink = document.querySelector<HTMLAnchorElement>(".nav-ext");
+if (isLocalDev && chatExtLink) {
+  chatExtLink.href = "/chat/";
+  chatExtLink.removeAttribute("target");
+  chatExtLink.addEventListener("click", (event) => {
+    if (
+      reduceMotion ||
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    event.preventDefault();
+    try {
+      sessionStorage.setItem("clabe402.fromLanding", String(Date.now()));
+    } catch {
+      /* private mode */
+    }
+    document.body.classList.add("is-leaving");
+    window.setTimeout(() => {
+      window.location.assign(chatExtLink.href);
+    }, 340);
+  });
+}
+
+applyLandingEntrance();
 renderSidebar();
 render(false);
