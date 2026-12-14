@@ -56,7 +56,7 @@ export const home = (): string => `
   <div class="eagle-bg" aria-hidden="true"></div>
   <div class="hero-copy">
     <span class="hero-eyebrow">API en MXN · Integrado con CoDi a través del API de Pey</span>
-    <h1>Usa IA desde tu editor y paga en pesos</h1>
+    <h1>Usa IA desde tu editor y <span class="silver-gradient">paga en pesos</span></h1>
     <p class="lead">
       Conecta tu app a Clabe402. Si el saldo no alcanza, recarga con CoDi y vuelve a usar la misma llave.
     </p>

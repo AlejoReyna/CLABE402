@@ -1,18 +1,18 @@
 # AGENTS.md — Especificación Maestra, Arquitectura y Matriz de Validación
 
-> **Proyecto:** RefillMX *(nombre sugerido; no usar "CoDi" ni "Pey" como parte de la marca)*
+> **Proyecto:** Clabe402 *(antes RefillMX; no usar "CoDi" ni "Pey" como parte de la marca)*
 > **Evento:** Hackatón México 2026 (Pey · AI Builders México · SpaceXAI · SEDECO CDMX)
-> **Fechas límite (Hora Oficial CDMX, UTC-6):**
+> **Fechas límite (Hora Oficial CDMX, UTC-6), verificadas en hackatonmexico.com/reglas el 11 dic 2026:**
 >
-> * **Cierre de Postulación:** 10 de diciembre de 2026, 23:59
+> * **Cierre de Postulación y de Entregas (misma fecha y hora):** 15 de diciembre de 2026, 23:59. Un proyecto no postulado al cierre no puede entregarse.
 >
-> * **Cierre de Entregas:** 12 de diciembre de 2026, 23:59
+> * **Anuncio de Resultados:** 19 de diciembre de 2026
 >
-> * **Anuncio de Resultados:** 14 de diciembre de 2026
+> * **Disponibilidad:** la Demo Pública, el video y el repositorio deben seguir accesibles al menos hasta el 19 de diciembre (se recomienda hasta el 31 de enero de 2027). Entre el cierre y los resultados no se despliegan cambios sustanciales a la demo.
 
 ## 1. Visión del Producto y Modelo de Negocio
 
-Construimos un **API Gateway compatible con OpenAI en pesos mexicanos (MXN)** enfocado en modelos nativos de Moonshot AI (**Kimi K2.6** y, si está habilitado, **Kimi K3**), acoplado a un **Companion multiplataforma de escritorio (Linux, Windows y macOS)** y una **Demo Pública Web** que comparten el mismo frontend.
+Construimos un **API Gateway compatible con OpenAI en pesos mexicanos (MXN)** que sirve **modelos de pesos abiertos hospedados en GPUs propias** (AWS EC2 y Google Cloud Run), acoplado a un **Companion multiplataforma de escritorio (Linux, Windows y macOS)** y una **Demo Pública Web** que comparten el mismo frontend.
 
 ### Problema real que resolvemos
 
@@ -24,7 +24,7 @@ En México, estudiantes, freelancers y desarrolladores enfrentan dos fricciones 
 
 ### Cómo funciona de punta a punta
 
-1. **Inventario prepagado (*Prepaid Float*):** El titular del proyecto mantiene fondeada una cuenta maestra upstream en USD (Moonshot AI).
+1. **Inferencia propia:** El titular del proyecto hospeda los modelos en sus propias GPUs (AWS EC2 g6e con L40S; Google Cloud Run con GPU) y vende **su propio servicio de inferencia**. No se revenden tokens ni accesos de APIs de terceros (lo prohíben sus términos). Cada modelo se usa conforme a su licencia (p. ej. Qwen3.6 bajo Apache 2.0; Gemma y Nemotron bajo sus términos comerciales).
 
 2. **Recarga directa en MXN con CoDi (0% comisión):** El usuario recarga montos pequeños (\$10, $20 o $50 MXN) vía **CoDi (QR, Notificación Push o Enlace)** usando el API de **Pey**. El dinero entra al instante a la CLABE del titular del proyecto.
 
@@ -38,8 +38,10 @@ Tipo de cambio configurable por variable de entorno (`USD_TO_MXN_RATE`, default 
 
 | Modelo (`model_id`) | Costo base entrada (USD / 1M) | Costo base salida (USD / 1M) | Rol en catálogo |
 | ----- | ----- | ----- | ----- |
-| `kimi-k2.6` | \$0.95 | \$4.00 | Modelo predeterminado para el gateway |
-| `kimi-k3` | \$3.00 | \$15.00 | Opcional con `MOONSHOT_K3_ENABLED=1` |
+| Qwen3.6 35B A3B (GPU propia en AWS) | \$0.40 | \$1.20 | Modelo predeterminado (`UPSTREAM_MODEL_INPUT_USD` / `UPSTREAM_MODEL_OUTPUT_USD`) |
+| Modelos extra en Cloud Run (`UPSTREAM_EXTRA_MODELS`) | según configuración | según configuración | Mini (Gemma) y Pro (Nemotron) |
+
+> Estas tarifas por token aplican a la API. Una GPU propia cuesta por hora encendida, no por token, así que con poca concurrencia cobrar por token no cubre su costo: ver la sección 9 (presupuesto) y la 8.6 (Pase de GPU).
 
 ## 2. Reglas del Hackatón y Criterios de Evaluación (Cumplimiento Estricto)
 
@@ -55,7 +57,9 @@ Todo código, texto, diseño y flujo debe respetar las reglas oficiales (`https:
 
 * **Marcas (Sección 6):** El nombre del producto no debe contener "Pey" ni "CoDi" de forma que sugiera afiliación oficial. Solo se describe como *"integrado con CoDi a través del API de Pey"*.
 
-* **Entregables obligatorios (Sección 10):** Demo Pública accesible sin invitación (URL web funcional), video de máximo 3 minutos mostrando el cobro CoDi completo de principio a fin y la reacción del sistema, instrucciones de prueba (≤ 1,000 palabras) y descripción (≤ 500 palabras).
+* **Entregables obligatorios (Sección 10):** Demo Pública accesible sin invitación (URL web funcional; si requiere acceso, las instrucciones incluyen credenciales o un código de prueba que funcione, p. ej. el voucher del jurado, porque producción corre con `INVITE_REQUIRED=1`), video de máximo 3 minutos mostrando el cobro CoDi completo de principio a fin y la reacción del sistema, instrucciones de prueba (≤ 1,000 palabras), descripción (≤ 500 palabras) que diga explícitamente cómo usa el API de Pey, declaración de componentes previos y de terceros (Sección 9) y lista final de integrantes. Una entrega cuya demo o video no funcione al cierre se considera no entregada.
+
+* **Encaje con las ideas oficiales:** La página de ideas del hackatón propone "Servicios que se activan solos: el pago enciende una máquina, un acceso o un tiempo de uso" (ideas 08 *Tiempo de uso* y 10 *Acceso por sesión*). Nuestro flujo "pagas con CoDi y se enciende tu GPU" es exactamente ese caso y debe ser el centro de la demo y del video.
 
 ### Pesos del jurado (priorizar ingeniería según impacto en puntaje)
 
@@ -99,7 +103,7 @@ Se adopta un monorepo en **TypeScript + Tauri v2** para maximizar velocidad de i
 │   │   │   ├── domain/           # Entidades, Ledger, Pricing, Máquina de estados
 │   │   │   ├── application/      # Casos de uso (ProxyChat, CreateCharge, ProcessWebhook)
 │   │   │   ├── ports/            # Interfaces (LlmProviderPort, PeyPaymentPort, LedgerRepo)
-│   │   │   ├── adapters/         # Implementaciones (Moonshot AI, PeyHttp, Postgres, SSE)
+│   │   │   ├── adapters/         # Implementaciones (vLLM en GPU propia, PeyHttp, Postgres, SSE)
 │   │   │   └── http/             # Rutas Hono (/v1/chat/completions, /v1/events, /webhooks/pey)
 │   │   └── tests/                # Pruebas unitarias e integración
 │   ├── ui/                       # Frontend único (Demo Web + UI embebida en Tauri)
@@ -130,7 +134,7 @@ Se adopta un monorepo en **TypeScript + Tauri v2** para maximizar velocidad de i
 
 1. **Adapter Pattern (`LlmProviderPort`, `PeyPaymentPort`):**
 
-   * Encapsula las diferencias del proveedor upstream (Moonshot AI) y del API de Pey detrás de interfaces estables.
+   * Encapsula las diferencias del proveedor upstream (vLLM en AWS o Cloud Run) y del API de Pey detrás de interfaces estables.
 
 2. **Append-Only Ledger / Double-Entry Accounting (`ledger_entries`):**
 
@@ -203,7 +207,7 @@ Se adopta un monorepo en **TypeScript + Tauri v2** para maximizar velocidad de i
 
 ### Lo que NO se debe hacer (Restricciones duras / Hard Constraints)
 
-1. **NO hardcodear credenciales ni secretos** (llaves de Pey, API keys de Moonshot AI, CLABEs reales o tokens) en código fuente, `tauri.conf.json`, frontend ni commits.
+1. **NO hardcodear credenciales ni secretos** (llaves de Pey, llaves de vLLM o de los upstreams, CLABEs reales o tokens) en código fuente, `tauri.conf.json`, frontend ni commits.
 
 2. **NO aceptar webhooks de Pey sin verificar firma criptográfica** en producción ni procesar cobros sin `idempotency_key` único en base de datos.
 
@@ -249,7 +253,7 @@ Al terminar cualquier cambio, el agente debe incluir al final de su respuesta un
 
 2. **Resumen de la Matriz de Validación (`V-01` a `V-14`):** cuáles se ejecutaron (`PASS`/`FAIL`), cuáles quedaron `N/A` por alcance del cambio y la evidencia de comando ejecutado.
 
-3. **Riesgos abiertos o pendientes** antes del cierre de postulación (10 dic) y entrega (12 dic).
+3. **Riesgos abiertos o pendientes** antes del cierre de postulación y entrega (15 dic, 23:59), y su efecto en el presupuesto de la sección 9.
 ## 8. Fase 2 — Mejoras de Alto Impacto (SOLO después de pasar V-01 a V-13)
 
 > **Regla de ejecución:** Ningún agente puede implementar features de Fase 2 mientras exista un `FAIL` en los criterios críticos (`V-01` a `V-07` y `V-13`) o falte la integración productiva base con Pey.
@@ -269,8 +273,24 @@ Al terminar cualquier cambio, el agente debe incluir al final de su respuesta un
 
 ### 8.4 Auto-Router Inteligente (Strategy Pattern)
 * Implementar `ModelRoutingStrategy` en `domain/` con un switch en el companion:
-  * **`auto_saver`:** prompts cortos o tareas rutinarias se enrutan a `kimi-k2.6`; prompts extensos o de arquitectura/diseño pueden usar `kimi-k3` si está habilitado.
+  * **`auto_saver`:** prompts cortos o tareas rutinarias se enrutan al modelo Mini; prompts extensos o de arquitectura/diseño pueden usar el modelo predeterminado o el Pro si está encendido.
   * **`manual`:** respeta estrictamente el `model` enviado por el cliente.
 
 ### 8.5 Hook de 1 Línea para "Hilo Terminado" con Costo Exacto
 * Documentar un hook mínimo (`curl -X POST .../v1/threads/notify`) integrable en scripts, Claude Code o Codex CLI para que Kubo anuncie en el escritorio cuándo terminó una tarea larga junto con el gasto exacto en MXN de esa sesión.
+
+### 8.6 Pase de GPU ("el pago enciende la máquina") — prioridad de la entrega
+* **Concepto:** El usuario compra con CoDi (QR, push o enlace) un **pase de tiempo** sobre una GPU. Al llegar el webhook firmado de Pey, el gateway enciende la GPU; el reloj del pase **empieza cuando la GPU está lista** (el arranque lo absorbe la plataforma) y la GPU se apaga al terminar el tiempo si nadie más la está usando.
+* **Producto:** Pase mínimo de 1 hora, para que el arranque subsidiado se diluya. Precio de referencia: al menos el costo por hora de la GPU más un margen (p. ej. $48 MXN la hora en la L40S). Respetar el monto mínimo real de cobro de Pey.
+* **UX:** Estado visible en el chat y en Kubo: pagado → encendiendo → lista (cuenta regresiva) → por terminar → apagada. Contador "Comisión pagada con CoDi: $0.00".
+* **Reglas:** Idempotencia por `charge_id` (un webhook duplicado no extiende el pase dos veces); la GPU solo se enciende tras un pago acreditado; un tope de arranques subsidiados por cuenta al día; el pase se registra en el ledger como compra de servicio (no retirable).
+
+## 9. Presupuesto de nube (restricción dura)
+
+* **Créditos iniciales:** USD 500 en total: USD 300 en Google Cloud y USD 200 en AWS. Al 11 dic 2026 se han gastado ~USD 40 en AWS y ~USD 5 en Google Cloud (restan ~USD 160 y ~USD 295).
+* **Bedrock:** no se usa para funciones nuevas. El carril del jurado no debe depender de Bedrock.
+* **Tráfico gratuito** (vouchers, jurado, demos) **nunca enciende la GPU grande de AWS**: lo atiende el modelo Mini en Cloud Run, con escala a cero y un tope diario de minutos de GPU gratuitos.
+* **Tráfico pagado** (Pase de GPU y saldo de API) sí puede encender la GPU de AWS, porque cada pase cubre su hora.
+* **Costos fijos:** no deben quedar recursos detenidos que sigan cobrando (discos EBS, IPs públicas o snapshots de instancias que ya no se usan).
+* **Alertas:** presupuestos con alerta en AWS Budgets y en Google Cloud Billing antes de llegar al 80% de los créditos de cada nube.
+* Ningún cambio puede aumentar el gasto fijo diario sin declararlo en el reporte de la sección 7.

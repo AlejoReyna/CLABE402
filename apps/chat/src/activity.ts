@@ -111,6 +111,13 @@ function shell(): { root: HTMLDetailsElement; head: HTMLElement; title: HTMLElem
   root.className = "activity";
   const head = document.createElement("summary");
   head.className = "activity-head";
+  const loader = document.createElement("span");
+  loader.className = "dot-matrix-loader";
+  loader.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 9; i++) loader.append(document.createElement("i"));
+  const doneDot = document.createElement("span");
+  doneDot.className = "activity-done-dot";
+  doneDot.setAttribute("aria-hidden", "true");
   const title = document.createElement("span");
   title.className = "activity-title";
   const time = document.createElement("span");
@@ -119,7 +126,7 @@ function shell(): { root: HTMLDetailsElement; head: HTMLElement; title: HTMLElem
   chevron.className = "activity-chevron";
   chevron.setAttribute("aria-hidden", "true");
   chevron.innerHTML = icons.chevronDown;
-  head.append(title, time, chevron);
+  head.append(loader, doneDot, title, time, chevron);
   const list = document.createElement("ol");
   list.className = "activity-steps";
   root.append(head, list);

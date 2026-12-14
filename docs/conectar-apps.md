@@ -14,7 +14,7 @@ que puedas leerlo antes: `curl -fsSL https://TU-GATEWAY/install.sh | less`.
 ## Qué clientes funcionan
 
 El gateway solo habla **OpenAI Chat Completions** (`/v1/chat/completions`). Contexto del modelo: 16 384 tokens
-(`VLLM_MAX_MODEL_LEN`); salida máxima: la que anuncia `GET /v1/models` en `max_output_tokens` (2048 por defecto).
+(`VLLM_MAX_MODEL_LEN`); salida máxima: la que anuncia `GET /v1/models` en `max_output_tokens` (hasta 16,384 según el modelo).
 
 | App | Cómo se conecta | Estado |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ El gateway solo habla **OpenAI Chat Completions** (`/v1/chat/completions`). Cont
 | opencode 1.19 | `~/.config/opencode/opencode.json` con `@ai-sdk/openai-compatible`; la llave va en `~/.config/refillmx/api-key` (`{file:…}`) | **Probado de verdad.** Kubo y el instalador lo escriben. |
 | Continue (CLI `cn` 1.5; misma `config.yaml` que la extensión) | `~/.continue/config.yaml` + `${{ secrets.REFILLMX_API_KEY }}` en `~/.continue/.env` | **Probado de verdad** con `cn`. La extensión de VS Code/JetBrains solo por documentación. Si ya tienes `config.yaml`, Kubo no lo reescribe y te da el modelo para pegar. |
 | Zed | `language_models.openai_compatible.refillmx` en settings.json; llave en la UI o `REFILLMX_API_KEY` | Solo documentación. |
-| Cline | API Provider «OpenAI Compatible» en su panel | Solo documentación. Pon Max Output Tokens ≤ 2048. |
+| Cline | API Provider «OpenAI Compatible» en su panel | Solo documentación. Pon Max Output Tokens ≤ el tope del catálogo. |
 | Cursor | «Override OpenAI Base URL» + OpenAI API Key | Solo documentación. El override es global para modelos OpenAI. |
 | Codex CLI | Solo `wire_api = "responses"` | No funciona todavía (fase 3). |
 | Claude Code | `/v1/messages` (Anthropic) | Funciona en local con `clabe402 seguir --claude` (6 herramientas, ventana 16k). Guía: [plan-claude-code.md](plan-claude-code.md). |

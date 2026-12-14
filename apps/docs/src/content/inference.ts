@@ -23,7 +23,7 @@ const publicChatModelsJson = `{
       "available": true,
       "default": true,
       "tier": "on_demand",
-      "max_output_tokens": 2048
+      "max_output_tokens": 16384
     }
   ]
 }`;
@@ -44,7 +44,7 @@ const modelsGeneralJson = `{
         "input": "4.744800",
         "output": "14.234400"
       },
-      "max_output_tokens": 2048,
+      "max_output_tokens": 16384,
       "default": true,
       "interfaces": [
         "chat_completions",
@@ -347,7 +347,7 @@ ${table(
   [
     ["<code>model</code>", "string (1–120)", "Obligatorio. Debe existir en <a href=\"#/modelos\"><code>GET /v1/models</code></a>; si no existe, responde <code>404 model_not_found</code>."],
     ["<code>messages</code>", "array (1–512)", "Roles admitidos: <code>system</code>, <code>developer</code>, <code>user</code>, <code>assistant</code> y <code>tool</code>."],
-    ["<code>max_tokens</code> o <code>max_completion_tokens</code>", "integer", "Opcional. Envía <strong>solo uno</strong> (enviar ambos devuelve <code>400</code>). Debe ser <code>1</code> hasta <code>max_output_tokens</code> del modelo (tope 4096). Por defecto aplica hasta 1024."],
+    ["<code>max_tokens</code> o <code>max_completion_tokens</code>", "integer", "Opcional. Envía <strong>solo uno</strong> (enviar ambos devuelve <code>400</code>). Debe ser <code>1</code> hasta <code>max_output_tokens</code> del modelo (tope general de 16,384). Por defecto aplica hasta 4,096."],
     ["<code>stream</code>", "boolean", "Opcional. Con <code>true</code> devuelve SSE terminado en <code>data: [DONE]</code>. El proxy registra el consumo real al cerrar el stream."],
     ["<code>stream_options</code>", "<code>{ include_usage?: boolean }</code>", "Opcional. Solicita el frame final con <code>usage</code> en streaming."],
     ["<code>tools</code> / <code>tool_choice</code> / <code>parallel_tool_calls</code>", "array (≤128) / enum / boolean", "Llamadas a funciones compatibles con OpenAI."],
@@ -398,7 +398,7 @@ ${table(
     ["<code>model</code>", "string", "Obligatorio. Debe existir en <code>GET /v1/models</code> (si no, <code>404 model_not_found</code>)."],
     ["<code>input</code>", "string | array (≤4096 ítems)", "Obligatorio (salvo que envíes <code>instructions</code>). Acepta texto, mensajes, <code>function_call</code> y <code>function_call_output</code>. Ítems <code>reasoning</code> se omiten y llamadas sin pareja se limpian."],
     ["<code>instructions</code>", "string", "Opcional. Se inyecta como mensaje de sistema."],
-    ["<code>max_output_tokens</code>", "integer", "Opcional. De <code>1</code> hasta el tope del modelo (máximo 4096)."],
+    ["<code>max_output_tokens</code>", "integer", "Opcional. De <code>1</code> hasta el tope del modelo (máximo 16,384). Si se omite, aplica hasta 4,096."],
     ["<code>tools</code> / <code>tool_choice</code>", "array (≤128) / string", "Soporta herramientas <code>function</code> y mapea <code>{ \"type\": \"web_search\" }</code> a búsqueda web del servidor cuando está habilitada."],
     ["<code>stream</code>", "boolean", "Con <code>true</code> emite SSE con <code>sequence_number</code>: <code>response.created</code>, <code>response.in_progress</code>, <code>response.output_item.added</code>, <code>response.content_part.added</code>, <code>response.output_text.delta</code>, <code>response.output_text.done</code>, <code>response.function_call_arguments.delta/done</code>, <code>response.output_item.done</code> y <code>response.completed</code> (o <code>response.failed</code>)."],
     ["Campos ignorados de Codex", "<code>store</code>, <code>previous_response_id</code>, <code>include</code>, <code>reasoning</code>, <code>metadata</code>", "Aceptados sin error (esquema tolerante) y no persistidos en el servidor."],

@@ -1,0 +1,89 @@
+--- a/apps/api/src/ports/services.ts
++++ b/apps/api/src/ports/services.ts
+@@ -122,7 +122,7 @@
+ }
+ 
+ export type VoucherRedeemResult =
+-  | { ok: true; api_key: string; handle: string; balance: bigint; expires_at: Date | null; account: string; trial: boolean }
++  | { ok: true; api_key: string; handle: string; balance: bigint; expires_at: Date | null; account: string; trial: boolean; priority: boolean }
+   | { ok: false; reason: "not_found" | "expired" | "exhausted" | "already_redeemed" | "ip_limit" | "pending_payment" | "paused" | "budget" | "device_used" | "slot_taken" };
+ 
+ /**
+--- a/apps/api/src/adapters/postgres.ts
++++ b/apps/api/src/adapters/postgres.ts
+@@ -872,7 +872,7 @@
+       await tx.execute(sql`UPDATE vouchers SET redemptions = redemptions + 1 WHERE code_hash = ${codeHash}`);
+       await tx.execute(sql`INSERT INTO voucher_redemptions (code_hash, account_id, ip_hash)
+         VALUES (${codeHash}, ${id}, ${ipHash})`);
+-      return { ok: true, api_key: key, handle, balance: amount, expires_at: expiresAt, account: id, trial };
++      return { ok: true, api_key: key, handle, balance: amount, expires_at: expiresAt, account: id, trial, priority: policy.priorityCampaigns.includes(voucher.campaign) };
+     });
+   }
+ 
+--- a/apps/api/src/http/app.ts
++++ b/apps/api/src/http/app.ts
+@@ -212,6 +212,8 @@
+   // The chat's model list, public so a visitor can read it before getting access. Built from this gateway's own
+   // catalog only: it never asks an upstream (/health, /v1/models), so opening the chat starts no GPU.
+   const chatModelList = chatCatalog(models, chatModels, maxOutputTokens);
++  // Keep priority vouchers on Mini while the public demo offers only Gemma.
++  const miniOnly = chatModels.visible.length === 1 && chatModels.visible[0] === "gemma-4-26b";
+   app.get("/v1/public/chat-models", (c) => {
+     c.header("Cache-Control", "public, max-age=60");
+     return c.json(chatModelList);
+@@ -284,9 +286,10 @@
+       });
+     }
+     if (outcome.trial) markDevice(c, outcome.account);
+-    // A credited balance enables chat right away: wake the GPU like a confirmed payment,
+-    // unless this is a free trial voucher under a no-wake trial policy (it runs only on a warm GPU).
+-    if (!outcome.trial || trial.wakesGpu) triggerWarmup("payment");
++    // Combined warmup starts EC2 too. Mini starts on demand or runs at min=1.
++    if ((!outcome.trial || trial.wakesGpu) && !(miniOnly && outcome.priority)) {
++      triggerWarmup("payment");
++    }
+     return c.json({
+       api_key: outcome.api_key, handle: outcome.handle, balance_mxn: money(outcome.balance),
+       expires_at: outcome.expires_at?.toISOString() ?? null,
+@@ -513,6 +516,9 @@
+   authenticated.post("/warmup", async (c) => {
+     const account = c.get("account");
+     if (!await store.rate("warmup:ip:" + clientIp(c), 10, 60) || !await store.rate("warmup:" + account, 10, 60)) return limit();
++    if (miniOnly && await isPriority(account)) {
++      return apiError(403, "mini_only", "Usa Gemma en el chat. El acceso de jurado no enciende EC2.");
++    }
+     const primary = models[0]!;
+     // No GPU to wake (a hosted upstream): it's always on, so clients waiting for "ready" don't wait for nothing.
+     if (!warmup) return c.json({ status: "ready", model: primary.public.id, checked_at: new Date().toISOString() }, 202);
+@@ -600,6 +606,9 @@
+   // auto_saver may move the default model's long prompts to a dedicated secondary, never to a managed provider (Bedrock).
+   const routableSecondary = secondaryModel?.runtime?.hosting === "managed" ? undefined : secondaryModel;
+   async function prepareInference(c: Context, account: string, request: Pick<ChatRequest, "model" | "messages"> & Partial<ChatRequest>) {
++    if (miniOnly && request.model !== chatModels.visible[0] && await isPriority(account)) {
++      return { error: apiError(403, "mini_only", "El acceso de jurado incluye gemma-4-26b.") };
++    }
+     const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
+     if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
+     // A model the chat shows answers itself or fails honestly: no routing mode and no long-context handoff.
+--- a/apps/api/tests/judge-lane.test.ts
++++ b/apps/api/tests/judge-lane.test.ts
+@@ -198,3 +198,19 @@
+   assert.equal((await ask(f, judge, bedrock.id)).status, 200);
+   assert.equal(f.state.upstreamModels.at(-1), bedrock.upstream);
+ });
++
++test("Mini-only demo: priority redemption, warmup and API keep EC2 asleep", integration, async (t) => {
++  const mini = { id: "gemma-4-26b", upstream: "nvidia/Gemma-4-26B-A4B-NVFP4",
++    runtime: { hosting: "dedicated" as const, provider: "Google Cloud Run", gpu: "RTX PRO 6000" } };
++  const f = await fixture(false, undefined, undefined, {
++    priorityCampaigns: ["jurado"], extraModels: [mini], chatModels: { visible: [mini.id] },
++  });
++  t.after(f.close);
++  f.store.promo = { ...f.store.promo, priorityCampaigns: ["jurado"] };
++  const headers = await judgeKey(f);
++  assert.equal((await fetch(f.url + "/v1/warmup", { method: "POST", headers })).status, 403);
++  assert.equal((await ask(f, headers)).status, 403);
++  assert.equal((await ask(f, headers, mini.id)).status, 200);
++  assert.deepEqual(f.state.upstreamModels, [mini.upstream]);
++  assert.equal(f.state.modelProbes, 0);
++});

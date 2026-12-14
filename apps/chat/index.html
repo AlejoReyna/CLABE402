@@ -7,13 +7,13 @@
   <meta http-equiv="Content-Security-Policy"
     content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data: blob:; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https:; base-uri 'none'; form-action 'none'">
   <meta name="color-scheme" content="dark">
-  <meta name="theme-color" content="#0a0a0b">
+  <meta name="theme-color" content="#09090b">
   <meta name="description" content="Pregúntale a la IA y paga en pesos con CoDi, solo lo que usas.">
   <title>CLABE402 · Chat</title>
   <link rel="icon" type="image/png" href="/logo.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/src/chat.css">
 </head>
 <body>
@@ -65,32 +65,18 @@
 
       <section id="conversation" class="conversation" aria-live="polite">
         <div id="home" class="home">
-          <div class="home-icon"><img class="home-logo" src="/logo.png" alt="Águila de CLABE402" width="20" height="20"></div>
-          <h1 id="greeting">¿En qué te ayudo?</h1>
-          <p id="home-sub" class="home-sub">Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.</p>
-          <p id="home-round" class="home-round" hidden>Los accesos de esta ronda ya fueron redimidos. Puedes seguir explorando Clabe402.</p>
-          <div class="shortcuts" role="group" aria-label="Tareas frecuentes">
-            <button type="button" class="prompt-card md-ripple" data-task="contract">
-              <span class="prompt-icon" data-icon="fileText"></span>
-              <span class="prompt-text"><strong>Revisar contrato de renta</strong><small>Detecta cláusulas abusivas antes de firmar</small></span>
-              <span class="price-badge font-digits">~$0.08 MXN</span>
-            </button>
-            <button type="button" class="prompt-card md-ripple" data-task="email">
-              <span class="prompt-icon" data-icon="mail"></span>
-              <span class="prompt-text"><strong>Correo formal o aclaración</strong><small>Factura CFDI, proveedor o seguimiento</small></span>
-              <span class="price-badge font-digits">~$0.02 MXN</span>
-            </button>
-            <button type="button" class="prompt-card md-ripple" data-task="webhook">
-              <span class="prompt-icon" data-icon="code"></span>
-              <span class="prompt-text"><strong>Validar webhook HMAC</strong><small>Código listo para producción + cURL API</small></span>
-              <span class="price-badge font-digits">~$0.04 MXN</span>
-            </button>
-            <button type="button" class="prompt-card md-ripple" data-task="study">
-              <span class="prompt-icon" data-icon="book"></span>
-              <span class="prompt-text"><strong>Resumir apuntes de examen</strong><small>Síntesis directa en puntos clave</small></span>
-              <span class="price-badge font-digits">~$0.05 MXN</span>
-            </button>
+          <div class="home-dot-halo">
+            <canvas id="welcome-dots" width="272" height="224" aria-hidden="true"></canvas>
           </div>
+          <div class="emblem-caption font-digits">
+            <span id="emblem-label">Escribir código</span>
+            <span id="emblem-index" class="emblem-index">01/15</span>
+          </div>
+          <div class="greeting-stage" id="greeting-stage" title="Haz clic para volver a formar el título">
+            <h1 id="greeting">¿En qué trabajamos hoy?</h1>
+            <canvas id="greeting-canvas" aria-hidden="true"></canvas>
+          </div>
+          <p id="home-round" class="home-round" hidden>Los accesos de esta ronda ya fueron redimidos. Puedes seguir explorando Clabe402.</p>
         </div>
         <ol id="messages" class="messages"></ol>
       </section>
@@ -106,12 +92,12 @@
             <button id="send" class="btn-platinum send-btn md-ripple-dark" type="submit" aria-label="Enviar"><span data-icon="send"></span><span class="send-label">Enviar</span></button>
           </div>
           <div class="composer-subbar">
-            <button id="web-toggle" class="icon-btn composer-web md-ripple" type="button" aria-pressed="true" aria-label="Buscar en la web" title="Buscar en la web"><span data-icon="globe"></span></button>
+            <button id="web-toggle" class="icon-btn composer-web md-ripple" type="button" aria-pressed="true" aria-label="Buscar en la web" title="Buscar en la web"><span data-icon="globe"></span><span>Web</span></button>
             <div class="depths" role="group" aria-label="Profundidad de respuesta">
               <span id="depth-pill" class="md-sliding-pill" aria-hidden="true"></span>
-              <button type="button" class="md-ripple" data-depth="320" aria-pressed="false">Rápido <span class="font-digits">~$0.01</span></button>
-              <button type="button" class="md-ripple" data-depth="1024" aria-pressed="true">Normal <span class="font-digits">~$0.04</span></button>
-              <button type="button" class="md-ripple" data-depth="2048" aria-pressed="false">A fondo <span class="font-digits">~$0.12</span></button>
+              <button type="button" class="md-ripple" data-depth="320" aria-pressed="false">Rápido</button>
+              <button type="button" class="md-ripple" data-depth="4096" aria-pressed="true">Normal</button>
+              <button type="button" class="md-ripple" data-depth="16384" aria-pressed="false">A fondo</button>
             </div>
             <span id="estimate" class="estimate font-digits" aria-live="polite"></span>
             <span id="context-meter" class="context-meter font-digits" hidden></span>
