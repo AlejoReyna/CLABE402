@@ -3,6 +3,8 @@ dist/
 target/
 .env
 .env.*
+!.env.example
+!**/.env.example
 /kimi_api_key.rtf
 .DS_Store
 test-results/
