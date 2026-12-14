@@ -2,6 +2,7 @@ import "./acceso.css";
 import QRCode from "qrcode";
 import { mountAppsView } from "./apps-view";
 import { startLogoDots } from "./logo-dots";
+import { mountPricing } from "./pricing";
 
 /**
  * Acceso anticipado (portada /). Tres caminos reales al gateway:
@@ -458,3 +459,5 @@ void refreshStatus().then(() => {
   if (!status?.account?.method && charge?.status === "PENDING" && charge.method !== "link") waitStep(charge);
 });
 setInterval(() => { if (status?.account?.method) renderRedeemed(); }, 60_000);
+
+void mountPricing(document.getElementById("recarga"));

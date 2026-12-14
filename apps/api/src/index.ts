@@ -191,6 +191,10 @@ const app = createApp({
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
   adminApiKey: settings.ADMIN_API_KEY, adminOtpEmail: settings.ADMIN_2FA_EMAIL, adminOtpNotifier, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
+  pricing: {
+    fx: settings.fx, markup: settings.markup, webToolPriceUsdMicros: settings.webToolPriceUsdMicros,
+    gpu: { instance: settings.GPU_INSTANCE_TYPE, region: settings.GPU_AWS_REGION ?? "us-east-2", usdPerHour: settings.GPU_USD_PER_HOUR },
+  },
   chatModels: { visible: settings.CHAT_VISIBLE_MODELS, ...(settings.CHAT_DEFAULT_MODEL ? { default: settings.CHAT_DEFAULT_MODEL } : {}) },
   trial: {
     maxInflight: settings.TRIAL_MAX_INFLIGHT, ratePerMinute: settings.TRIAL_RATE_PER_MINUTE,

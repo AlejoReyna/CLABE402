@@ -154,6 +154,9 @@ const schema = z.object({
   GPU_INSTANCE_ID: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().regex(/^i-[0-9a-f]{8,17}$/).optional()),
   GPU_AWS_REGION: optionalString,
+  // Public cost basis for /v1/public/pricing (EC2 on-demand Linux price of the GPU instance, USD per hour).
+  GPU_INSTANCE_TYPE: z.string().default("g6e.xlarge"),
+  GPU_USD_PER_HOUR: z.string().regex(/^\d+(\.\d{1,6})?$/).default("1.861"),
   GPU_AWS_ACCESS_KEY_ID: optionalString,
   GPU_AWS_SECRET_ACCESS_KEY: optionalString,
 });

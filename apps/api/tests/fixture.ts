@@ -142,7 +142,8 @@ export async function fixture(
   const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
     warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined, minChatReserveMxn: "0.100000",
-    terminalOrigins: ["https://terminal.example"], ...appOptionsWithOtp });
+    terminalOrigins: ["https://terminal.example"],
+    pricing: { fx: 19_770_000n, markup: 1_200_000n, webToolPriceUsdMicros: 8_000n }, ...appOptionsWithOtp });
   app.get("/assets/*", serveStatic({ root: ui }));
   app.get("/kubo.svg", serveStatic({ root: ui }));
   app.get("/logo.png", serveStatic({ root: ui }));

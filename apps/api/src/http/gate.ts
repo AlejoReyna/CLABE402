@@ -10,7 +10,7 @@ const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/
   "/v1/device/authorize", "/v1/device/token", "/v1/device/cancel",
   // Read-only settings the public pages render with (npx commands, the chat's model list). They come from this
   // gateway's configuration and catalog: no account, no balance, and no upstream or GPU is asked.
-  "/v1/public/config", "/v1/public/chat-models"]);
+  "/v1/public/config", "/v1/public/chat-models", "/v1/public/pricing"]);
 const CACHE_MS = 30_000;
 // The chat page and its files are public too: a visitor explores it in "modo exploración". It holds no key; sending
 // a message, topping up or reading an account still needs a valid key on /v1/*.
