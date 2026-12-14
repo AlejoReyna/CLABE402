@@ -12,7 +12,8 @@ import type { ChatMessage, ContentPart, GpuStatus, Model } from "./api";
 import { icons } from "./icons";
 import type { IconName } from "./icons";
 import { gpuCard, paymentCard } from "./payment";
-import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, replayReveal, runLogoScramble, tweenNumber } from "./motion";
+import { initRipple, positionSlidingPill, prefersReducedMotion, replayEnter, runLogoScramble, tweenNumber } from "./motion";
+import { initGreetingParticles, initWelcomeDots } from "./task-dots";
 import { renderReply, renderSources } from "./render";
 import { LiveActivity, renderActivity, splitThinking } from "./activity";
 import type { Activity } from "./activity";
@@ -32,13 +33,6 @@ const EMAIL_STORE = "rfl.email";
 const DRAFT_STORE = "rfl.chat.draft";
 /* Fallback display rates (MXN per 1M tokens) until the chat's catalog answers. */
 const FALLBACK = { id: "", input: 9.4896, output: 28.4688 };
-
-const TASKS: Record<string, string> = {
-  contract: "Revisa este contrato de renta y dime las cláusulas abusivas o riesgosas antes de firmar:\n\n[pega tu contrato aquí]",
-  email: "Ayúdame a redactar un correo formal y claro para dar seguimiento a una factura CFDI con un proveedor.",
-  webhook: "Dame la función en Python para validar la firma HMAC-SHA256 de un webhook de Pey sobre el raw body, lista para producción, con un ejemplo cURL.",
-  study: "Resume estos apuntes de examen en puntos clave, directo y sin relleno:\n\n[pega tus apuntes aquí]",
-};
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $("app");
@@ -74,7 +68,8 @@ let catalog: Model[] = [];
 let allowCent = false;
 let gift: GiftCheckoutController | undefined;
 let pendingPayment: { stop(): void } | undefined;
-let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
+const savedDepth = Number(localStorage.getItem(DEPTH_STORE));
+let depth = savedDepth === 1024 ? 4096 : savedDepth === 2048 ? 16384 : savedDepth || 4096;
 /** "Buscar en la web" toggle (T7): on = web tools (loop) or clabe402_web (prefetch). */
 let webOn = localStorage.getItem(WEB_STORE) !== "0";
 /** Model picked in the header selector, by id ("1" = the always-on model, from older versions of the chat). */
@@ -89,7 +84,7 @@ let access: AccessState = "EXPLORATION";
 let roundOver = false;
 /** The home page offers `npx clabe402` (CLI_NPX_ENABLED). */
 let cliNpx = false;
-/** EMAIL_LOGIN_ENABLED on the gateway: the access modal offers "Entra con tu correo" (email -> code -> account). */
+/** EMAIL_LOGIN_ENABLED on the gateway: offers "Entra con tu correo" (email -> 6-digit code -> account). */
 let emailLogin = false;
 /* Ordinary CoDi top-ups follow the account's real access: only a valid key with can_topup gets the buttons, and
  * the gateway refuses the charge anyway for anyone else. Gifting (the old golden ticket) stays off. */
@@ -394,21 +389,25 @@ function openThread(id: string) {
 }
 
 /* ─── Conversation ────────────────────────────────────────────────────────── */
-/** Welcome stagger (revealUp): hero 0ms, subtitle 60ms, then cards 90/150/210/270ms.
- * Plays once per home visit; newThread() re-arms it (the boot render repeats). */
+const welcomeDots = initWelcomeDots(
+  document.getElementById("welcome-dots") as HTMLCanvasElement | null,
+  document.getElementById("emblem-label"),
+  document.getElementById("emblem-index"),
+  home,
+);
+void welcomeDots;
+const greetingParticles = initGreetingParticles(
+  document.getElementById("greeting-stage"),
+  document.getElementById("greeting"),
+  document.getElementById("greeting-canvas") as HTMLCanvasElement | null,
+);
+
+/** Replays the particle-assembled greeting once per home visit; newThread() re-arms it. */
 let homeEntered = false;
 function playHomeEnter() {
   if (home.hidden || homeEntered) return;
   homeEntered = true;
-  const icon = home.querySelector<HTMLElement>(".home-icon");
-  const title = home.querySelector<HTMLElement>("h1");
-  const sub = home.querySelector<HTMLElement>(".home-sub");
-  if (icon) replayReveal(icon, 0);
-  if (title) replayReveal(title, 0);
-  if (sub) replayReveal(sub, 60);
-  home.querySelectorAll<HTMLElement>(".prompt-card").forEach((card, index) => {
-    replayReveal(card, 90 + index * 60);
-  });
+  requestAnimationFrame(() => greetingParticles.replay());
 }
 
 function renderConversation(opts: { staggerMessages?: boolean } = {}) {
@@ -1145,6 +1144,31 @@ function paintStaticGpuPill() {
   if (!gpuPanel.hidden) renderGpuPanel();
 }
 
+const GPU_DOT_COUNT = 16;
+
+function buildGpuDotBar(filled: number, tone: "ready" | "wait" | "fail" = "ready") {
+  const bar = document.createElement("div");
+  bar.className = "gpu-dot-bar";
+  bar.dataset.tone = tone;
+  bar.setAttribute("aria-hidden", "true");
+  const clamped = Math.max(0, Math.min(GPU_DOT_COUNT, Math.round(filled)));
+  for (let i = 0; i < GPU_DOT_COUNT; i++) {
+    const dot = document.createElement("span");
+    if (i < clamped) dot.className = "on";
+    bar.append(dot);
+  }
+  return bar;
+}
+
+function updateGpuDotBar(bar: HTMLElement | null, filled: number) {
+  if (!bar) return;
+  const clamped = Math.max(0, Math.min(GPU_DOT_COUNT, Math.round(filled)));
+  const dots = bar.children;
+  for (let i = 0; i < dots.length; i++) {
+    dots[i]!.classList.toggle("on", i < clamped);
+  }
+}
+
 function paintGpuPill() {
   if (!onOwnGpu() || !isAuthorized(access)) return paintStaticGpuPill();
   const state = gpu?.status.state ?? "unknown";
@@ -1153,14 +1177,14 @@ function paintGpuPill() {
   gpuPill.title = "GPU " + gpuWords(state) + " · toca para ver el detalle";
   $("model-dot").dataset.gpu = displayModel().tier === "pro" ? "ready" : displayModel().tier === "extra" ? "unknown" : state;
   if (gpuPanel.hidden) return;
-  // Same state: only the clock and the bar move, so a focused button in the panel keeps its focus.
+  // Same state: only the clock and the dot-bar move, so a focused button in the panel keeps its focus.
   if (gpuPanel.dataset.state !== state) return renderGpuPanel();
   const elapsed = gpuElapsed();
   const time = gpuPanel.querySelector(".gpu-panel-time");
   if (time && elapsed !== undefined && gpu) {
     time.textContent = "Lleva " + mmss(elapsed) + " · lo normal es ~" + mmss(gpu.status.normal_seconds);
-    gpuPanel.querySelector<HTMLElement>(".gpu-bar span")!.style.width =
-      Math.round(Math.min(0.96, Math.max(0.04, elapsed / gpu.status.normal_seconds)) * 100) + "%";
+    const ratio = Math.min(0.96, Math.max(0.06, elapsed / gpu.status.normal_seconds));
+    updateGpuDotBar(gpuPanel.querySelector<HTMLElement>(".gpu-dot-bar"), ratio * GPU_DOT_COUNT);
   }
   const title = gpuPanel.querySelector(".gpu-panel-title");
   if (title) title.textContent = "GPU propia (Qwen3.6 en AWS): " + gpuWords(state);
@@ -1198,7 +1222,8 @@ function renderStaticGpuPanel() {
       : m.tier === "pro"
         ? "Corre en un servicio administrado que siempre está listo."
         : "Corre en la GPU propia de Clabe402 en AWS. Su estado en vivo aparece cuando tu acceso está activo.";
-  gpuPanel.replaceChildren(title, note);
+  const dots = buildGpuDotBar(!m.available ? 4 : m.tier === "pro" ? 16 : 6, !m.available ? "fail" : m.tier === "pro" ? "ready" : "wait");
+  gpuPanel.replaceChildren(title, dots, note);
 }
 
 function renderGpuPanel() {
@@ -1228,12 +1253,12 @@ function renderGpuPanel() {
     const time = document.createElement("p");
     time.className = "gpu-panel-time font-digits";
     time.textContent = "Lleva " + mmss(elapsed) + " · lo normal es ~" + mmss(status.normal_seconds);
-    const bar = document.createElement("div");
-    bar.className = "gpu-bar";
-    const fill = document.createElement("span");
-    fill.style.width = Math.round(Math.min(0.96, Math.max(0.04, elapsed / status.normal_seconds)) * 100) + "%";
-    bar.append(fill);
-    nodes.push(time, bar);
+    const ratio = Math.min(0.96, Math.max(0.06, elapsed / status.normal_seconds));
+    nodes.push(time, buildGpuDotBar(ratio * GPU_DOT_COUNT, "wait"));
+  } else {
+    const filled = state === "ready" ? 16 : state === "stuck" ? 4 : 0;
+    const tone = state === "ready" ? "ready" : state === "stuck" ? "fail" : "wait";
+    nodes.push(buildGpuDotBar(filled, tone));
   }
   const note = document.createElement("p");
   note.className = "gpu-panel-note";
@@ -1348,19 +1373,7 @@ function voucherBlocked() {
   return null;
 }
 
-/* ─── Composer: task cards, depth selector & live estimate ────────────────── */
-for (const button of document.querySelectorAll<HTMLButtonElement>("[data-task]")) {
-  button.addEventListener("click", () => {
-    const text = TASKS[button.dataset.task!] ?? "";
-    if (canSend(access) && displayModel().available) return void submit(text);
-    // Exploring: the example goes into the composer as a draft, ready for when the access is active.
-    input.value = text;
-    saveDraft();
-    autosize();
-    updateEstimate();
-    blockedSend();
-  });
-}
+/* ─── Composer: depth selector & live estimate ────────────────────────────── */
 
 /* ─── Image attachments: pick, paste or drop; downscaled to ≤1024px JPEG ──── */
 function renderAttachments() {
@@ -1513,7 +1526,7 @@ function paintDepths() {
 }
 for (const b of depthButtons) {
   b.addEventListener("click", () => {
-    depth = Number(b.dataset.depth) || 1024;
+    depth = Number(b.dataset.depth) || 4096;
     localStorage.setItem(DEPTH_STORE, String(depth));
     paintDepths();
     updateEstimate();
@@ -1548,7 +1561,7 @@ $("web-toggle").addEventListener("click", () => {
   updateWebToggle();
 });
 
-/** "Contexto: N%" against the model's context_length, only when it exposes one (T11). */
+/** Discrete 5-dot context meter + percentage against the model's context_length (T11). */
 function updateContextMeter(m: Model) {
   const meter = $("context-meter");
   if (!m.contextLength) {
@@ -1560,8 +1573,20 @@ function updateContextMeter(m: Model) {
   const base = last?.inTokens ?? (last ? 0 : Math.ceil((SYSTEM_PROMPT.length + input.value.length) / 4));
   const tokens = estimateContextTokens(base, last ? input.value : "", pendingImages.length);
   const pct = Math.min(999, Math.round((tokens / m.contextLength) * 100));
+  const filledCount = pct <= 0 ? 0 : Math.max(1, Math.min(5, Math.round((pct / 100) * 5)));
+  const dots = document.createElement("span");
+  dots.className = "meter-dots";
+  dots.setAttribute("aria-hidden", "true");
+  for (let i = 0; i < 5; i++) {
+    const dot = document.createElement("span");
+    if (i < filledCount) dot.className = "filled";
+    dots.append(dot);
+  }
+  const pctEl = document.createElement("span");
+  pctEl.textContent = pct + "%";
   meter.hidden = false;
-  meter.textContent = "Contexto: " + pct + "%";
+  meter.title = "Uso de ventana de contexto: " + pct + "%";
+  meter.replaceChildren(dots, pctEl);
   meter.dataset.warn = String(pct >= 80);
 }
 
@@ -1667,15 +1692,14 @@ function applyAccess() {
   if (isOpen("wallet") || pinned("wallet")) renderWalletMain();
 }
 
-/** Home copy: a visitor gets a short "explore" intro instead of the greeting. */
+/** Home copy: a visitor gets "Explora Clabe402"; active users get "¿En qué trabajamos hoy?". */
 function renderHome() {
   const exploring = !isAuthorized(access);
-  const hour = new Date().getHours();
-  $("greeting").textContent = exploring ? "Explora Clabe402"
-    : (hour < 12 ? "Buenos días" : hour < 19 ? "Buenas tardes" : "Buenas noches") + ". ¿En qué te ayudo?";
-  $("home-sub").textContent = exploring
-    ? "Conoce el chat y sus herramientas. Activa tu acceso anticipado para comenzar a conversar."
-    : "Pregunta lo que quieras. Pagas solo los tokens que consumes, centavo por centavo, sin suscripción.";
+  const greetingEl = $("greeting");
+  const nextText = exploring ? "Explora Clabe402" : "¿En qué trabajamos hoy?";
+  const changed = greetingEl.textContent !== nextText;
+  greetingEl.textContent = nextText;
+  if (changed && !home.hidden) requestAnimationFrame(() => greetingParticles.replay());
   const round = $("home-round");
   round.hidden = !(exploring && roundOver);
 }
@@ -1696,6 +1720,80 @@ function messagesLeft(balanceMxn: number) {
   const typical = model ? (2000 * model.input + 500 * model.output) / 1_000_000 : 0;
   const perMessage = avg > 0 && model?.tier === "normal" ? avg : typical;
   return perMessage > 0 ? Math.floor(balanceMxn / perMessage) : undefined;
+}
+
+/**
+ * "Entra con tu correo": email -> 6-digit code -> this browser keeps the account's key. A new account starts at
+ * $0.00 (it tops up with CoDi like any other); the key only opens the platform, never the admin panel.
+ */
+function emailActivationForm(prefix = "access") {
+  const emailId = prefix + "-email";
+  const codeId = prefix + "-email-code";
+  const formEl = document.createElement("form");
+  formEl.className = "voucher-form stacked email-login";
+  formEl.noValidate = true;
+  formEl.innerHTML = `<label for="${emailId}">Entra con tu correo</label>
+    <input id="${emailId}" type="email" autocomplete="email" maxlength="254" placeholder="tu@correo.com" spellcheck="false">
+    <label for="${codeId}" hidden>Código de 6 dígitos</label>
+    <input id="${codeId}" class="font-digits" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
+      placeholder="Código de 6 dígitos" hidden>
+    <button class="btn-platinum md-ripple-dark" type="submit">Enviarme un código</button>
+    <p class="status" role="status"></p><p class="error" role="alert"></p>`;
+  const [emailField, codeField] = formEl.querySelectorAll<HTMLInputElement>("input");
+  const codeLabel = formEl.querySelectorAll<HTMLLabelElement>("label")[1]!;
+  const button = formEl.querySelector("button")!;
+  const status = formEl.querySelector<HTMLElement>(".status")!;
+  const error = formEl.querySelector<HTMLElement>(".error")!;
+  let step: "email" | "code" = "email";
+  formEl.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (button.disabled) return;
+    error.textContent = "";
+    const email = emailField!.value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      error.textContent = "Escribe un correo válido.";
+      return emailField!.focus();
+    }
+    button.disabled = true;
+    try {
+      if (step === "email") {
+        const sent = await requestEmailCode(email);
+        step = "code";
+        emailField!.readOnly = true;
+        codeField!.hidden = false;
+        codeLabel.hidden = false;
+        button.textContent = "Entrar";
+        status.textContent = "Te mandamos un código a " + sent.email_masked + ". Vence en " + sent.expires_in_minutes + " minutos.";
+        codeField!.focus();
+        return;
+      }
+      const code = codeField!.value.trim();
+      if (!/^\d{6}$/.test(code)) {
+        error.textContent = "Escribe el código de 6 dígitos que llegó a tu correo.";
+        return codeField!.focus();
+      }
+      redeeming = true;
+      applyAccess();
+      const result = await verifyEmailCode(email, code);
+      await refreshAccess();
+      if (isAuthorized(access)) {
+        await refreshWallet();
+        void pollGpu();
+      }
+      closeModal();
+      toast(Number(result.balance_mxn) > 0
+        ? "Entraste con tu correo. Tienes " + peso(result.balance_mxn) + " MXN disponibles."
+        : "Entraste con tu correo. Tu saldo es $0.00: recarga con CoDi para empezar a conversar.");
+      input.focus({ preventScroll: true });
+    } catch (err) {
+      error.textContent = err instanceof Error ? err.message : "No pudimos completar la entrada.";
+    } finally {
+      redeeming = false;
+      applyAccess();
+      button.disabled = false;
+    }
+  });
+  return formEl;
 }
 
 /** A voucher form that activates the chat in place (wallet, activation modal, voucher modal). */
@@ -1742,74 +1840,6 @@ function voucherActivationForm(id: string, code = "") {
     } finally {
       button.disabled = false;
       button.textContent = "Canjear voucher";
-    }
-  });
-  return formEl;
-}
-
-/**
- * "Entra con tu correo": email -> 6-digit code -> this browser keeps the account's key. A new account starts at
- * $0.00 (it tops up with CoDi like any other); the key only opens the platform, never the admin panel.
- */
-function emailActivationForm() {
-  const formEl = document.createElement("form");
-  formEl.className = "voucher-form stacked email-login";
-  formEl.noValidate = true;
-  formEl.innerHTML = `<label for="access-email">Entra con tu correo</label>
-    <input id="access-email" type="email" autocomplete="email" maxlength="254" placeholder="tu@correo.com" spellcheck="false">
-    <label for="access-email-code" hidden>Código de 6 dígitos</label>
-    <input id="access-email-code" class="font-digits" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
-      placeholder="Código de 6 dígitos" hidden>
-    <button class="btn-platinum md-ripple-dark" type="submit">Enviarme un código</button>
-    <p class="status" role="status"></p><p class="error" role="alert"></p>`;
-  const [emailField, codeField] = formEl.querySelectorAll<HTMLInputElement>("input");
-  const codeLabel = formEl.querySelectorAll<HTMLLabelElement>("label")[1]!;
-  const button = formEl.querySelector("button")!;
-  const status = formEl.querySelector<HTMLElement>(".status")!;
-  const error = formEl.querySelector<HTMLElement>(".error")!;
-  let step: "email" | "code" = "email";
-  formEl.addEventListener("submit", async (event) => {
-    event.preventDefault();
-    if (button.disabled) return;
-    error.textContent = "";
-    const email = emailField!.value.trim();
-    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      error.textContent = "Escribe un correo válido.";
-      return emailField!.focus();
-    }
-    button.disabled = true;
-    try {
-      if (step === "email") {
-        const sent = await requestEmailCode(email);
-        step = "code";
-        emailField!.readOnly = true;
-        codeField!.hidden = false;
-        codeLabel.hidden = false;
-        button.textContent = "Entrar";
-        status.textContent = "Te mandamos un código a " + sent.email_masked + ". Vence en " + sent.expires_in_minutes + " minutos.";
-        codeField!.focus();
-        return;
-      }
-      if (!/^\d{6}$/.test(codeField!.value.trim())) {
-        error.textContent = "Escribe el código de 6 dígitos que llegó a tu correo.";
-        return codeField!.focus();
-      }
-      redeeming = true;
-      applyAccess();
-      const result = await verifyEmailCode(email, codeField!.value);
-      redeeming = false;
-      await refreshAccess();
-      if (modalView === "access") closeModal();
-      toast(Number(result.balance_mxn) > 0
-        ? "Entraste con tu correo. Tienes " + peso(result.balance_mxn) + " MXN disponibles."
-        : "Entraste con tu correo. Tu saldo es $0.00: recarga con CoDi para empezar a conversar.");
-      input.focus({ preventScroll: true });
-    } catch (err) {
-      error.textContent = err instanceof Error ? err.message : "No pudimos completar la entrada.";
-    } finally {
-      redeeming = false;
-      applyAccess();
-      button.disabled = false;
     }
   });
   return formEl;
@@ -1892,7 +1922,16 @@ function renderExplorationWallet(body: HTMLElement) {
       : "Las recargas están disponibles después de activar tu acceso.";
   hero.append(label, amount, topup, methods, note);
   body.append(hero);
-  if (access !== "ACTIVATING" || redeeming) body.append(voucherActivationForm("wallet-explore-voucher"));
+  if (access !== "ACTIVATING" || redeeming) {
+    if (emailLogin) {
+      body.append(emailActivationForm("wallet-explore"));
+      const or = document.createElement("p");
+      or.className = "muted access-or";
+      or.textContent = "o con un voucher";
+      body.append(or);
+    }
+    body.append(voucherActivationForm("wallet-explore-voucher"));
+  }
   const more = document.createElement("div");
   more.className = "wallet-explore-more";
   if (roundOver) {
@@ -2234,7 +2273,7 @@ function renderAccessView(code = "") {
     s.append(lost);
   }
   if (!pending && emailLogin && !code) {
-    s.append(emailActivationForm());
+    s.append(emailActivationForm("access"));
     const or = document.createElement("p");
     or.className = "muted access-or";
     or.textContent = "o con un voucher";
@@ -2380,7 +2419,22 @@ function mountGift() {
 }
 
 /* ─── Boot ────────────────────────────────────────────────────────────────── */
+function applyLandingEntrance() {
+  if (prefersReducedMotion()) return;
+  try {
+    const stamp = Number(sessionStorage.getItem("clabe402.fromLanding") ?? 0);
+    sessionStorage.removeItem("clabe402.fromLanding");
+    if (stamp && Date.now() - stamp < 6000) {
+      document.body.classList.add("from-landing");
+      window.setTimeout(() => document.body.classList.remove("from-landing"), 700);
+    }
+  } catch {
+    /* private mode */
+  }
+}
+
 async function boot() {
+  applyLandingEntrance();
   if (import.meta.env.VITE_MOCK === "1") (await import("./mock")).install();
   applyBreakpoints();
   renderThreadList();

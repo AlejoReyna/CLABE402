@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { Usage } from "@refillmx/shared";
 import type { ChatRequest } from "../ports/services.js";
-import { defaultMaxCompletionTokens, isAllowedImageUrl } from "./chat.js";
+import { defaultMaxCompletionTokens, isAllowedImageUrl, modelOutputLimit } from "./chat.js";
 import { webToolDefinitions } from "./web-tools.js";
 
 const inputTextPart = z.discriminatedUnion("type", [
@@ -69,7 +69,7 @@ const toolChoice = z.union([
 ]);
 
 export function createResponsesInput(maxCompletionTokens = defaultMaxCompletionTokens) {
-  const tokenLimit = z.number().int().min(1).max(Math.min(maxCompletionTokens, 4096)).nullish();
+  const tokenLimit = z.number().int().min(1).max(modelOutputLimit(undefined, maxCompletionTokens)).nullish();
   return z.object({
     model: z.string().min(1).max(120),
     input: z.union([z.string(), z.array(inputItem).max(4096)]).optional(),

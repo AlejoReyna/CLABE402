@@ -124,6 +124,7 @@ export const modelListSchema = z.object({
     owned_by: z.string(),
     label: z.string(),
     pricing_mxn_per_million: z.object({ input: moneySchema, output: moneySchema }),
+    context_length: z.number().int().positive().optional(),
     max_output_tokens: z.number().int().positive().optional(),
   })),
 });

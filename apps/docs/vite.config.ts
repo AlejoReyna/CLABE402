@@ -3,6 +3,7 @@ import { defineConfig } from "vite";
 const isPublicDocs = process.env.VITE_DOCS_PUBLIC === "1";
 
 export default defineConfig({
+  base: process.env.DOCS_BASE ?? "/",
   build: {
     target: "es2022",
     emptyOutDir: true,

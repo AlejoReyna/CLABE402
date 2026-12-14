@@ -86,7 +86,8 @@ jobs:
           UPSTREAM_MODEL_ID: ${{ vars.UPSTREAM_MODEL_ID || 'Qwen/Qwen3.6-35B-A3B-FP8' }}
           UPSTREAM_TIMEOUT_MS: ${{ vars.UPSTREAM_TIMEOUT_MS || '180000' }}
           PEY_BANK_ACCOUNT_ID: ${{ vars.PEY_BANK_ACCOUNT_ID }}
-          MAX_COMPLETION_TOKENS: ${{ vars.MAX_COMPLETION_TOKENS || '2048' }}
+          MAX_COMPLETION_TOKENS: ${{ vars.MAX_COMPLETION_TOKENS || '16384' }}
+          UPSTREAM_MODEL_MAX_CONTEXT: ${{ vars.UPSTREAM_MODEL_MAX_CONTEXT }}
           USD_TO_MXN_RATE: ${{ vars.USD_TO_MXN_RATE }}
           MARKUP_MULTIPLIER: ${{ vars.MARKUP_MULTIPLIER }}
           PUBLIC_ORIGIN: ${{ vars.PUBLIC_ORIGIN }}
@@ -163,7 +164,7 @@ jobs:
         env:
           VERSION: ${{ steps.deploy.outputs.version }}
         run: |
-          for attempt in $(seq 1 60); do
+          for ((attempt=0; attempt<60; attempt++)); do
             state=$(aws lightsail get-container-service-deployments --region "$AWS_REGION" \
               --service-name "$SERVICE" \
               --query "deployments[?version==\`$VERSION\`].state | [0]" --output text)

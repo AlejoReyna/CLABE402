@@ -83,7 +83,7 @@ test("POST /v1/messages streams text and a tool call in Anthropic SSE and bills 
   assert.deepEqual(events[8]!.data.delta, { stop_reason: "tool_use", stop_sequence: null });
   assert.deepEqual(events[8]!.data.usage, { input_tokens: 300, output_tokens: 40 });
   const upstream = f.state.upstreamBody as { max_tokens: number; tools: unknown[] };
-  assert.ok(upstream.max_tokens <= 4096);
+  assert.equal(upstream.max_tokens, 16_384);
   // Bash pasa intacta; la búsqueda nativa se mapea a las herramientas del servidor.
   assert.equal(upstream.tools.length, 3);
   const snapshot = await user.snapshot();

@@ -324,7 +324,7 @@ test("POST /v1/responses returns OpenAI-formatted errors for 401, 400, and 429",
   const overCap = await fetch(f.url + "/v1/responses", {
     method: "POST",
     headers: { ...user.headers, "Content-Type": "application/json" },
-    body: JSON.stringify({ model: "qwen3.6-35b-a3b", input: "Hola", max_output_tokens: 9999 }),
+    body: JSON.stringify({ model: "qwen3.6-35b-a3b", input: "Hola", max_output_tokens: 16_385 }),
   });
   const overCapBody = await overCap.json() as { error: { code: string; type: string; param: null } };
   assert.equal(overCap.status, 400);

@@ -1,9 +1,7 @@
 const shellQuote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
 
-export function cliConfig(origin: string, model: string, key: string, output: number) {
+export function cliConfig(origin: string, model: string, key: string, output: number, context = 16_384) {
   const base = origin + "/v1";
-  // The primary GPU uses the same 16 Ki-token window as the Clabe402 CLI profile.
-  const context = 16_384;
   return [
     {
       setup: JSON.stringify({

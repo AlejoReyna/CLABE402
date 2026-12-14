@@ -36,6 +36,7 @@ const schema = z.object({
     .refine((value) => Buffer.from(value.replace(/^whsec_/, ""), "base64").length >= 16),
   UPSTREAM_LLM_BASE_URL: https,
   UPSTREAM_LLM_API_KEY: z.string().trim().min(1),
+  UPSTREAM_MODEL_MAX_CONTEXT: z.coerce.number().int().min(1024).max(10_000_000).default(16_384),
   UPSTREAM_MODEL_ID: z.string().trim().min(1).default(DEFAULT_UPSTREAM_MODEL_ID),
   UPSTREAM_MODEL_INPUT_USD: decimalSetting.default("0.40"),
   UPSTREAM_MODEL_OUTPUT_USD: decimalSetting.default("1.20"),
