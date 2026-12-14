@@ -183,6 +183,7 @@ const adminOtpNotifier = settings.ADMIN_2FA_FROM_EMAIL
 const gifts = new GiftCertificates(store, giftEmail, settings.PUBLIC_ORIGIN);
 const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
+const docsDist = fileURLToPath(new URL("../../docs/dist/", import.meta.url));
 const indexPage = serveStatic({ path: ui + "index.html" });
 const app = createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, ...(audit ? { audit } : {}), warmup: () => {
@@ -191,7 +192,7 @@ const app = createApp({
     return gpu.warmup();
   },
   ...(readGpuStatus ? { gpuStatus: readGpuStatus } : {}),
-  publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
+  publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage, docsDist,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT, cliNpxEnabled: settings.CLI_NPX_ENABLED,
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
   adminApiKey: settings.ADMIN_API_KEY, adminOtpEmail: settings.ADMIN_2FA_EMAIL, adminOtpNotifier, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
