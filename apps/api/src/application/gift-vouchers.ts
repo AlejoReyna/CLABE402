@@ -47,7 +47,7 @@ export class GiftVouchers {
             note: input.note || undefined,
             code: code.display,
             // The fragment never reaches a server; the invite screen and the terminal read it to prefill the code.
-            redeem_url: this.publicOrigin ? this.publicOrigin + "/#" + code.display : undefined,
+            redeem_url: this.publicOrigin ? this.publicOrigin + "/acceso#" + code.display : undefined,
             issued_at: issuedAt.toISOString(),
             expires_at: expiresAt.toISOString(),
           });

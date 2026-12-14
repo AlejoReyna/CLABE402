@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="es-MX">
 <head>
+<script>try{var h=decodeURIComponent(location.hash.slice(1));if(/^[A-Za-z0-9-]{8,40}$/.test(h))location.replace("/acceso"+location.hash)}catch(e){}</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Clabe402 · Inteligencia artificial en pesos mexicanos</title>
@@ -1917,7 +1918,7 @@ addEventListener("keydown", (e) => {
   const el = document.activeElement;
   if(el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return;
   typed = (typed + e.key.toLowerCase()).slice(-6);
-  if(typed === "probar") location.href = "/demo";
+  if(typed === "probar") location.href = "/acceso";
 });
 
 /* ================= Interacción: pestañas, herramientas, copiar ================= */

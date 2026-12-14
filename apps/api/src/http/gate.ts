@@ -16,7 +16,7 @@ const openPaths = new Set(["/health", "/webhooks/pey", "/v1/vouchers/redeem", "/
 const CACHE_MS = 30_000;
 // The chat page and its files are public too: a visitor explores it in "modo exploración". It holds no key; sending
 // a message, topping up or reading an account still needs a valid key on /v1/*.
-const publicPages = /^\/(?:$|vincular$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$|chat\/?$|chat\/assets\/|chat\/logo\.png$|chat\/privacidad\.html$)/;
+const publicPages = /^\/(?:$|acceso$|vincular$|assets\/|kubo\.svg$|logo\.png$|favicon\.png$|chat\/?$|chat\/assets\/|chat\/logo\.png$|chat\/privacidad\.html$)/;
 
 /**
  * Hides the whole site behind a redeemed voucher. A request passes with a valid API key, sent either as the
