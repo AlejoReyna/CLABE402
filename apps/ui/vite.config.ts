@@ -2,7 +2,8 @@ import { defineConfig, type Plugin } from "vite";
 
 /**
  * En desarrollo (vite dev), refleja el ruteo de producción de apps/api:
- *   /         -> acceso.html (landing page)
+ *   /         -> home.html (landing page)
+ *   /acceso   -> acceso.html (acceso anticipado)
  *   /demo     -> index.html (panel web)
  *   /vincular -> vincular.html (vinculación CLI)
  *   /chat     -> /chat/ (proxy a apps/chat en :5175)
@@ -17,6 +18,8 @@ function landingRoutesPlugin(): Plugin {
         const [pathname, query] = rawUrl.split("?");
         const suffix = query ? `?${query}` : "";
         if (pathname === "/" || pathname === "/index.html") {
+          req.url = `/home.html${suffix}`;
+        } else if (pathname === "/acceso" || pathname === "/acceso/") {
           req.url = `/acceso.html${suffix}`;
         } else if (pathname === "/demo" || pathname === "/demo/") {
           req.url = `/index.html${suffix}`;
@@ -43,8 +46,8 @@ export default defineConfig({
   plugins: [landingRoutesPlugin()],
   build: {
     target: "es2022",
-    // acceso.html = portada / (landing page); index.html = panel web (/demo, /fund, /pay).
-    rollupOptions: { input: { main: "index.html", acceso: "acceso.html", vincular: "vincular.html" } },
+    // home.html = portada / (landing page); acceso.html = /acceso (acceso anticipado); index.html = panel web (/demo, /fund, /pay).
+    rollupOptions: { input: { main: "index.html", home: "home.html", acceso: "acceso.html", vincular: "vincular.html" } },
   },
   server: {
     host: "127.0.0.1",
