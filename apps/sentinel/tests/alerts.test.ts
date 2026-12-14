@@ -23,7 +23,7 @@ test("alerta ante gateway caído y deduplicación por cooldown", async () => {
     },
     gpu: { assigned: false, utilizationPct: { value: null, at: null, source: "N/D" }, vramUsedPct: { value: null, at: null, source: "N/D" }, vramUsedMb: { value: null, at: null, source: "N/D" }, vramTotalMb: { value: null, at: null, source: "N/D" }, temperatureC: { value: null, at: null, source: "N/D" }, label: "x" },
     vllm: { reachable: false, tokensPerSec: { value: null, at: null, source: "N/D" }, running: { value: null, at: null, source: "N/D" }, waiting: { value: null, at: null, source: "N/D" }, ttftSec: { value: null, at: null, source: "N/D" }, lastOkInferenceAt: null },
-    gateway: { healthOk: false, healthAt: new Date().toISOString(), miniListed: true, latencyMs: { value: null, at: null, source: "N/D" }, errorRatePct: { value: null, at: null, source: "N/D" }, streamingOk: null, gpuStatusState: null, gpuStatusAt: null },
+    gateway: { healthOk: false, healthAt: new Date().toISOString(), miniListed: true, nanoListed: false, deploymentMode: "single", latencyMs: { value: null, at: null, source: "N/D" }, errorRatePct: { value: null, at: null, source: "N/D" }, streamingOk: null, gpuStatusState: null, gpuStatusAt: null },
     ramPct: { value: null, at: null, source: "N/D" },
     cpuPct: { value: null, at: null, source: "N/D" },
     costs: { lastHourMxn: 0, todayMxn: 0, observedTotalMxn: 0, projected24hMxn: 0, projectedEvalMxn: null, creditsUsd: null, autonomyHours: null, basis: "estimated" },

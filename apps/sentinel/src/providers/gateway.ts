@@ -17,6 +17,7 @@ export class GatewayProvider {
     let healthOk: boolean | null = null;
     let healthAt: string | null = null;
   let miniListed: boolean | null = null;
+  let nanoListed: boolean | null = null;
   let gpuStatusState: string | null = null;
   let gpuStatusAt: string | null = null;
   try {
@@ -37,8 +38,10 @@ export class GatewayProvider {
       const data = await models.json() as { models?: { id?: string }[] };
       const ids = (data.models ?? []).map((m) => m.id);
       miniListed = ids.includes(this.s.GATEWAY_MINI_MODEL_ID);
+      nanoListed = ids.includes(this.s.GATEWAY_NANO_MODEL_ID);
     } else {
       miniListed = null;
+      nanoListed = null;
     }
   } catch {
     miniListed = null;
@@ -62,6 +65,8 @@ export class GatewayProvider {
     healthOk,
     healthAt,
     miniListed,
+    nanoListed,
+    deploymentMode: this.s.GCP_DEPLOYMENT_MODE,
     latencyMs,
     errorRatePct: nd(),
     streamingOk: null,
