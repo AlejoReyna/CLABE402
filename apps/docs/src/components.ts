@@ -15,7 +15,14 @@ export function highlight(text: string): string {
     )
     .replace(/(:\s*)(-?\d+(?:\.\d+)?|null|true|false)(?=[,\s}\]]|$)/gm, '$1<span class="t-num">$2</span>')
     .replace(/^(POST|GET|PATCH|DELETE)( .*)$/gm, '<span class="t-verb">$1</span>$2')
-    .replace(/^(HTTP\/1\.1 \d{3} [A-Za-z ]+|\d{3} [A-Za-z ]+)$/gm, '<span class="t-status">$1</span>')
+    .replace(
+      /^(HTTP\/1\.1 (\d{3}) [A-Za-z ]+|(\d{3}) [A-Za-z ]+)$/gm,
+      (_m, line: string, httpCode?: string, plainCode?: string) => {
+        const codeNum = Number(httpCode ?? plainCode ?? "200");
+        const cls = codeNum >= 400 ? "t-status-warn" : "t-status";
+        return `<span class="${cls}">${line}</span>`;
+      }
+    )
     .replace(/^(Host:|Authorization:|Content-Type:|Last-Event-ID:|X-RefillMX-Session:|X-Clabe402-[A-Za-z-]+:)(.*)$/gm, '<span class="t-dim">$1$2</span>');
 }
 
