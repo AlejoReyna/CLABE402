@@ -48,6 +48,11 @@ test("the home page (hero) is public, but its API calls still need a voucher", a
   assert.doesNotMatch(await home.text(), /Acceso solo con voucher/);
   assert.match(home.headers.get("X-Robots-Tag") ?? "", /noindex/);
   assert.notEqual((await fetch(env.url + "/kubo.svg")).status, 401);
+  // Early access (voucher, CoDi) lives at /acceso and is public too; only that exact path is.
+  const acceso = await fetch(env.url + "/acceso");
+  assert.notEqual(acceso.status, 401);
+  assert.doesNotMatch(await acceso.text(), /Acceso solo con voucher/);
+  assert.equal((await fetch(env.url + "/acceso/otra")).status, 401);
   assert.equal((await fetch(env.url + "/", { method: "POST" })).status, 401);
   for (const path of ["/v1/warmup", "/v1/demo/session"]) {
     assert.equal((await fetch(env.url + path, { method: "POST" })).status, 401, path);

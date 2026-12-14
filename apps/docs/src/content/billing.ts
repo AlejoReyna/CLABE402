@@ -285,7 +285,7 @@ ${table(
 )}
 
 ${callout(
-  "<strong>Recargas ordinarias frente al acceso promocional de un centavo:</strong> el acceso anticipado promocional de <code>$0.01 MXN</code> se tramita en la portada (<code>POST /v1/early-access/codi</code>) sujeto a cupo diario y es distinto a una recarga ordinaria. En <code>POST /v1/charges/codi</code>, <code>0.01</code> solo es aceptado si el entorno habilita explícitamente <code>allow_test_cent: true</code> en <code>GET /v1/public/config</code>.",
+  "<strong>Recargas ordinarias frente al acceso promocional de un centavo:</strong> el acceso anticipado promocional de <code>$0.01 MXN</code> se tramita en la página de acceso, <code>/acceso</code> (<code>POST /v1/early-access/codi</code>) sujeto a cupo diario y es distinto a una recarga ordinaria. En <code>POST /v1/charges/codi</code>, <code>0.01</code> solo es aceptado si el entorno habilita explícitamente <code>allow_test_cent: true</code> en <code>GET /v1/public/config</code>.",
   "info"
 )}
 
