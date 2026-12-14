@@ -4,7 +4,7 @@ import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
 import {
   GATEWAY, accessState, account, authHeaders, balance, cancelStream, config, earlyAccessRound, endpoint, gpuStatus, models, redeemVoucher,
-  reply, saveWithEmail, streamChat, threadTitle, usageToday, warmup,
+  reply, requestEmailCode, saveWithEmail, streamChat, threadTitle, usageToday, verifyEmailCode, warmup,
 } from "./api";
 import { canSend, isAuthorized, isExploring, resolveAccess, roundExhausted, staleModelChoice, voucherError } from "./access";
 import type { AccessState, ServerAccess } from "./access";
@@ -89,6 +89,8 @@ let access: AccessState = "EXPLORATION";
 let roundOver = false;
 /** The home page offers `npx clabe402` (CLI_NPX_ENABLED). */
 let cliNpx = false;
+/** EMAIL_LOGIN_ENABLED on the gateway: the access modal offers "Entra con tu correo" (email -> code -> account). */
+let emailLogin = false;
 /* Ordinary CoDi top-ups follow the account's real access: only a valid key with can_topup gets the buttons, and
  * the gateway refuses the charge anyway for anyone else. Gifting (the old golden ticket) stays off. */
 const rechargeEnabled = () => serverAccess?.can_topup === true && isAuthorized(access);
@@ -1746,6 +1748,74 @@ function voucherActivationForm(id: string, code = "") {
 }
 
 /**
+ * "Entra con tu correo": email -> 6-digit code -> this browser keeps the account's key. A new account starts at
+ * $0.00 (it tops up with CoDi like any other); the key only opens the platform, never the admin panel.
+ */
+function emailActivationForm() {
+  const formEl = document.createElement("form");
+  formEl.className = "voucher-form stacked email-login";
+  formEl.noValidate = true;
+  formEl.innerHTML = `<label for="access-email">Entra con tu correo</label>
+    <input id="access-email" type="email" autocomplete="email" maxlength="254" placeholder="tu@correo.com" spellcheck="false">
+    <label for="access-email-code" hidden>Código de 6 dígitos</label>
+    <input id="access-email-code" class="font-digits" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code"
+      placeholder="Código de 6 dígitos" hidden>
+    <button class="btn-platinum md-ripple-dark" type="submit">Enviarme un código</button>
+    <p class="status" role="status"></p><p class="error" role="alert"></p>`;
+  const [emailField, codeField] = formEl.querySelectorAll<HTMLInputElement>("input");
+  const codeLabel = formEl.querySelectorAll<HTMLLabelElement>("label")[1]!;
+  const button = formEl.querySelector("button")!;
+  const status = formEl.querySelector<HTMLElement>(".status")!;
+  const error = formEl.querySelector<HTMLElement>(".error")!;
+  let step: "email" | "code" = "email";
+  formEl.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (button.disabled) return;
+    error.textContent = "";
+    const email = emailField!.value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      error.textContent = "Escribe un correo válido.";
+      return emailField!.focus();
+    }
+    button.disabled = true;
+    try {
+      if (step === "email") {
+        const sent = await requestEmailCode(email);
+        step = "code";
+        emailField!.readOnly = true;
+        codeField!.hidden = false;
+        codeLabel.hidden = false;
+        button.textContent = "Entrar";
+        status.textContent = "Te mandamos un código a " + sent.email_masked + ". Vence en " + sent.expires_in_minutes + " minutos.";
+        codeField!.focus();
+        return;
+      }
+      if (!/^\d{6}$/.test(codeField!.value.trim())) {
+        error.textContent = "Escribe el código de 6 dígitos que llegó a tu correo.";
+        return codeField!.focus();
+      }
+      redeeming = true;
+      applyAccess();
+      const result = await verifyEmailCode(email, codeField!.value);
+      redeeming = false;
+      await refreshAccess();
+      if (modalView === "access") closeModal();
+      toast(Number(result.balance_mxn) > 0
+        ? "Entraste con tu correo. Tienes " + peso(result.balance_mxn) + " MXN disponibles."
+        : "Entraste con tu correo. Tu saldo es $0.00: recarga con CoDi para empezar a conversar.");
+      input.focus({ preventScroll: true });
+    } catch (err) {
+      error.textContent = err instanceof Error ? err.message : "No pudimos completar la entrada.";
+    } finally {
+      redeeming = false;
+      applyAccess();
+      button.disabled = false;
+    }
+  });
+  return formEl;
+}
+
+/**
  * Redeems through the real voucher route, then asks the gateway for the new access and balance. Stays on the page:
  * the draft in the composer is kept and nothing is sent until the person sends it.
  */
@@ -2163,6 +2233,13 @@ function renderAccessView(code = "") {
     lost.textContent = "Tu pago de $0.01 llegó, pero ese acceso ya lo había ganado alguien más.";
     s.append(lost);
   }
+  if (!pending && emailLogin && !code) {
+    s.append(emailActivationForm());
+    const or = document.createElement("p");
+    or.className = "muted access-or";
+    or.textContent = "o con un voucher";
+    s.append(or);
+  }
   if (!pending) s.append(voucherActivationForm("access-voucher", code));
   const actions = document.createElement("div");
   actions.className = "modal-actions access-actions";
@@ -2317,7 +2394,7 @@ async function boot() {
   const hashCode = /^[\w-]{8,40}$/.test(fromHash) ? fromHash : "";
   if (hashCode) history.replaceState(null, "", location.pathname + location.search);
   // Public catalog and settings for everyone; the key (if any) is checked by the gateway, never trusted as is.
-  const [loaded, settings] = await Promise.all([models().catch(() => [] as Model[]), config().catch(() => ({ allow_test_cent: false, cli_npx: false })),
+  const [loaded, settings] = await Promise.all([models().catch(() => [] as Model[]), config().catch(() => ({ allow_test_cent: false, cli_npx: false, email_login: false })),
     refreshAccess()]);
   catalog = loaded;
   // A model kept from an older catalog (e.g. Qwen) no longer counts; only that one setting is cleared.
@@ -2327,6 +2404,7 @@ async function boot() {
   }
   allowCent = settings.allow_test_cent;
   cliNpx = settings.cli_npx === true;
+  emailLogin = settings.email_login === true;
   modelButton.dataset.ready = "true";
   applyAccess();
   void pollGpu();

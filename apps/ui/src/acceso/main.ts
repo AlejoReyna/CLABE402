@@ -441,6 +441,58 @@ inlineBox.addEventListener("submit", async (event) => {
   }
 });
 
+// Entrar con correo: correo -> código -> /chat/. La llave que entrega solo abre la plataforma (nunca el panel admin).
+const emailBox = $<HTMLFormElement>("#email-login-box");
+const emailInput = $<HTMLInputElement>("#email-login-input");
+const emailCode = $<HTMLInputElement>("#email-login-code");
+const emailSubmit = $<HTMLButtonElement>("#email-login-submit");
+const emailHint = $("#email-login-hint");
+const emailHintClass = "mt-2 text-[12px] leading-relaxed min-h-[1em] ";
+let emailStep: "email" | "code" = "email";
+void api<{ email_login?: boolean }>("/v1/public/config").then((config) => {
+  emailBox.hidden = config.email_login !== true;
+}).catch(() => { /* sin config: el formulario sigue oculto */ });
+emailBox.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (emailSubmit.disabled) return;
+  const email = emailInput.value.trim();
+  const fail = (message: string, field: HTMLInputElement) => {
+    emailHint.textContent = message;
+    emailHint.className = emailHintClass + "text-[#f87171]";
+    field.focus();
+  };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail("Escribe un correo válido.", emailInput);
+  if (emailStep === "code" && !/^\d{6}$/.test(emailCode.value.trim())) return fail("Escribe el código de 6 dígitos que llegó a tu correo.", emailCode);
+  emailSubmit.disabled = true;
+  try {
+    if (emailStep === "email") {
+      const sent = await api<{ email_masked: string; expires_in_minutes: number }>("/v1/auth/email/request-code", {
+        method: "POST", body: JSON.stringify({ email }), credentials: "same-origin",
+      });
+      emailStep = "code";
+      emailInput.readOnly = true;
+      emailCode.hidden = false;
+      emailSubmit.textContent = "Entrar";
+      emailHint.textContent = `Te mandamos un código a ${sent.email_masked}. Vence en ${sent.expires_in_minutes} minutos.`;
+      emailHint.className = emailHintClass + "text-[#9a9aa2]";
+      emailCode.focus();
+      return;
+    }
+    const result = await api<{ api_key: string }>("/v1/auth/email/verify-code", {
+      method: "POST", body: JSON.stringify({ email, code: emailCode.value.trim() }), credentials: "same-origin",
+    });
+    saveKey(result.api_key, false);
+    emailHint.textContent = "Listo, entrando al chat…";
+    emailHint.className = emailHintClass + "text-[#4ade80]";
+    location.assign("/chat/");
+  } catch (error) {
+    emailHint.textContent = (error as Error).message;
+    emailHint.className = emailHintClass + "text-[#f87171]";
+  } finally {
+    emailSubmit.disabled = false;
+  }
+});
+
 // Código en el enlace (clabe402.xyz/#CL402-XXXX desde LinkedIn): se llena el campo.
 const hashCode = decodeURIComponent(location.hash.slice(1));
 if (/^[A-Za-z0-9-]{8,40}$/.test(hashCode)) inlineInput.value = hashCode.toUpperCase();
