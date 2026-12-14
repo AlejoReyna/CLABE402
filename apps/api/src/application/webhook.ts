@@ -1,8 +1,10 @@
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { Webhook } from "standardwebhooks";
 import { z } from "zod";
 import { decimal } from "../domain/money.js";
-import type { PaymentLedger } from "../ports/services.js";
+import type { PaymentLedger, PeyEventRecorder } from "../ports/services.js";
+
+type Inbound = Parameters<PeyEventRecorder["inbound"]>[0];
 
 const payment = z.object({
   type: z.enum(["codi.qr.payment_received", "codi.pn.payment_received"]),
@@ -21,11 +23,41 @@ const payment = z.object({
 export class PaymentWebhook {
   private readonly verifier: Webhook;
 
-  constructor(private readonly secret: string, private readonly ledger: PaymentLedger) {
+  constructor(private readonly secret: string, private readonly ledger: PaymentLedger,
+    private readonly recorder?: PeyEventRecorder) {
     this.verifier = new Webhook(secret);
   }
 
   async process(raw: Uint8Array, headers: Record<string, string>) {
+    const info: Partial<Inbound> = {};
+    let result: Awaited<ReturnType<PaymentWebhook["run"]>>;
+    try {
+      result = await this.run(raw, headers, info);
+    } catch (error) {
+      this.record(raw, headers, info, "error");
+      throw error;
+    }
+    this.record(raw, headers, info, result === "credited_promo" ? "credited" : result);
+    return result;
+  }
+
+  private record(raw: Uint8Array, headers: Record<string, string>, info: Partial<Inbound>, result: Inbound["result"]) {
+    try {
+      const seconds = Number(headers["webhook-timestamp"]);
+      this.recorder?.inbound({
+        ...info,
+        result,
+        signatureValid: result !== "unauthorized",
+        bodySha256: createHash("sha256").update(raw).digest("hex"),
+        ...(headers["webhook-id"] ? { webhookId: headers["webhook-id"].slice(0, 128) } : {}),
+        ...(Number.isSafeInteger(seconds) && seconds > 0 ? { webhookTimestamp: new Date(seconds * 1000) } : {}),
+      });
+    } catch {
+      // The audit log never gets in the way of a payment.
+    }
+  }
+
+  private async run(raw: Uint8Array, headers: Record<string, string>, info: Partial<Inbound>) {
     let verified: unknown;
     try {
       verified = this.verifier.verify(raw, headers, { jsonParse: false });
@@ -40,6 +72,7 @@ export class PaymentWebhook {
     }
     const kind = z.object({ type: z.string() }).safeParse(body);
     if (!kind.success) return "invalid" as const;
+    info.eventType = kind.data.type.slice(0, 80);
     if (kind.data.type !== "codi.qr.payment_received" && kind.data.type !== "codi.pn.payment_received") {
       return "ignored" as const;
     }
@@ -49,17 +82,22 @@ export class PaymentWebhook {
     const push = value.type === "codi.pn.payment_received";
     const payer = (value.payerAccount ?? value.senderAccount)?.replace(/\D/g, "");
     const payerDigest = payer && payer.length >= 10 ? createHmac("sha256", this.secret).update("payer:" + payer).digest("hex") : undefined;
-    return this.ledger.applyPayment({
+    const event = {
       transactionId: value.transactionId,
       deliveryId: headers["webhook-id"] ?? "",
       providerId: push ? value.transactionId : value.codiQrId!,
-      method: push ? "push" : "qr",
+      method: push ? "push" as const : "qr" as const,
       amount: decimal(String(value.amount)),
       paidAt: new Date(value.datePaid * 1000),
       chargeId: value.metadata?.externalMetadata?.refill_charge_id ?? undefined,
       concept: value.concept ?? undefined,
       reference: value.numRef ?? undefined,
       ...(payerDigest ? { payerDigest } : {}),
+    };
+    Object.assign(info, {
+      method: event.method, amount: event.amount, providerId: event.providerId, transactionId: event.transactionId,
+      paidAt: event.paidAt, ...(event.chargeId ? { chargeId: event.chargeId } : {}),
     });
+    return this.ledger.applyPayment(event);
   }
 }

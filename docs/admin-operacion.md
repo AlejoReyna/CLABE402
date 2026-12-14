@@ -21,3 +21,14 @@ Las migraciones ordinarias no ejecutan archivos de `apps/api/db/manual/`. Antes 
 ## GPU
 
 Configuración consulta el estado de la instancia y la respuesta del modelo cada 45 segundos mientras está visible. El permiso de consulta en EC2 se limita a Ohio. El botón de calentamiento es una acción independiente que puede generar gasto. La vista no mide VRAM, temperatura ni costos.
+
+## Acceso de jueces (solo lectura)
+
+En Configuración, **Acceso de jueces** crea un enlace personal por juez. El enlace se muestra una sola vez y lleva su secreto después de `#`, que el navegador no envía al servidor. Caduca el 20 de diciembre a las 23:59 de Ciudad de México si no se indica otra fecha, y nunca después de 30 días. **Revocar** cierra al instante el enlace y las sesiones abiertas con él.
+
+El juez abre `/auditoria/` y ve cinco pestañas: Resumen, Cadena de pagos, Registros de pey, Ledger e integridad, y Estado. Todo se lee en una transacción `READ ONLY` de PostgreSQL bajo `/v1/audit`, que solo acepta GET (más el canje del enlace y el cierre de sesión). Ese router no recibe el servicio de cobros ni el calentamiento, así que no puede mover dinero, cambiar ajustes ni prender la GPU. Su token no vale en `/v1/admin`.
+
+Las cuentas y los cobros aparecen como alias (`cuenta-…`, `cobro-…`) calculados con la llave del panel. Cambiar `ADMIN_API_KEY` (o `ADMIN_TOKEN`) invalida todos los enlaces y cambia los alias. No se muestran correos, teléfonos, notas, motivos de ajustes, el QR, los enlaces de pago ni los hashes de vouchers. Sí se muestran completos el id de cobro de pey, el `transactionId` y el `webhook-id`, para que pey pueda confirmar cada pago.
+
+`pey_events` guarda cada cobro pedido a pey y cada webhook recibido, con su resultado, aunque no abone nada (firmas inválidas, duplicados, rechazos). Es de solo inserción. De un webhook con firma inválida solo se guarda su `webhook-id`, su hora y la huella SHA-256 del cuerpo. Los pagos anteriores a la migración 015 aparecen en la cadena con los ids que ya guardaba el ledger. Cada consulta del juez queda en `auditor_access_log`, visible desde el mismo panel.
+

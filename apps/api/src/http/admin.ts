@@ -12,6 +12,7 @@ import { decimal, money } from "../domain/money.js";
 import { newVoucherCode } from "../domain/voucher.js";
 import type { Charges } from "../application/charges.js";
 import type { AdminOtpNotifier } from "../ports/services.js";
+import type { AuditStore } from "../adapters/audit-store.js";
 
 type AdminDeps = {
   store: PostgresStore;
@@ -28,7 +29,13 @@ type AdminDeps = {
   minChatReserveMxn: string;
   warmupStatus: () => { status: "warming" | "ready"; checked_at: string | null };
   triggerWarmup: () => void;
+  /** Read-only jury links (/v1/audit). Unset = the Auditores routes answer 404. */
+  audit?: AuditStore;
 };
+
+/** Jury links last until the end of judging by default (Dec 20 2026, 23:59:59 in Mexico City), 30 days at most. */
+export const AUDITOR_DEFAULT_EXPIRY = new Date("2026-12-21T05:59:59Z");
+const AUDITOR_MAX_DAYS = 30;
 
 const pagination = (c: Context) => {
   const limit = Math.min(200, Math.max(1, Number(c.req.query("limit") ?? 50) || 50));
@@ -324,6 +331,44 @@ export function createAdminRouter(deps: AdminDeps) {
     const hours = Math.min(720, Math.max(1, Number(c.req.query("hours") ?? 24) || 24));
     const rows = await store.adminErrorSummary(hours);
     return c.json({ hours, total: rows.reduce((sum, row) => sum + row.count, 0), rows });
+  });
+
+  // ---- Enlaces de auditor para el jurado (solo lectura, /v1/audit) ----
+  app.get("/auditors", async (c) => {
+    if (!deps.audit) return apiError(404, "not_found", "No encontrado.");
+    return c.json({ items: await deps.audit.listGrants() });
+  });
+
+  app.post("/auditors", async (c) => {
+    if (!deps.audit) return apiError(404, "not_found", "No encontrado.");
+    const input = z.object({
+      label: z.string().trim().min(1).max(60),
+      expires_at: z.string().datetime({ offset: true }).optional(),
+    }).strict().safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_auditor", "Escribe un nombre de 1 a 60 caracteres.");
+    const fallback = AUDITOR_DEFAULT_EXPIRY.getTime() > Date.now() ? AUDITOR_DEFAULT_EXPIRY : new Date(Date.now() + 7 * 86_400_000);
+    const expiresAt = input.data.expires_at ? new Date(input.data.expires_at) : fallback;
+    if (expiresAt.getTime() <= Date.now() || expiresAt.getTime() > Date.now() + AUDITOR_MAX_DAYS * 86_400_000) {
+      return apiError(400, "invalid_expiry", `La caducidad debe estar entre ahora y ${AUDITOR_MAX_DAYS} días.`);
+    }
+    const grant = await deps.audit.createGrant(input.data.label, expiresAt);
+    // The secret travels in the URL fragment, which browsers never send to the server or put in logs.
+    return c.json({ id: grant.id, label: input.data.label, expires_at: expiresAt.toISOString(),
+      link_path: "/auditoria/#g=" + grant.secret }, 201);
+  });
+
+  app.post("/auditors/:id/revoke", async (c) => {
+    if (!deps.audit) return apiError(404, "not_found", "No encontrado.");
+    const id = z.string().uuid().safeParse(c.req.param("id"));
+    if (!id.success || !await deps.audit.revokeGrant(id.data)) return apiError(404, "not_found", "No existe ese enlace activo.");
+    return c.json({ ok: true });
+  });
+
+  app.get("/auditors/:id/log", async (c) => {
+    if (!deps.audit) return apiError(404, "not_found", "No encontrado.");
+    const id = z.string().uuid().safeParse(c.req.param("id"));
+    if (!id.success) return apiError(404, "not_found", "No existe ese enlace.");
+    return c.json({ items: await deps.audit.grantLog(id.data) });
   });
 
   return app;

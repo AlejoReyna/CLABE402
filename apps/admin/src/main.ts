@@ -11,7 +11,7 @@ import {
   api, ApiError, currentPeriod, clearKey, clearSession, hasCredential, setSessionToken,
 } from "./api";
 import type {
-  AdminAccount, AdminCharge, AdminConfig, AdminErrors, AdminLedger, AdminVoucher,
+  AdminAccount, AdminAuditor, AdminCharge, AdminConfig, AdminErrors, AdminLedger, AdminVoucher,
 } from "./api";
 
 type View = "accounts" | "vouchers" | "charges" | "ledger" | "config";
@@ -280,6 +280,7 @@ const state = {
   pinned: [] as AdminAccount[],
   config: null as AdminConfig | null,
   errors: null as AdminErrors | null,
+  auditors: null as AdminAuditor[] | null,
   selected: new Set<string>(),
   hidden: new Map<View, Set<string>>(),
   menuOpen: false,
@@ -383,9 +384,10 @@ async function loadData() {
   if (!state.rows.length && !isConfig() && document.querySelector("[data-nav]")) render();
   try {
     if (state.view === "config") {
-      const [cfg, errors] = await Promise.all([api.config(), api.errors().catch(() => null)]);
+      const [cfg, errors, auditors] = await Promise.all([
+        api.config(), api.errors().catch(() => null), api.auditors().then((r) => r.items).catch(() => null)]);
       if (seq !== state.refreshSeq) return;
-      state.config = cfg; state.errors = errors;
+      state.config = cfg; state.errors = errors; state.auditors = auditors;
     } else if (state.view === "accounts") {
       const res = await api.accounts(state.search);
       if (seq !== state.refreshSeq) return;
@@ -723,8 +725,66 @@ function renderConfig() {
       ${card("lock", "Acceso al panel", `
         <p class="text-sm text-[#9a9aa2]">Acceso por correo con código de un solo uso. La sesión dura 12 horas y se revoca al cerrar sesión.</p>`)}
     </div>
+    ${renderAuditors()}
     ${renderErrors()}
   </section>`;
+}
+
+function renderAuditors() {
+  const list = state.auditors;
+  const rows = (list ?? []).map((a) => `
+    <div class="data-row flex flex-wrap items-center gap-3 px-4 py-3 border-t border-white/[0.06]">
+      <div class="flex-1 min-w-[10rem]">
+        <p class="text-sm text-white">${esc(a.label)}</p>
+        <p class="text-xs text-[#71717a]">Caduca ${fmtDate(a.expires_at)} · ${a.sessions} ${a.sessions === 1 ? "sesión" : "sesiones"} · ${a.requests} consultas${a.last_seen_at ? " · visto " + fmtDate(a.last_seen_at) : ""}</p>
+      </div>
+      ${a.active ? badge("green", "Activo") : badge("zinc", a.revoked_at ? "Revocado" : "Caducado")}
+      ${a.active ? `<button type="button" data-action="auditor-revoke" data-id="${esc(a.id)}" data-label="${esc(a.label)}" class="md-ripple btn-ghost h-8 px-3 text-[12px]">Revocar</button>` : ""}
+    </div>`).join("");
+  return `<article class="bento-surface mt-4 max-w-4xl overflow-hidden">
+    <header class="flex flex-wrap items-center gap-3 p-5">
+      <div class="flex-1 min-w-[12rem]">
+        <p class="flex items-center gap-2 text-[10.5px] font-medium uppercase tracking-[0.08em] text-[#6e6e77]"><span class="text-[#71717a]">${ic("shield")}</span>Acceso de jueces (solo lectura)</p>
+        <p class="mt-2 text-sm text-[#9a9aa2]">Cada juez recibe su propio enlace. Ve cobros, webhooks de pey, ledger e integridad con cuentas anónimas, sin correos ni teléfonos, y no puede mover dinero, cambiar ajustes ni prender la GPU.</p>
+      </div>
+      <button type="button" data-action="auditor-create" class="md-ripple md-ripple-dark btn-platinum inline-flex items-center gap-1.5 h-9 px-3.5 text-[13px]">${ic("plus")} Nuevo enlace</button>
+    </header>
+    ${list === null ? `<p class="px-5 pb-5 text-sm text-[#71717a]">El servidor no tiene el acceso de jueces disponible.</p>`
+      : list.length ? rows : `<p class="px-5 pb-5 text-sm text-[#71717a]">Aún no hay enlaces.</p>`}
+  </article>`;
+}
+
+function openAuditorModal() {
+  const root = openModal(`
+    ${modalHead("Nuevo enlace de juez", "Solo lectura. El enlace se muestra una sola vez.")}
+    <form id="auditor-form" class="px-5 pb-5 space-y-3">
+      ${field("Nombre del juez o del equipo", `<input name="label" required maxlength="60" placeholder="Jurado pey.build · Ana" class="input">`)}
+      ${field("Caduca", `<input name="expires_at" type="datetime-local" class="input font-digits">`)}
+      <p class="text-xs text-[#71717a]">Sin fecha, caduca el 20 de diciembre a las 23:59 (Ciudad de México). Máximo 30 días.</p>
+      <div class="flex justify-end gap-2 pt-2">${CANCEL_BTN}${SUBMIT_BTN("Crear enlace", "key")}</div>
+    </form>`);
+  root.querySelector<HTMLFormElement>("#auditor-form")!.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = new FormData(e.currentTarget as HTMLFormElement);
+    const when = String(form.get("expires_at") ?? "");
+    try {
+      const created = await api.createAuditor({
+        label: String(form.get("label") ?? "").trim(),
+        ...(when ? { expires_at: new Date(when).toISOString() } : {}),
+      });
+      const link = location.origin + created.link_path;
+      const shown = openModal(`
+        ${modalHead("Enlace listo", esc(created.label) + " · caduca " + fmtDate(created.expires_at))}
+        <div class="px-5 pb-5 space-y-3">
+          <p class="text-sm text-[#9a9aa2]">Cópialo ahora: no se vuelve a mostrar. Si se pierde, revócalo y crea otro.</p>
+          <p class="font-digits text-[12px] break-all rounded-[10px] bg-white/[0.04] border border-white/[0.08] p-3 text-[#e4e4e7]">${esc(link)}</p>
+          <div class="flex justify-end gap-2"><button type="button" data-modal-close class="md-ripple btn-ghost h-9 px-3.5 text-[13px]">Cerrar</button>
+          <button type="button" id="auditor-copy" class="md-ripple md-ripple-dark btn-platinum h-9 px-3.5 text-[13px] inline-flex items-center gap-1.5">${ic("copy")} Copiar enlace</button></div>
+        </div>`);
+      shown.querySelector("#auditor-copy")?.addEventListener("click", () => { void copyText(link, "Enlace copiado"); });
+      shown.querySelectorAll("[data-modal-close]").forEach((b) => b.addEventListener("click", () => { void loadData(); }));
+    } catch (error) { toastError(error); }
+  });
 }
 
 function renderErrors() {
@@ -1601,6 +1661,15 @@ function bindShell() {
         state.selected.clear();
         state.detail = null; state.detailMounted = false;
         renderLogin("Sesión cerrada.");
+      }
+      if (action === "auditor-create") openAuditorModal();
+      if (action === "auditor-revoke" && btn.dataset.id) {
+        if (!confirm(`¿Revocar el enlace de ${btn.dataset.label ?? "este juez"}? Su sesión se cierra al instante.`)) return;
+        try {
+          await api.revokeAuditor(btn.dataset.id);
+          toast("Enlace revocado.");
+          await loadData();
+        } catch (e) { toastError(e); }
       }
       if (action === "warmup") {
         try {
