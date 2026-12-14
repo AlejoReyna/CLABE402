@@ -38,8 +38,21 @@ const tool = z.object({
     strict: z.boolean().nullable().optional(),
   }).strict(),
 }).strict();
-export const defaultMaxCompletionTokens = 2048;
-export const maxCompletionTokensSetting = z.coerce.number().int().min(1).max(4096).default(defaultMaxCompletionTokens);
+export const defaultMaxCompletionTokens = 16_384;
+export const defaultResponseTokens = 4_096;
+
+/** A shorter window keeps at least half available for the prompt and tools at the advertised cap. */
+export function modelOutputLimit(maxContext?: number, cap = defaultMaxCompletionTokens) {
+  return Math.min(cap, defaultMaxCompletionTokens, maxContext === undefined ? Infinity : Math.floor(maxContext / 2));
+}
+
+export function outputBudget(
+  request: { max_completion_tokens?: number | null; max_tokens?: number | null },
+  cap = defaultMaxCompletionTokens,
+) {
+  return Math.min(request.max_completion_tokens ?? request.max_tokens ?? defaultResponseTokens, cap);
+}
+export const maxCompletionTokensSetting = z.coerce.number().int().min(1).max(defaultMaxCompletionTokens).default(defaultMaxCompletionTokens);
 const chatFields = z.object({
   model: z.string().min(1).max(120),
   messages: z.array(message).min(1).max(512),
@@ -71,7 +84,7 @@ const chatFields = z.object({
 });
 
 export function createChatInput(maxCompletionTokens = defaultMaxCompletionTokens) {
-  const tokenLimit = z.number().int().min(1).max(Math.min(maxCompletionTokens, 4096)).nullish();
+  const tokenLimit = z.number().int().min(1).max(modelOutputLimit(undefined, maxCompletionTokens)).nullish();
   return chatFields.extend({ max_tokens: tokenLimit, max_completion_tokens: tokenLimit }).strict()
     .refine((req) => req.max_tokens == null || req.max_completion_tokens == null, {
       message: "Usa solo un límite de tokens de salida.",

@@ -40,10 +40,10 @@ async function deploy() {
   if (!/^\d+$/.test(rawTimeout) || !Number.isInteger(timeoutMs) || timeoutMs < 1_000 || timeoutMs > 600_000) {
     throw new Error("UPSTREAM_TIMEOUT_MS debe ser un entero entre 1000 y 600000.");
   }
-  const rawMaxTokens = process.env.MAX_COMPLETION_TOKENS?.trim() ?? "2048";
+  const rawMaxTokens = process.env.MAX_COMPLETION_TOKENS?.trim() || "16384";
   const maxTokens = Number(rawMaxTokens);
-  if (!/^\d+$/.test(rawMaxTokens) || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 4096) {
-    throw new Error("MAX_COMPLETION_TOKENS debe ser un entero entre 1 y 4096.");
+  if (!/^\d+$/.test(rawMaxTokens) || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 16_384) {
+    throw new Error("MAX_COMPLETION_TOKENS debe ser un entero entre 1 y 16384.");
   }
   const bankAccountId = process.env.PEY_BANK_ACCOUNT_ID?.trim();
   if (bankAccountId && !/^[0-7][0-9A-HJKMNP-TV-Z]{25}$/.test(bankAccountId)) {
@@ -93,7 +93,7 @@ async function deploy() {
     ...(bankAccountId ? { PEY_BANK_ACCOUNT_ID: bankAccountId } : {}),
   });
   for (const name of [
-    "USD_TO_MXN_RATE", "MARKUP_MULTIPLIER", "MIN_CHAT_RESERVE_MXN", "ALLOW_TEST_CENT",
+    "UPSTREAM_MODEL_MAX_CONTEXT", "USD_TO_MXN_RATE", "MARKUP_MULTIPLIER", "MIN_CHAT_RESERVE_MXN", "ALLOW_TEST_CENT",
     "UPSTREAM_MODEL_INPUT_USD", "UPSTREAM_MODEL_OUTPUT_USD",
     "UPSTREAM_SECONDARY_MODEL_ID", "UPSTREAM_SECONDARY_PUBLIC_ID",
     "UPSTREAM_SECONDARY_INPUT_USD", "UPSTREAM_SECONDARY_OUTPUT_USD",

@@ -524,6 +524,6 @@ ${tabs("manual-apps", [
 ${heading("conectar", "resultado", "Resultado observable y recuperación")}
 <ul>
   <li><strong>Resultado esperado:</strong> la app lista o usa el modelo configurado y cada turno descuenta en MXN dentro de <code>GET /v1/account/balance</code>.</li>
-  <li><strong>Error 400 por límite de salida:</strong> ajusta <code>max_tokens</code> / <code>max_output_tokens</code> al valor de <code>max_output_tokens</code> anunciado por <code>GET /v1/models</code> (hasta 4096 según configuración).</li>
+  <li><strong>Error 400 por límite de salida:</strong> ajusta <code>max_tokens</code> / <code>max_output_tokens</code> al valor de <code>max_output_tokens</code> anunciado por <code>GET /v1/models</code> (hasta 16,384 según el modelo y la configuración).</li>
   <li><strong>Error 404 en Claude Code o Codex:</strong> verifica que para Claude Code <code>ANTHROPIC_BASE_URL</code> <strong>no</strong> termine en <code>/v1</code>, y que para Codex <code>base_url</code> <strong>sí</strong> termine en <code>/v1</code>.</li>
 </ul>`;

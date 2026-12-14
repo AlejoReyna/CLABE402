@@ -1,3 +1,4 @@
+import { modelOutputLimit } from "./chat.js";
 import type { catalog } from "./catalog.js";
 
 type Model = ReturnType<typeof catalog>[number];
@@ -41,7 +42,7 @@ export function chatCatalog(models: Model[], policy: ChatModelPolicy, maxOutputT
         default: id === defaultId,
         // primary = the gateway's own GPU with a live status; managed = always on; on_demand = starts when used.
         tier: model === primary ? "primary" as const : model.runtime?.hosting === "managed" ? "managed" as const : "on_demand" as const,
-        max_output_tokens: maxOutputTokens,
+        max_output_tokens: modelOutputLimit(model.maxContext, maxOutputTokens),
       };
     }),
   };

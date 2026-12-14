@@ -1,6 +1,6 @@
 import type { RoutingMode } from "@refillmx/shared";
 import type { z } from "zod";
-import type { chatInput } from "./chat.js";
+import { defaultResponseTokens, type chatInput } from "./chat.js";
 import { DEFAULT_PUBLIC_MODEL_ID } from "./catalog.js";
 
 type Chat = z.infer<typeof chatInput>;
@@ -32,7 +32,7 @@ export function modelRoutingStrategy(
 }
 
 /** Room kept for the answer when checking whether a prompt fits a model's context. */
-export const CONTEXT_ANSWER_RESERVE = 4096;
+export const CONTEXT_ANSWER_RESERVE = defaultResponseTokens;
 
 /**
  * Rough prompt size in tokens (~3.5 characters per token, images counted as 1k each), used only to decide
@@ -47,7 +47,7 @@ export function estimatePromptTokens(request: unknown): number {
   return Math.ceil(text.length / 3.5) + images * 1024;
 }
 
-export function fitsContext(request: unknown, maxContext?: number): boolean {
+export function fitsContext(request: unknown, maxContext?: number, outputTokens = CONTEXT_ANSWER_RESERVE): boolean {
   if (!maxContext) return true;
-  return estimatePromptTokens(request) + CONTEXT_ANSWER_RESERVE <= maxContext;
+  return estimatePromptTokens(request) + outputTokens <= maxContext;
 }

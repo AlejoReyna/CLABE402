@@ -27,6 +27,7 @@ export type ExtraModelOption = SecondaryModelOption & {
 
 export type CatalogOptions = {
   upstreamModelId?: string;
+  primaryMaxContext?: number;
   inputUsd?: string;
   outputUsd?: string;
   secondaryModel?: SecondaryModelOption;
@@ -43,6 +44,7 @@ export function catalog(fx: bigint, markup: bigint, options: CatalogOptions = {}
       id: DEFAULT_PUBLIC_MODEL_ID,
       label: "Qwen 3.6 35B A3B (Apache 2.0)",
       upstream: options.upstreamModelId ?? DEFAULT_UPSTREAM_MODEL_ID,
+      ...(options.primaryMaxContext ? { maxContext: options.primaryMaxContext } : {}),
       input: options.inputUsd ?? "0.40",
       output: options.outputUsd ?? "1.20",
     },

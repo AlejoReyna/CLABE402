@@ -139,11 +139,11 @@ test("auto_saver retries secondary model's 404 and 429 with primary model and bi
   assert.deepEqual(rows, Array.from({ length: 2 }, () => ({ model_id: "qwen3.6-35b-a3b", cost_mxn_micros: String(cost) })));
 });
 
-test("completion cap defaults to 2048, honors lower settings and rejects settings over 4096", () => {
-  assert.equal(maxCompletionTokensSetting.parse(undefined), 2048);
-  assert.equal(maxCompletionTokensSetting.safeParse("4097").success, false);
-  assert.equal(createChatInput().safeParse({ ...input, max_tokens: 2048 }).success, true);
-  assert.equal(createChatInput().safeParse({ ...input, max_tokens: 2049 }).success, false);
+test("completion cap defaults to 16K, honors lower settings and rejects settings above 16K", () => {
+  assert.equal(maxCompletionTokensSetting.parse(undefined), 16_384);
+  assert.equal(maxCompletionTokensSetting.safeParse("16385").success, false);
+  assert.equal(createChatInput().safeParse({ ...input, max_tokens: 16_384 }).success, true);
+  assert.equal(createChatInput().safeParse({ ...input, max_tokens: 16_385 }).success, false);
   assert.equal(createChatInput(512).safeParse({ ...input, max_completion_tokens: 513 }).success, false);
 });
 

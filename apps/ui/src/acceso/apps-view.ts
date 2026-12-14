@@ -106,7 +106,7 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
   function renderSnippets() {
     const displayKey = key ? (revealed ? key : mask) : "—";
     const snippets = cliConfig(origin, model?.id ?? "MODELO_ACTIVO", key ? displayKey : mask,
-      model?.max_output_tokens ?? 2048)[selected]!;
+      model?.max_output_tokens ?? 2048, model?.context_length)[selected]!;
     get("apps-key-display").textContent = displayKey;
     eye.disabled = copyKey.disabled = !key;
     eye.setAttribute("aria-label", revealed ? "Ocultar API Key" : "Mostrar API Key");
@@ -242,7 +242,7 @@ export function mountAppsView(storedKey: () => string | undefined, onReturn: () 
     button.addEventListener("click", () => {
       const part = button.dataset.copy as "setup" | "run" | "reset";
       if (part !== "reset" && !model) return;
-      const snippet = cliConfig(origin, model?.id ?? "", key, model?.max_output_tokens ?? 2048)[selected]![part];
+      const snippet = cliConfig(origin, model?.id ?? "", key, model?.max_output_tokens ?? 2048, model?.context_length)[selected]![part];
       void copy(snippet, "Configuración copiada.");
     });
   }

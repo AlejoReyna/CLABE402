@@ -74,7 +74,8 @@ let catalog: Model[] = [];
 let allowCent = false;
 let gift: GiftCheckoutController | undefined;
 let pendingPayment: { stop(): void } | undefined;
-let depth = Number(localStorage.getItem(DEPTH_STORE)) || 1024;
+const savedDepth = Number(localStorage.getItem(DEPTH_STORE));
+let depth = savedDepth === 1024 ? 4096 : savedDepth === 2048 ? 16384 : savedDepth || 4096;
 /** "Buscar en la web" toggle (T7): on = web tools (loop) or clabe402_web (prefetch). */
 let webOn = localStorage.getItem(WEB_STORE) !== "0";
 /** Model picked in the header selector, by id ("1" = the always-on model, from older versions of the chat). */
@@ -1511,7 +1512,7 @@ function paintDepths() {
 }
 for (const b of depthButtons) {
   b.addEventListener("click", () => {
-    depth = Number(b.dataset.depth) || 1024;
+    depth = Number(b.dataset.depth) || 4096;
     localStorage.setItem(DEPTH_STORE, String(depth));
     paintDepths();
     updateEstimate();

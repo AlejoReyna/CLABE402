@@ -89,6 +89,7 @@ const routes = new Map<string, UpstreamHttp>([
 const upstream = routes.size ? new RoutedProvider(gpu, routes) : gpu;
 const models = catalog(settings.fx, settings.markup, {
   upstreamModelId: settings.UPSTREAM_MODEL_ID,
+  primaryMaxContext: settings.UPSTREAM_MODEL_MAX_CONTEXT,
   inputUsd: settings.UPSTREAM_MODEL_INPUT_USD,
   outputUsd: settings.UPSTREAM_MODEL_OUTPUT_USD,
   ...(settings.UPSTREAM_SECONDARY_MODEL_ID ? {

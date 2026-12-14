@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readSse, usageSchema } from "@refillmx/shared";
 import type { Charge, Usage } from "@refillmx/shared";
 import { z } from "zod";
+import { modelOutputLimit, outputBudget } from "../domain/chat.js";
 import { money, quote, webToolUnitMxn } from "../domain/money.js";
 import {
   buildResponseObject, newResponseId,
@@ -904,7 +905,7 @@ export class ChatGateway {
       await response.body?.cancel().catch(() => undefined);
       signal.throwIfAborted();
       model = options.fallbackModel;
-      response = await this.callUpstream(model, input, maxTokens, signal, loop, options);
+      response = await this.callUpstream(model, input, Math.min(maxTokens, modelOutputLimit(model.maxContext)), signal, loop, options);
     }
     return { response, model };
   }
@@ -1115,7 +1116,7 @@ export class ChatGateway {
     render: (context: ExecuteContext) => Promise<Response>,
   ) {
     const id = randomUUID();
-    const maxTokens = input.max_completion_tokens ?? input.max_tokens ?? Math.min(1024, options.maxCompletionTokens ?? 1024);
+    const maxTokens = outputBudget(input, modelOutputLimit(model.maxContext, options.maxCompletionTokens));
     // Image data URLs are megabytes of base64 but only ~1k prompt tokens each: size the reservation
     // on everything else and add a flat per-image allowance (settlement still bills the real usage).
     const imageParts = input.messages.reduce((n, m) =>
