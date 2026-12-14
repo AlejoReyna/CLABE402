@@ -8,7 +8,7 @@
 #   ./infra/gcp-gpu/gpu-gcp.sh desplegar pro|mini
 #   ./infra/gcp-gpu/gpu-gcp.sh probar pro|mini
 #   ./infra/gcp-gpu/gpu-gcp.sh json          # imprime UPSTREAM_EXTRA_MODELS para el gateway
-#   ./infra/gcp-gpu/gpu-gcp.sh contexto pro 131072   # cambia --max-model-len y redespliega
+#   ./infra/gcp-gpu/gpu-gcp.sh contexto mini 131072 [etiqueta]   # con etiqueta crea una revisión sin tráfico público
 set -euo pipefail
 
 PROJECT="${PROJECT:-$(gcloud config get-value project 2>/dev/null)}"
@@ -130,12 +130,38 @@ print(json.dumps([
 PY
 }
 
-contexto() { if [ "$1" = pro ]; then PRO_CTX="$2"; else MINI_CTX="$2"; fi; desplegar "$1"; }
+contexto() {
+  local service tokens="$2" tag="${3:-}" args
+  case "$1" in
+    pro) service="$PRO_SERVICE" ;;
+    mini) service="$MINI_SERVICE" ;;
+    *) echo "Uso: $0 contexto pro|mini tokens [etiqueta]" >&2; return 2 ;;
+  esac
+  [[ "$tokens" =~ ^[0-9]+$ && "$tokens" -gt 0 ]] || { echo "Contexto inválido" >&2; return 2; }
+  args="$(gcloud run services describe "$service" --region "$REGION" --project "$PROJECT" \
+    --format=json | python3 -c '
+import json, sys
+service = json.load(sys.stdin)
+traffic = service["status"]["traffic"]
+active = next((item for item in traffic if item.get("percent") == 100), None)
+if not active or active["revisionName"] != service["status"]["latestCreatedRevisionName"]:
+    sys.exit("La revisión de la plantilla no recibe el 100% del tráfico. Revisa las revisiones antes de repetir el cambio.")
+args = service["spec"]["template"]["spec"]["containers"][0]["args"]
+if sum(a.startswith("--max-model-len=") for a in args) != 1 or any("~" in a for a in args):
+    sys.exit("No se encontró un argumento --max-model-len editable.")
+print("^~^" + "~".join("--max-model-len=" + sys.argv[1] if a.startswith("--max-model-len=") else a for a in args))
+' "$tokens")"
+  local update=(gcloud run services update "$service" --region "$REGION" --project "$PROJECT" --args "$args")
+  if [[ -n "$tag" ]]; then
+    update+=(--no-traffic --tag "$tag" --revision-suffix "$tag" --min-instances 0 --max-instances 1)
+  fi
+  "${update[@]}"
+}
 
 cmd="${1:-}"; shift || true
 case "$cmd" in
   preparar|pesos|json) "$cmd" ;;
   desplegar|probar) "$cmd" "${1:?pro o mini}" ;;
-  contexto) contexto "${1:?pro o mini}" "${2:?tokens}" ;;
+  contexto) contexto "${1:?pro o mini}" "${2:?tokens}" "${3:-}" ;;
   *) sed -n 2,12p "$0"; exit 2 ;;
 esac

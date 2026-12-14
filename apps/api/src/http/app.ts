@@ -17,7 +17,7 @@ import { GiftVouchers } from "../application/gift-vouchers.js";
 import type { PaymentWebhook } from "../application/webhook.js";
 import { apiError } from "../application/chat.js";
 import type { ChatGateway } from "../application/chat.js";
-import { createChatInput, defaultMaxCompletionTokens } from "../domain/chat.js";
+import { createChatInput, defaultMaxCompletionTokens, modelOutputLimit, outputBudget } from "../domain/chat.js";
 import { createResponsesInput, toChatRequest } from "../domain/responses.js";
 import {
   createMessagesInput, messagesToChat, nativeMaxUsesOf, toAnthropicError, webSearchShortcutQuery,
@@ -208,7 +208,7 @@ export function createApp({
   });
   app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled }));
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
-  const maxOutputTokens = Math.min(maxCompletionTokens ?? defaultMaxCompletionTokens, 4096);
+  const maxOutputTokens = maxCompletionTokens ?? defaultMaxCompletionTokens;
   // The chat's model list, public so a visitor can read it before getting access. Built from this gateway's own
   // catalog only: it never asks an upstream (/health, /v1/models), so opening the chat starts no GPU.
   const chatModelList = chatCatalog(models, chatModels, maxOutputTokens);
@@ -220,7 +220,7 @@ export function createApp({
     // default and interfaces are optional metadata for clients such as `clabe402` (see apps/cli/README.md): the
     // first model is the default, and every model is served on the three coding APIs.
     object: "list", data: models.map((m, index) => ({
-      ...m.public, max_output_tokens: maxOutputTokens, default: index === 0, interfaces: ["chat_completions", "responses", "messages"],
+      ...m.public, max_output_tokens: modelOutputLimit(m.maxContext, maxOutputTokens), default: index === 0, interfaces: ["chat_completions", "responses", "messages"],
     })),
   }));
   // Probes the GPU (and starts the EC2 instance when it does not answer). Debounced: a probe at most every 30 s.
@@ -602,10 +602,13 @@ export function createApp({
   async function prepareInference(c: Context, account: string, request: Pick<ChatRequest, "model" | "messages"> & Partial<ChatRequest>) {
     const session = threadSessionId.optional().safeParse(c.req.header("X-RefillMX-Session"));
     if (!session.success) return { error: apiError(400, "invalid_session", "X-RefillMX-Session debe ser un UUID.") };
+    if (await trialFor(account)) capTrialTokens(request);
+    const fits = (model: Model) => fitsContext(request, model.maxContext,
+      outputBudget(request, modelOutputLimit(model.maxContext, maxOutputTokens)));
     // A model the chat shows answers itself or fails honestly: no routing mode and no long-context handoff.
     const shown = models.find((m) => m.public.id === request.model);
     if (shown && chatVisible(chatModels, shown.public.id)) {
-      if (shown !== models[0] && !fitsContext(request, shown.maxContext)) {
+      if (!fits(shown)) {
         return { error: apiError(400, "context_length_exceeded",
           "Esta conversación ya es demasiado larga para este modelo. Abre un hilo nuevo para seguir.") };
       }
@@ -625,13 +628,19 @@ export function createApp({
     }
     // A model served with a short context (e.g. Nemotron at 64k) never hands a long request to another model when it
     // was asked for by name: it fails with 400. A model auto_saver picked on its own does go back to the primary.
-    if (model !== primary && !fitsContext(request, model.maxContext)) {
+    if (!fits(model)) {
       if (model === asked) return { error: apiError(400, "context_length_exceeded",
         "Esta conversación ya es demasiado larga para este modelo. Abre un hilo nuevo para seguir.") };
       console.log("Contexto largo para", model.public.id, "→", primary.public.id);
       model = primary;
+      if (!fits(primary)) {
+        return { error: apiError(400, "context_length_exceeded",
+          "Esta conversación ya es demasiado larga para este modelo. Abre un hilo nuevo para seguir.") };
+      }
     }
-    const fallbackModel = mode === "auto_saver" && asked === primary && model === secondary ? primary : undefined;
+    const fallbackModel = mode === "auto_saver" && asked === primary && model === secondary &&
+      fits(primary)
+      ? primary : undefined;
     return { model, sessionId: session.data, fallbackModel };
   }
 
@@ -686,8 +695,11 @@ export function createApp({
   /** Caps max tokens for a trial account's request. */
   function capTrialTokens(request: { max_tokens?: number | null; max_completion_tokens?: number | null }) {
     const cap = trial.maxCompletionTokens;
-    request.max_tokens = Math.min(request.max_tokens ?? cap, cap);
-    if (request.max_completion_tokens != null) request.max_completion_tokens = Math.min(request.max_completion_tokens, cap);
+    if (request.max_completion_tokens != null) {
+      request.max_completion_tokens = Math.min(request.max_completion_tokens, cap);
+    } else {
+      request.max_tokens = Math.min(request.max_tokens ?? cap, cap);
+    }
   }
   // Trial accounts may use any catalog model as asked. Only the AWS GPU (primary) keeps the no-wake rule, and says so
   // with a 503 instead of switching models. Extra models (Cloud Run) start on demand with the request.
@@ -702,7 +714,7 @@ export function createApp({
     return model;
   }
   /** Trial checks before an inference: expiry, own rate, token cap, allowed model and one request at a time. */
-  async function trialLane(c: Context, account: string, request: { max_tokens?: number | null; max_completion_tokens?: number | null },
+  async function trialLane(c: Context, account: string,
     model: Model, run: (model: Model) => Promise<Response>) {
     const info = await trialFor(account);
     if (!info) return run(model);
@@ -710,7 +722,6 @@ export function createApp({
     if (!await store.rate("chat:trial:" + account, trial.ratePerMinute, 60) || !await store.rate("chat:ip:" + clientIp(c), 30, 60)) {
       return limit();
     }
-    capTrialTokens(request);
     const chosen = await trialModel(model);
     if (!("public" in chosen)) return chosen;
     const release = trialGate.tryAcquire(account);
@@ -779,7 +790,7 @@ export function createApp({
     });
     const resolved = await prepareInference(c, account, input.data);
     if ("error" in resolved) return resolved.error;
-    return trialLane(c, account, input.data, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
+    return trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
       sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
       clabe402Events: c.req.header("X-Clabe402-Events") === "1", liveEligible: true,
@@ -800,7 +811,7 @@ export function createApp({
     const chatRequest = toChatRequest(input.data);
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return resolved.error;
-    return trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
+    return trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
@@ -835,7 +846,7 @@ export function createApp({
     if ("error" in resolved) return toAnthropicError(resolved.error!);
     const nativeMaxUses = nativeMaxUsesOf(input.data);
     const shortcutQuery = webSearchShortcutQuery(input.data);
-    const response = await trialLane(c, account, chatRequest, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
+    const response = await trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,

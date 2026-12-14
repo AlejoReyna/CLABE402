@@ -59,7 +59,7 @@ export function renderConnectCard(native: boolean): string {
 
 export function createConnect(deps: ConnectDeps): ConnectController {
   let selected: ClientId = clients[0]!.id;
-  let model = { id: "qwen3.6-35b-a3b", label: "Qwen 3.6 35B A3B", maxOutput: DEFAULT_MAX_OUTPUT_TOKENS };
+  let model = { id: "qwen3.6-35b-a3b", label: "Qwen 3.6 35B A3B", maxOutput: DEFAULT_MAX_OUTPUT_TOKENS, context: DEFAULT_CONTEXT_TOKENS };
   let loadedFor = "";
   let confirmTimer: number | undefined;
   let armed = false;
@@ -77,7 +77,7 @@ export function createConnect(deps: ConnectDeps): ConnectController {
     if (!origin || !apiKey) return null;
     return {
       baseUrl: origin + "/v1", apiKey, model: model.id, modelLabel: model.label,
-      maxOutput: model.maxOutput, context: DEFAULT_CONTEXT_TOKENS,
+      maxOutput: model.maxOutput, context: model.context,
     };
   };
 
@@ -122,6 +122,7 @@ export function createConnect(deps: ConnectDeps): ConnectController {
           id: first.id,
           label: first.label.replace(/\s*\(.*\)\s*$/, ""),
           maxOutput: first.max_output_tokens ?? DEFAULT_MAX_OUTPUT_TOKENS,
+          context: first.context_length ?? DEFAULT_CONTEXT_TOKENS,
         };
         paint();
       }

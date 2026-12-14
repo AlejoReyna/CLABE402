@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ChatRequest } from "../ports/services.js";
-import { defaultMaxCompletionTokens, isAllowedImageUrl } from "./chat.js";
+import { defaultMaxCompletionTokens, isAllowedImageUrl, modelOutputLimit } from "./chat.js";
 import { webToolDefinitions, type ServerToolExecution } from "./web-tools.js";
 
 /**
@@ -68,7 +68,7 @@ export function createMessagesInput(maxCompletionTokens = defaultMaxCompletionTo
     messages: z.array(message).min(1).max(2048),
     system: z.union([z.string(), z.array(otherBlock)]).optional(),
     // Claude Code asks for 32k; the gateway caps output at its own limit instead of refusing.
-    max_tokens: z.number().int().min(1).transform((value) => Math.min(value, maxCompletionTokens, 4096)),
+    max_tokens: z.number().int().min(1).transform((value) => Math.min(value, modelOutputLimit(undefined, maxCompletionTokens))),
     stream: z.boolean().optional(),
     tools: z.array(tool).max(256).optional(),
     tool_choice: z.object({ type: z.string(), name: z.string().optional() }).passthrough().optional(),

@@ -147,7 +147,7 @@ test("T4/V-05 integración: concurrencia con búsquedas nunca deja saldo negativ
   // Saldo para cubrir exactamente UNA reserva de peor caso (tokens predichos + 5×precio).
   const input = { model: "qwen3.6-35b-a3b", messages: [{ role: "user", content: "busca el clima" }], tools: serverToolDefinitions };
   const promptBudget = Buffer.byteLength(JSON.stringify(input)) * 2 + 512;
-  const predicted = quote(model.price, promptBudget, 1024, fx, markup).mxn;
+  const predicted = quote(model.price, promptBudget, 4096, fx, markup).mxn;
   const required = (predicted > 100_000n ? predicted : 100_000n) + 5n * unit;
   await f.seed(user.id, required);
   const send = () => fetch(f.url + "/v1/chat/completions", {

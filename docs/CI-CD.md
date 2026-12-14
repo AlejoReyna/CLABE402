@@ -97,3 +97,10 @@ Los instaladores de macOS no están firmados ni notarizados. Para firmarlos, agr
 ## Reversión
 
 Si un despliegue falla, Lightsail mantiene activa la versión anterior y el workflow falla en rojo. Para regresar a una imagen previa sin un nuevo commit, ejecuta `scripts/deploy-lightsail.mjs` con la referencia anterior (`:refillmx.app.<N>`), como indica el README.
+
+
+### Contexto y salida de inferencia
+
+`MAX_COMPLETION_TOKENS` fija el máximo global del gateway (16,384 por defecto). Sin un límite explícito en la petición, la API usa hasta 4,096. El catálogo publica el límite efectivo de cada modelo. Los modelos con una ventana corta dejan al menos la mitad del contexto para la entrada. El límite de salida de la promoción se configura aparte con `TRIAL_MAX_COMPLETION_TOKENS`.
+
+Gemma puede probarse en una revisión de Cloud Run con `./infra/gcp-gpu/gpu-gcp.sh contexto mini 131072 ctx128-prueba`. La etiqueta permite llamar directamente a la revisión. Mantén el `maxContext` de Gemma en `UPSTREAM_EXTRA_MODELS` alineado con la revisión que recibe tráfico. Actualízalo a 131072 después de verificar el arranque de la GPU y pasar tráfico a la revisión validada. Si se revierte Gemma a 65,536, revierte también el catálogo. Qwen en EC2 usa un contexto independiente, publicado por `UPSTREAM_MODEL_MAX_CONTEXT`.

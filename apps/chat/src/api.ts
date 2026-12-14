@@ -304,7 +304,7 @@ export async function cancelStream(streamId: string): Promise<void> {
 }
 
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
-  signal: AbortSignal, maxTokens = 1024, onEvent?: (event: Clabe402Event) => void,
+  signal: AbortSignal, maxTokens = 4096, onEvent?: (event: Clabe402Event) => void,
   options: { webOn?: boolean; onStreamId?: (id: string) => void; onReasoning?: (text: string) => void } = {}): Promise<StreamResult> {
   const mode = model.serverTools ?? "loop";
   const webOn = options.webOn ?? true;
