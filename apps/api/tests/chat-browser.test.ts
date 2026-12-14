@@ -87,12 +87,13 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       const tag = String(width);
       const { page, errors, close } = await open(width, height);
 
-      // 1. Clean chat: greeting, four task cards, balance pill.
-      assert.equal(await page.locator("[data-task]").count(), 4);
+      // 1. Clean chat: dot-matrix welcome stage, greeting, balance pill (no suggested prompt grid).
+      assert.equal(await page.locator("[data-task]").count(), 0);
       assert.equal(await page.textContent("#balance-pill"), "$0.00");
       await page.waitForSelector("#model-button[data-ready=true]");
       assert.equal(await page.title(), "CLABE402 · Chat");
-      assert.ok(await page.isVisible(".home-logo"));
+      assert.ok(await page.isVisible("#welcome-dots"));
+      assert.ok(await page.isVisible("#greeting"));
       const pinned = await page.evaluate(() => ({ threads: document.getElementById("app")!.dataset.threads, wallet: document.getElementById("app")!.dataset.wallet }));
       assert.deepEqual(pinned, width >= 1180 ? { threads: "pinned", wallet: "pinned" } : { threads: "closed", wallet: "closed" });
       await shot(page, tag + "-1-chat-limpio");

@@ -128,7 +128,8 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     assert.ok(await page.locator("#explore-chip").isVisible());
     assert.equal(await page.textContent("#explore-label"), "Modo exploración");
     assert.equal(await page.textContent("#greeting"), "Explora Clabe402");
-    assert.equal(await page.textContent("#home-sub"), "Conoce el chat y sus herramientas. Activa tu acceso anticipado para comenzar a conversar.");
+    assert.ok(await page.isVisible("#welcome-dots"));
+    assert.equal(await page.locator("#home-sub").count(), 0);
     assert.equal(await page.textContent("#balance-pill"), "$0.00");
     assert.equal(await page.getAttribute("#open-wallet", "data-empty"), "false", "no red warning for a visitor");
     assert.ok(await page.locator("#input").isEnabled());
