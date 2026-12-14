@@ -1494,8 +1494,8 @@ function openVoucherModal(existing?: AdminVoucher) {
           count: Number(data.get("count")),
           access_hours: Number(data.get("access_hours") ?? 24),
         });
-        // Enlace listo para LinkedIn: la portada llena el código desde el #.
-        const link = (code: string) => `https://www.clabe402.xyz/#${encodeURIComponent(code)}`;
+        // Enlace listo para LinkedIn: la página de acceso llena el código desde el #.
+        const link = (code: string) => `https://www.clabe402.xyz/acceso#${encodeURIComponent(code)}`;
         closeModal();
         openModal(`
           ${modalHead("Voucher creado", "Guarda estos códigos ahora (copiar o descargar): es la única vez que se muestran. En la BD solo queda su SHA-256 y la lista del admin ya no puede recuperarlos.")}

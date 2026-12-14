@@ -3,7 +3,7 @@ import { defineConfig } from "vite";
 export default defineConfig({
   build: {
     target: "es2022",
-    // acceso.html = portada / (acceso anticipado); index.html = panel web (/demo, /fund, /pay).
+    // acceso.html = /acceso (acceso anticipado; la portada / es public/home.html); index.html = panel web (/demo, /fund, /pay).
     rollupOptions: { input: { main: "index.html", acceso: "acceso.html", vincular: "vincular.html" } },
   },
   server: {

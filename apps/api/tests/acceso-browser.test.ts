@@ -45,7 +45,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
             headers: { "Content-Type": response.headers.get("Content-Type") ?? "application/json" } });
         }
         if (url.pathname === "/chat/") return route.fulfill({ status: 200, body: "<h1>chat</h1>", contentType: "text/html" });
-        const file = url.pathname === "/" ? "acceso.html" : url.pathname.slice(1);
+        const file = url.pathname === "/acceso" ? "acceso.html" : url.pathname === "/" ? "home.html" : url.pathname.slice(1);
         try {
           return route.fulfill({ status: 200, body: await readFile(join(dist, file)), contentType: types[extname(file)] ?? "application/octet-stream" });
         } catch {
@@ -67,7 +67,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       // 1. Portada limpia y canje de voucher dentro de la tarjeta.
       const context = await open(width, height);
       const page = await context.newPage();
-      await page.goto(ORIGIN + "/");
+      await page.goto(ORIGIN + "/acceso");
       await page.locator("#stage-qr #qr-img.qr-dim[src^='data:image/png']").waitFor({ state: "attached" });
       assert.equal(await page.locator("[data-icon]").count(), 0, "no icons or arrows");
       assert.equal(await page.locator("#state-seg").count(), 0, "no preview switcher");
@@ -167,7 +167,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       // 2. QR CoDi de $0.01: QR real, pago por webhook, bono de $20 y Redimido.
       const qrContext = await open(width, height);
       const qrPage = await qrContext.newPage();
-      await qrPage.goto(ORIGIN + "/");
+      await qrPage.goto(ORIGIN + "/acceso");
       if (width < 640) await qrPage.click('[data-tab="qr"]');
       await qrPage.fill("#qr-phone", "56" + String(Math.floor(Math.random() * 9e7 + 1e7)));
       await qrPage.click("#qr-start");
@@ -189,7 +189,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
       // 3. Push CoDi: celular y espera.
       const pushContext = await open(width, height);
       const pushPage = await pushContext.newPage();
-      await pushPage.goto(ORIGIN + "/");
+      await pushPage.goto(ORIGIN + "/acceso");
       if (width < 640) {
         await pushPage.click('[data-tab="push"]');
         await pushPage.waitForTimeout(500);
@@ -210,7 +210,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
     for (const [width, height] of [[1280, 820], [375, 812]] as const) {
       const late = await open(width, height);
       const latePage = await late.newPage();
-      await latePage.goto(ORIGIN + "/");
+      await latePage.goto(ORIGIN + "/acceso");
       await latePage.locator('[data-card="qr"].is-redeemed').waitFor({ state: "attached" });
       assert.match(await latePage.locator('[data-card="voucher"] .redeemed-label').innerText(), /Redimido[\s\S]*Alguien más/);
       assert.equal(await latePage.locator('[data-card="push"].is-redeemed').count(), 0);
@@ -224,7 +224,7 @@ test("acceso anticipado: voucher, QR CoDi de $0.01 pagado y push; las tarjetas p
     // Logo animado: tres momentos del ciclo de 2 s (Sor Juana, Arco, ajolote).
     const motion = await open(1280, 820, true);
     const page = await motion.newPage();
-    await page.goto(ORIGIN + "/");
+    await page.goto(ORIGIN + "/acceso");
     for (const [index, wait] of [[0, 600], [1, 2000], [2, 2000]] as const) {
       await page.waitForTimeout(wait);
       if (shots) await page.locator("#brand-logo").screenshot({ path: join(shots, `logo-${index + 1}.png`) });
