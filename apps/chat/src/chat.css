@@ -973,3 +973,4 @@ body.doc-page { overflow: auto; background: var(--bg-page); }
 .balance-hero .label > span:first-child { white-space: nowrap; }
 .balance-hero .label { align-items: center; gap: .5rem; }
 .model-option-head strong, .model-option-detail, .model-option-price { white-space: nowrap; }
+.access-or { text-align: center; font-size: .8rem; margin: .2rem 0 0; }

@@ -114,7 +114,7 @@ export function install() {
       return json({ object: "list", default: models[0]!.id, data: models.map((model, index) => ({ ...model, name: model.label,
         available: true, default: index === 0, tier: index === 0 ? "primary" : "managed" })) });
     }
-    if (path === "/v1/public/config") return json({ allow_test_cent: false, cli_npx: true });
+    if (path === "/v1/public/config") return json({ allow_test_cent: false, cli_npx: true, email_login: true });
     if (path === "/v1/early-access/status") return json({ codi_open: true, slots_taken: { voucher: false, qr: false, push: false } });
     if (path === "/v1/account/access") {
       if (!new Headers(init.headers).get("Authorization")) return error(401, "invalid_api_key", "Proporciona una clave válida.");
@@ -127,6 +127,14 @@ export function install() {
       const rows = [...state.usage].map(([model, r]) => ({ model, requests: r.requests, prompt_tokens: r.prompt,
         completion_tokens: r.completion, cost_mxn: m(r.cost) }));
       return json({ total_mxn: m(rows.reduce((s, r) => s + Number(r.cost_mxn), 0)), models: rows });
+    }
+    if (path === "/v1/auth/email/request-code" && method === "POST") {
+      return json({ sent: true, email_masked: String(body.email ?? "").replace(/^(.).*@/, "$1***@"), expires_in_minutes: 10 }, 202);
+    }
+    if (path === "/v1/auth/email/verify-code" && method === "POST") {
+      if (String(body.code ?? "") !== "123456") return error(401, "invalid_code", "El código no es válido o ya venció.");
+      state.balance = 0;
+      return json({ api_key: "sk-refill-" + "e".repeat(43), handle: "mail-demo", balance_mxn: "0.00", created: true }, 201);
     }
     if (path === "/v1/account/email") return error(501, "email_not_available", "Muy pronto podrás guardar tu saldo con tu correo.");
     if (path === "/v1/vouchers/redeem") {
