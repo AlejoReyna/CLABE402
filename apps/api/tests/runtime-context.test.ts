@@ -5,7 +5,7 @@ import { ChatGateway } from "../src/application/chat.js";
 import { HttpWebSearch } from "../src/adapters/web-search.js";
 import { createChatInput } from "../src/domain/chat.js";
 import { catalog } from "../src/domain/catalog.js";
-import { RUNTIME_CONTEXT_MARKER } from "../src/domain/identity.js";
+import { RUNTIME_CONTEXT_MARKER, runtimeSystemPrompt } from "../src/domain/identity.js";
 import { createMessagesInput, messagesToChat } from "../src/domain/messages.js";
 import { createResponsesInput, toChatRequest } from "../src/domain/responses.js";
 import { serverToolDefinitions } from "../src/domain/web-tools.js";
@@ -260,5 +260,22 @@ test("web_fetch rejects non-https and private hosts before any network call", as
   await assert.rejects(web.fetch("https://127.0.0.1/admin"), /IP no pública/);
   await assert.rejects(web.fetch("https://localhost/admin"), /no público/);
   await assert.rejects(web.fetch("https://169.254.169.254/latest/meta-data/"), /IP no pública/);
+});
+
+test("runtime identity matches model family: Gemma reports Google, Qwen reports Tongyi", () => {
+  const gemmaPrompt = runtimeSystemPrompt(
+    { public: { id: "gemma-4-26b", label: "Mini - Gemma 4 26B" }, upstream: "nvidia/Gemma-4-26B-A4B-NVFP4" },
+    { provider: "Google Cloud Run", gpu: "NVIDIA RTX PRO 6000 (1/2) 48 GB", region: "us-central1" },
+    false,
+  );
+  assert.match(gemmaPrompt, /familia Gemma desarrollado por Google/);
+  assert.doesNotMatch(gemmaPrompt, /Tongyi|Alibaba/);
+
+  const qwenPrompt = runtimeSystemPrompt(
+    { public: { id: "qwen3.6-35b-a3b", label: "Qwen 3.6" }, upstream: "Qwen/Qwen3.6-35B-A3B-FP8" },
+    runtime,
+    false,
+  );
+  assert.match(qwenPrompt, /Tongyi \(Alibaba\)/);
 });
 
