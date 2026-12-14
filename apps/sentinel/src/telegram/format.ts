@@ -40,17 +40,27 @@ export function formatEstado(snap: SystemSnapshot, s: Settings): string {
   const prof = snap.profile.toUpperCase();
   const updated = formatTimeMonterrey(snap.at, s.TZ_DISPLAY);
 
+  const nanoLine = snap.gateway.deploymentMode === "dual"
+    ? `Nano (${s.GATEWAY_NANO_MODEL_ID})  ${snap.gateway.nanoListed ? "🟢 En catálogo" : "⚪ No publicado"}`
+    : null;
+  const deployNote = snap.gateway.deploymentMode === "single"
+    ? "Despliegue: Mini (Gemma) · producción"
+    : "Despliegue: dual Mini+Nano (media RTX)";
+
   return [
     "🛡 CLABE402 SENTINEL",
     "━━━━━━━━━━━━━━━━━━━━",
     `${em} ${title}`,
     "",
     `📍 Google Cloud · ${snap.cloudRun.region}`,
-    `🤖 Gemma 4 26B`,
+    `🔵 Mini · Gemma 4 26B`,
+    snap.gateway.deploymentMode === "dual" ? `🟢 Nano · Qwen3 1.7B` : null,
     `⚡ ${snap.gpu.label}`,
+    deployNote,
     "",
     `GPU          ${gpuOn}`,
-    `Modelo       ${modelo}`,
+    `Mini         ${modelo}`,
+    nanoLine,
     `Gateway      ${gw}`,
     `Streaming    ${stream}`,
     "",
@@ -74,7 +84,7 @@ export function formatEstado(snap: SystemSnapshot, s: Settings): string {
     `🛡 Modo: ${prof}`,
     `🕐 Actualizado: ${updated}`,
     "━━━━━━━━━━━━━━━━━━━━",
-  ].join("\n");
+  ].filter((line): line is string => line != null).join("\n");
 }
 
 export function inlineEstadoKeyboard() {

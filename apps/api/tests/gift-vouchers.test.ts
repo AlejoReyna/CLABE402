@@ -112,7 +112,7 @@ test("the email carries the code and a redeem link, and a failing mailer does no
   const payload = sent[0]!;
   assert.equal(payload.template, "gift_voucher");
   assert.equal(payload.code, outcome.value.code);
-  assert.equal(payload.redeem_url, "https://vitalik-satoshi.getanepub.com/#" + outcome.value.code);
+  assert.equal(payload.redeem_url, "https://vitalik-satoshi.getanepub.com/acceso#" + outcome.value.code);
   assert.equal(payload.sender_name, "Ramón");
   assert.equal(outcome.value.email_dispatched, true);
 

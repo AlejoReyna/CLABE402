@@ -262,7 +262,7 @@ ${code("Encabezado requerido", authHeader, { highlight: false })}
 
 ${heading("autenticacion", "como-obtenerla", "Cómo obtener y consultar tu llave")}
 <ul>
-  <li><strong>Desde la web:</strong> tras activar tu acceso en <a href="https://www.clabe402.xyz/" target="_blank" rel="noopener noreferrer">www.clabe402.xyz</a>, abre <strong>Configurar en otra app</strong> en ese mismo navegador. En el panel <strong>Tu API Key</strong> puedes mostrarla (<strong>Mostrar API Key</strong>) o copiarla (<strong>Copiar</strong>) mientras tu sesión siga activa.</li>
+  <li><strong>Desde la web:</strong> tras activar tu acceso en <a href="https://www.clabe402.xyz/acceso" target="_blank" rel="noopener noreferrer">www.clabe402.xyz/acceso</a>, abre <strong>Configurar en otra app</strong> en ese mismo navegador. En el panel <strong>Tu API Key</strong> puedes mostrarla (<strong>Mostrar API Key</strong>) o copiarla (<strong>Copiar</strong>) mientras tu sesión siga activa.</li>
   <li><strong>Desde la terminal (vinculación):</strong> <code>npx clabe402 login --vincular</code> emite una llave independiente para esa terminal (<code>created_via = terminal</code>) sin exponer la llave del navegador.</li>
   <li><strong>Formato técnico:</strong> todas las llaves empiezan con el prefijo <code>sk-refill-</code> seguido de 43 caracteres base64url. El servidor solo almacena su hash SHA-256.</li>
 </ul>
