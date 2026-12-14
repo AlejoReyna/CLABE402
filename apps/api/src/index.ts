@@ -65,7 +65,8 @@ const app = createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup: () => upstream.warmup(),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT,
-  terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
+  terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,
+  adminApiKey: settings.ADMIN_API_KEY, adminOrigins: settings.ADMIN_ORIGINS, minChatReserveMxn: settings.MIN_CHAT_RESERVE_MXN, voucherPerIpDaily: settings.VOUCHER_MAX_PER_IP_DAY,
 });
 app.get("/assets/*", serveStatic({ root: ui }));
 app.get("/kubo.svg", serveStatic({ root: ui }));
@@ -86,6 +87,13 @@ app.get("/chat/privacidad.html", serveStatic({ path: chatDist + "privacidad.html
 app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (path) => path.replace(/^\/chat/, "") }));
 app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
 app.get("/pay/:id", indexPage);
+// Admin Console (apps/admin built with ADMIN_BASE=/admin/). Same origin as /v1, only the API key in sessionStorage.
+const adminDist = fileURLToPath(new URL("../../admin/dist/", import.meta.url));
+const adminPage = serveStatic({ path: adminDist + "index.html" });
+app.get("/admin", (c) => c.redirect("/admin/"));
+app.get("/admin/", adminPage);
+app.get("/admin/assets/*", serveStatic({ root: adminDist, rewriteRequestPath: (path) => path.replace(/^\/admin/, "") }));
+app.get("/admin/favicon.png", serveStatic({ path: adminDist + "favicon.png" }));
 
 const server = serve({ fetch: app.fetch, port: settings.PORT }, ({ port }) => console.log("Clabe402 · puerto", port));
 

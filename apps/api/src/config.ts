@@ -41,6 +41,12 @@ const schema = z.object({
   INVITE_REQUIRED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   // Operator secret for POST /v1/admin/vouchers (paid voucher batches). Unset = those routes answer 404.
   ADMIN_TOKEN: z.string().trim().min(32).optional(),
+  // Admin Console key (Bearer). Falls back to ADMIN_TOKEN when unset. Unset = /v1/admin/* answers 404.
+  ADMIN_API_KEY: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().min(16).optional()),
+  // Comma-separated https origins of a standalone Admin Console build, allowed by CORS.
+  ADMIN_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
+    .pipe(z.array(https.transform((value) => new URL(value).origin))),
   VOUCHER_MAX_PER_IP_DAY: z.coerce.number().int().min(1).max(50).default(2),
   GIFT_EMAIL_LAMBDA_NAME: optionalString,
   GIFT_EMAIL_AWS_REGION: optionalString,
