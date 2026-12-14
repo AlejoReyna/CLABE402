@@ -1,0 +1,23 @@
+{
+  "name": "@clabe402/sentinel",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=.env src/index.ts",
+    "start": "node --env-file-if-exists=.env dist/index.js",
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "simulate": "tsx --env-file-if-exists=.env tests/simulate-incident.ts"
+  },
+  "dependencies": {
+    "google-auth-library": "^10.5.0",
+    "grammy": "^1.38.4",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.20.0"
+  }
+}

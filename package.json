@@ -6,7 +6,7 @@
   "engines": { "node": ">=22" },
   "scripts": {
     "dev": "pnpm --parallel --filter api --filter ui dev",
-    "test": "pnpm --filter api test"
+    "test": "pnpm --filter api test && pnpm --filter @clabe402/sentinel test"
   },
   "devDependencies": { "typescript": "~5.9.3" }
 }
