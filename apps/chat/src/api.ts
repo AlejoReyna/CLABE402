@@ -121,13 +121,14 @@ export type StreamResult =
 
 /** Streams a reply. A 402 is not an error here: it comes back as { kind: "payment" } with its CoDi charge. */
 export async function streamChat(model: Model, messages: ChatMessage[], onText: (text: string) => void,
-  signal: AbortSignal): Promise<StreamResult> {
+  signal: AbortSignal, webSearch = false): Promise<StreamResult> {
   const response = await fetch(endpoint("/v1/chat/completions"), {
     method: "POST",
     headers: authHeaders(true),
     body: JSON.stringify({
       model: model.id, messages, stream: true, stream_options: { include_usage: true },
       max_tokens: Math.min(1500, model.maxOutput),
+      ...(webSearch ? { web_search: true } : {}),
     }),
     signal, referrerPolicy: "no-referrer", credentials: "omit",
   });

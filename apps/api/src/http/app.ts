@@ -173,10 +173,35 @@ export function createApp({
   // Paid voucher batches. The batch is backed by one CoDi charge for count × amount × uses, and its codes only
   // redeem once the signed Pey webhook marks that charge PAID. Operator-only: send ADMIN_TOKEN as Bearer.
   const adminDigest = adminToken ? createHash("sha256").update(adminToken).digest() : undefined;
-  const isAdmin = (c: Context) => {
-    const given = /^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1];
-    return Boolean(adminDigest && given && timingSafeEqual(createHash("sha256").update(given).digest(), adminDigest));
-  };
+  const matchesAdmin = (given?: string) =>
+    Boolean(adminDigest && given && timingSafeEqual(createHash("sha256").update(given).digest(), adminDigest));
+  const isAdmin = (c: Context) => matchesAdmin(/^Bearer (\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1]);
+
+  const gateInput = z.object({ token: z.string().trim().min(16).max(200) }).strict();
+  app.post("/v1/auth/gate", async (c) => {
+    const ip = clientIp(c);
+    if (!await store.rate("gate:ip:" + ip, 10, 3600)) return limit();
+    const input = gateInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_gate_key", "Escribe una clave de acceso válida.");
+    const token = input.data.token;
+    const isOperator = matchesAdmin(token);
+    let apiKey: string | undefined;
+    let handle = "";
+    if (isOperator) {
+      const session = await store.createSession();
+      apiKey = session.api_key;
+      handle = session.handle;
+    } else if (/^sk-refill-[\w-]{43}$/.test(token) && await store.authenticate(token)) {
+      apiKey = token;
+    }
+    if (!apiKey) return apiError(401, "invalid_gate_key", "Clave de administrador o API key inválida.");
+    if (inviteRequired) {
+      setCookie(c, gateCookie, apiKey, {
+        httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400,
+      });
+    }
+    return c.json({ api_key: apiKey, handle, admin: isOperator }, 200);
+  });
   const mintInput = z.object({
     count: z.number().int().min(1).max(100),
     amount_mxn: z.number().min(1).max(100).multipleOf(0.01),

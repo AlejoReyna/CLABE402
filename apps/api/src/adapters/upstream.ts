@@ -15,7 +15,7 @@ export class UpstreamHttp implements LlmProvider {
   complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
     const {
       max_completion_tokens: _maxCompletion, max_tokens: _maxTokens, stream_options: _options,
-      reasoning_effort: effort, prompt_cache_key: _cacheKey, ...forward
+      reasoning_effort: effort, prompt_cache_key: _cacheKey, web_search: _webSearch, ...forward
     } = request;
     const timeout = AbortSignal.timeout(this.timeoutMs);
     return fetch(this.url.replace(/\/$/, "") + "/chat/completions", {

@@ -49,6 +49,8 @@ const chatFields = z.object({
   user: z.string().max(128).optional(),
   // Sent by coding agents (Kimi Code, Codex-style clients) as a cache hint. Accepted and not forwarded.
   prompt_cache_key: z.string().max(256).optional(),
+  // Opt-in server-side web_search / fetch_url tool loop for the web app. Accepted and not forwarded.
+  web_search: z.boolean().nullable().optional(),
 });
 
 export function createChatInput(maxCompletionTokens = defaultMaxCompletionTokens) {

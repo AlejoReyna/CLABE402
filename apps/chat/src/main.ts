@@ -18,6 +18,7 @@ const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español d
   "idioma. Eres claro y breve; usas listas cortas y bloques de código solo cuando ayudan. Si no sabes algo, lo dices.";
 const HISTORY_TURNS = 12;
 const PRO_STORE = "rfl.chat.pro";
+const WEB_STORE = "rfl.chat.web";
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const app = $("app");
@@ -28,6 +29,7 @@ const form = $<HTMLFormElement>("composer");
 const input = $<HTMLTextAreaElement>("input");
 const sendButton = $<HTMLButtonElement>("send");
 const proButton = $<HTMLButtonElement>("model-pro");
+const webButton = $<HTMLButtonElement>("web-search");
 const threadsPanel = $("threads");
 const walletPanel = $("wallet");
 const scrim = $("scrim");
@@ -306,12 +308,13 @@ async function respond() {
     const model = currentModel();
     if (!model) throw new Error("El servicio no tiene modelos disponibles ahora.");
     const history: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => ({ role: m.role, content: m.text }));
+    const webEnabled = webButton.getAttribute("aria-pressed") === "true";
     const result = await streamChat(model, [{ role: "system", content: SYSTEM_PROMPT }, ...history], (partial) => {
       text = partial;
       bubble.classList.remove("typing");
       renderReply(bubble, partial);
       if (nearBottom()) scrollDown(false);
-    }, controller.signal);
+    }, controller.signal, webEnabled);
     if (result.kind === "payment") {
       li.remove();
       showPayment(result.charge);
@@ -428,6 +431,11 @@ proButton.addEventListener("click", () => {
   proButton.setAttribute("aria-pressed", String(next));
   localStorage.setItem(PRO_STORE, next ? "1" : "");
   renderWalletMain();
+});
+webButton.addEventListener("click", () => {
+  const next = webButton.getAttribute("aria-pressed") !== "true";
+  webButton.setAttribute("aria-pressed", String(next));
+  localStorage.setItem(WEB_STORE, next ? "1" : "0");
 });
 
 /* ─── Balance and the "Tu saldo" panel ────────────────────────────────────── */
@@ -743,6 +751,7 @@ async function boot() {
   allowCent = settings.allow_test_cent;
   proButton.hidden = !catalog.some((m) => m.tier === "pro");
   if (!proButton.hidden && localStorage.getItem(PRO_STORE)) proButton.setAttribute("aria-pressed", "true");
+  webButton.setAttribute("aria-pressed", localStorage.getItem(WEB_STORE) === "0" ? "false" : "true");
   renderWalletMain();
   // Re-render only to label models now that the catalog is known, never over a reply or payment in progress.
   if (!busy && !pendingPayment) renderConversation();

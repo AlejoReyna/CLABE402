@@ -105,6 +105,8 @@ select { appearance: none; background-image: url("data:image/svg+xml,%3Csvg xmln
 textarea, #output { resize: vertical; font: .9rem/1.5 ui-monospace, monospace; }
 .pricing { min-height: 1.3rem; margin: .2rem 0 .63rem; }
 #playground button { margin-top: .6rem; }
+.web-toggle { display: flex; align-items: center; gap: .5rem; margin-top: .55rem; font-size: .88rem; color: var(--muted); cursor: pointer; }
+.web-toggle input[type="checkbox"] { display: inline-block; width: auto; margin: 0; accent-color: var(--yellow); }
 #output { border-left: 2px solid var(--yellow); display: block; background: #161818; padding: .72rem; margin-top: .75rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 21rem; overflow: auto; }
 .history li { display: flex; justify-content: space-between; gap: .7rem; border-top: 1px solid var(--line); padding: .65rem 0; font-size: .92rem; }
 .history li span:last-child { color: var(--muted); white-space: nowrap; }
