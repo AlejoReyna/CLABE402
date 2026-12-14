@@ -239,7 +239,7 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     assert.equal(await page.textContent("#balance-pill"), "$20.00");
     assert.equal(await page.inputValue("#input"), draft);
     assert.equal(f.state.calls, startCalls, "no auto-send after the redeem");
-    assert.match(await page.textContent("#greeting") ?? "", /¿En qué te ayudo\?/);
+    assert.match(await page.textContent("#greeting") ?? "", /¿En qué trabajamos hoy\?/);
     await shot(page, "6-chat-tras-canje");
 
     // The wallet now offers real top-ups.
