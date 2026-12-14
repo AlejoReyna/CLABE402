@@ -27,6 +27,7 @@ import { redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
 import { docsHostSite } from "./docs-site.js";
 import { createAdminRouter } from "./admin.js";
+import { createAuditRouter } from "./audit.js";
 import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
 import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
@@ -91,6 +92,8 @@ type Deps = {
   earlyAccessPerIpDaily?: number;
   /** Models the web chat shows (CHAT_VISIBLE_MODELS / CHAT_DEFAULT_MODEL). Empty = the whole catalog. */
   chatModels?: ChatModelPolicy;
+  /** Read-only jury access (/v1/audit and the Auditores section of the admin panel). Unset = 404. */
+  audit?: import("../adapters/audit-store.js").AuditStore;
   /** Built static docs directory (apps/docs/dist/) served on docsHost before the invite gate. */
   docsDist?: string;
   /** Hostname that serves the static documentation site (defaults to docs.clabe402.xyz). */
@@ -117,7 +120,7 @@ export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
-  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, docsDist, docsHost,
+  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -144,7 +147,8 @@ export function createApp({
   app.use("/v1/*", async (c, next) => {
     await next();
     const status = c.res.status;
-    if (status < 400 || c.req.path.startsWith("/v1/admin") || c.req.path === "/v1/gpu/status") return;
+    if (status < 400 || c.req.path.startsWith("/v1/admin") || c.req.path.startsWith("/v1/audit")
+      || c.req.path === "/v1/gpu/status") return;
     const minute = Math.floor(Date.now() / 60_000);
     if (errorWindow.minute !== minute) errorWindow = { minute, count: 0 };
     if (++errorWindow.count > 300) return;
@@ -445,6 +449,11 @@ export function createApp({
     minChatReserveMxn: minChatReserveMxn ?? "0.100000",
     warmupStatus: () => ({ status: warmupStatus, checked_at: warmupCheckedAt }),
     triggerWarmup: () => triggerWarmup("request"),
+    ...(audit ? { audit } : {}),
+  }));
+  // Jury view (/v1/audit/*): GET only, its own link-based sessions, and no access to charges or the warmup.
+  app.route("/v1/audit", createAuditRouter({
+    ...(audit ? { audit } : {}), store, ...(gpuStatus ? { gpuStatus } : {}), primaryModelId: models[0]!.public.id,
   }));
 
   app.get("/v1/public/charges/:id", async (c) => {

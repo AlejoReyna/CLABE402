@@ -7,7 +7,7 @@ export default defineConfig({
   base: process.env.ADMIN_BASE ?? "/admin/",
   build: {
     target: "es2022",
-    rollupOptions: { input: { main: resolve(__dirname, "index.html") } },
+    rollupOptions: { input: { main: resolve(__dirname, "index.html"), auditoria: resolve(__dirname, "auditoria.html") } },
   },
   server: {
     host: "127.0.0.1",

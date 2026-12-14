@@ -51,6 +51,11 @@ export type AdminConfig = {
   allow_test_cent: boolean; min_chat_reserve_mxn: string;
   warmup_status: string; warmup_checked_at: string | null; environment: string;
 };
+/** Enlace de solo lectura para un juez (/auditoria). El secreto solo se ve al crearlo. */
+export type AdminAuditor = {
+  id: string; label: string; expires_at: string; revoked_at: string | null; created_at: string;
+  sessions: number; requests: number; last_seen_at: string | null; active: boolean;
+};
 export type List<T> = { data: T[]; total: number; limit: number; offset: number };
 
 export class ApiError extends Error {
@@ -108,4 +113,10 @@ export const api = {
   verifyCode: (code: string) => request<{ session_token: string; expires_at: string }>(
     "/v1/admin/auth/verify-code", { method: "POST", body: JSON.stringify({ email, code }) }),
   logout: () => request<{ ok: boolean }>("/v1/admin/auth/logout", { method: "POST" }),
+  auditors: () => request<{ items: AdminAuditor[] }>("/v1/admin/auditors"),
+  createAuditor: (input: { label: string; expires_at?: string }) =>
+    request<{ id: string; label: string; expires_at: string; link_path: string }>(
+      "/v1/admin/auditors", { method: "POST", body: JSON.stringify(input) }),
+  revokeAuditor: (id: string) =>
+    request<{ ok: boolean }>(`/v1/admin/auditors/${encodeURIComponent(id)}/revoke`, { method: "POST" }),
 };
