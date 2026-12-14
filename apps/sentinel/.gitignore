@@ -1,0 +1,4 @@
+data/
+data-sim/
+.env
+dist/

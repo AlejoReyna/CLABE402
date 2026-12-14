@@ -1,0 +1,11 @@
+services:
+  sentinel:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - sentinel-data:/data
+    # No public ports; only outbound Telegram + GCP + HTTPS gateway
+
+volumes:
+  sentinel-data:
