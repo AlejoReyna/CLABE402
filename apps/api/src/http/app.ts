@@ -27,6 +27,8 @@ import { redeemInput } from "../domain/voucher.js";
 import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
 import { docsHostSite } from "./docs-site.js";
 import { createAdminRouter } from "./admin.js";
+import { createAuditRouter } from "./audit.js";
+import { createEmailLoginRouter } from "./email-login.js";
 import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
 import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
@@ -91,10 +93,17 @@ type Deps = {
   earlyAccessPerIpDaily?: number;
   /** Models the web chat shows (CHAT_VISIBLE_MODELS / CHAT_DEFAULT_MODEL). Empty = the whole catalog. */
   chatModels?: ChatModelPolicy;
+  /** Read-only jury access (/v1/audit and the Auditores section of the admin panel). Unset = 404. */
+  audit?: import("../adapters/audit-store.js").AuditStore;
   /** Built static docs directory (apps/docs/dist/) served on docsHost before the invite gate. */
   docsDist?: string;
   /** Hostname that serves the static documentation site (defaults to docs.clabe402.xyz). */
   docsHost?: string;
+  /**
+   * Registro y entrada a la plataforma con correo y código (EMAIL_LOGIN_ENABLED). Cuenta con saldo 0 y llave de la
+   * plataforma; nunca una sesión del panel admin. Sin esto, /v1/auth/email/* responde 404.
+   */
+  emailLogin?: { enabled: boolean; notifier?: import("../ports/services.js").LoginCodeNotifier; signupsPerIpDaily?: number };
 };
 
 const defaultTrial = { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: false };
@@ -117,7 +126,7 @@ export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
-  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, docsDist, docsHost,
+  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost, emailLogin,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -144,7 +153,8 @@ export function createApp({
   app.use("/v1/*", async (c, next) => {
     await next();
     const status = c.res.status;
-    if (status < 400 || c.req.path.startsWith("/v1/admin") || c.req.path === "/v1/gpu/status") return;
+    if (status < 400 || c.req.path.startsWith("/v1/admin") || c.req.path.startsWith("/v1/audit")
+      || c.req.path === "/v1/gpu/status") return;
     const minute = Math.floor(Date.now() / 60_000);
     if (errorWindow.minute !== minute) errorWindow = { minute, count: 0 };
     if (++errorWindow.count > 300) return;
@@ -164,7 +174,7 @@ export function createApp({
     maxAge: 600,
   }));
   if (inviteRequired) {
-    app.use("*", inviteGate((key) => store.authenticate(key)));
+    app.use("*", inviteGate((key) => store.authenticate(key), { emailLogin: Boolean(emailLogin?.enabled) }));
     app.get("/robots.txt", (c) => c.text(robotsTxt));
   }
   app.use("/v1/*", async (c, next) => {
@@ -206,7 +216,8 @@ export function createApp({
     }
     return c.json(await gpuStatus());
   });
-  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled }));
+  const emailLoginEnabled = Boolean(emailLogin?.enabled);
+  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled, email_login: emailLoginEnabled }));
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
   const maxOutputTokens = maxCompletionTokens ?? defaultMaxCompletionTokens;
   // The chat's model list, public so a visitor can read it before getting access. Built from this gateway's own
@@ -437,6 +448,17 @@ export function createApp({
     return c.body(null, 204);
   });
 
+  // Registro y entrada con correo: correo -> código -> llave de la plataforma (saldo 0). No prende la GPU, no regala
+  // saldo y su llave no abre /v1/admin ni /v1/audit, que solo aceptan sus propias sesiones.
+  app.route("/v1/auth/email", createEmailLoginRouter({
+    store, digest: (value) => charges.recipientKey(value), enabled: emailLoginEnabled,
+    ...(emailLogin?.notifier ? { notifier: emailLogin.notifier } : {}),
+    signupsPerIpDaily: emailLogin?.signupsPerIpDaily ?? 20,
+    onSession: (c, apiKey) => {
+      if (inviteRequired) setCookie(c, gateCookie, apiKey, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400 });
+    },
+  }));
+
   // Admin Console API (/v1/admin/*): timing-safe ADMIN_API_KEY, 404 when unconfigured.
   // Includes the legacy paid-voucher mint (POST /vouchers with method) and charge lookup.
   app.route("/v1/admin", createAdminRouter({
@@ -445,6 +467,11 @@ export function createApp({
     minChatReserveMxn: minChatReserveMxn ?? "0.100000",
     warmupStatus: () => ({ status: warmupStatus, checked_at: warmupCheckedAt }),
     triggerWarmup: () => triggerWarmup("request"),
+    ...(audit ? { audit } : {}),
+  }));
+  // Jury view (/v1/audit/*): GET only, its own link-based sessions, and no access to charges or the warmup.
+  app.route("/v1/audit", createAuditRouter({
+    ...(audit ? { audit } : {}), store, ...(gpuStatus ? { gpuStatus } : {}), primaryModelId: models[0]!.public.id,
   }));
 
   app.get("/v1/public/charges/:id", async (c) => {

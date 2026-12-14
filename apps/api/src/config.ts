@@ -128,6 +128,14 @@ const schema = z.object({
   // Remitente SES verificado (identidad en SES de la misma region que GIFT_EMAIL_AWS_REGION).
   ADMIN_2FA_FROM_EMAIL: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().email().max(254).optional()),
+  // 1 = cualquiera puede abrir cuenta en la plataforma con su correo: correo -> código de 6 dígitos -> entra con saldo 0.
+  // Solo da acceso al chat y a la API, nunca al panel admin. Requiere un remitente SES fuera del sandbox.
+  EMAIL_LOGIN_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
+  // Remitente SES verificado para esos códigos. Sin él se usa ADMIN_2FA_FROM_EMAIL.
+  EMAIL_LOGIN_FROM_EMAIL: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
+    z.string().trim().email().max(254).optional()),
+  // Cuentas nuevas por correo que puede abrir una misma red (IP) en 24 h. Entrar a una cuenta existente no cuenta.
+  EMAIL_LOGIN_SIGNUPS_PER_IP_DAY: z.coerce.number().int().min(1).max(1000).default(20),
   // Comma-separated https origins of a standalone Admin Console build, allowed by CORS.
   ADMIN_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(https.transform((value) => new URL(value).origin))),
@@ -169,6 +177,9 @@ export function config(env: NodeJS.ProcessEnv) {
   }
   if ((values.ADMIN_API_KEY ?? values.ADMIN_TOKEN) && !values.ADMIN_2FA_EMAIL) {
     throw new Error("Configuración inválida: ADMIN_2FA_EMAIL (el panel admin exige acceso por correo; configúralo junto con ADMIN_2FA_FROM_EMAIL)");
+  }
+  if (values.EMAIL_LOGIN_ENABLED && !(values.EMAIL_LOGIN_FROM_EMAIL ?? values.ADMIN_2FA_FROM_EMAIL)) {
+    throw new Error("Configuración inválida: EMAIL_LOGIN_FROM_EMAIL (remitente SES verificado para el código de entrada)");
   }
   if (values.ADMIN_2FA_EMAIL && !values.ADMIN_2FA_FROM_EMAIL) {
     throw new Error("Configuración inválida: ADMIN_2FA_FROM_EMAIL (remitente SES verificado para el código OTP)");
