@@ -9,3 +9,6 @@ test-results/
 playwright-report/
 apps/desktop/src-tauri/gen/
 __pycache__/
+
+data/
+
