@@ -103,6 +103,25 @@
           </article>
         </section>
 
+        <!-- Entrar con correo (solo con EMAIL_LOGIN_ENABLED=1): correo -> código -> chat, saldo $0.00 al crear la cuenta. -->
+        <form id="email-login-box" class="grok-card mt-5 p-5 lg:p-6" autocomplete="on" novalidate hidden>
+          <div class="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div class="flex-1 min-w-0">
+              <h2 class="text-[18px] font-medium tracking-[-0.02em] text-[#f4f4f5]">Entra con tu correo</h2>
+              <p class="mt-1 text-[13px] text-[#9a9aa2] leading-relaxed">Te mandamos un código de 6 dígitos. Si es tu primera vez, creamos tu cuenta con saldo $0.00.</p>
+            </div>
+            <label for="email-login-input" class="sr-only">Correo</label>
+            <input id="email-login-input" type="email" autocomplete="email" maxlength="254" placeholder="tu@correo.com" spellcheck="false"
+              class="sm:w-64 h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 text-[14px] text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
+            <label for="email-login-code" class="sr-only">Código de 6 dígitos</label>
+            <input id="email-login-code" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="Código" hidden
+              class="sm:w-32 h-11 px-3.5 rounded-[10px] bg-[#101012] border border-white/[0.08] focus:border-[#c9c9cf]/50 font-digits text-[14px] text-center tracking-widest text-white placeholder:text-[#52525b] focus:outline-none transition-colors">
+            <button type="submit" id="email-login-submit"
+              class="md-ripple md-ripple-dark h-11 px-5 rounded-[10px] bg-[#c9c9cf] hover:bg-[#e4e4e7] text-[13px] font-semibold text-[#0a0a0b] transition-colors disabled:opacity-60 disabled:cursor-wait">Enviarme un código</button>
+          </div>
+          <p id="email-login-hint" class="mt-2 text-[12px] text-[#71717a] leading-relaxed min-h-[1em]" role="status" aria-live="polite"></p>
+        </form>
+
         <div class="mt-8 flex flex-wrap items-center justify-between gap-3 text-[12px] text-[#6e6e77]">
           <span>Todos los métodos acreditan saldo en pesos mexicanos sin suscripción mensual.</span>
           <span class="font-digits">HTTP 402 · CoDi Banxico</span>
