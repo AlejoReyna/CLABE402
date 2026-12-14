@@ -122,9 +122,14 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       assert.equal(f.state.calls, calls, "nothing is sent by itself after the redeem");
       assert.match(await page.evaluate(() => localStorage.getItem("rfl.k")) ?? "", /^sk-refill-/);
       await page.click("#send");
-      await page.waitForSelector(".msg.assistant .bubble:not(.typing)", { timeout: 10_000 });
+      const callsAfterAccess = f.state.calls;
+      await page.waitForSelector(".msg.assistant .bubble:not(.typing)", { timeout: 15_000 });
       assert.match(await page.textContent(".msg.assistant .bubble") ?? "", /Listo desde el gateway/);
       assert.match(await page.textContent("#balance-pill") ?? "", /^\$(49\.\d\d|50\.00)$/);
+      // T9 fires a second completion for the thread title; trial maxInflight is 1, so wait for it before another send.
+      const titleDoneBy = Date.now() + 15_000;
+      while (f.state.calls < callsAfterAccess + 2 && Date.now() < titleDoneBy) await page.waitForTimeout(50);
+      assert.ok(f.state.calls >= callsAfterAccess + 2, "thread title must finish before a second send under trial maxInflight 1");
 
       // 3b. An attached image rides as image_url parts and shows as a thumbnail in the thread.
       const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
@@ -133,7 +138,8 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       await page.fill("#input", "¿Qué se ve en esta imagen?");
       await page.click("#send");
       await page.waitForFunction(() =>
-        [...document.querySelectorAll(".msg.assistant .bubble")].filter((b) => !b.classList.contains("typing") && b.textContent?.trim()).length >= 2);
+        [...document.querySelectorAll(".msg.assistant .bubble")].filter((b) => !b.classList.contains("typing") && b.textContent?.trim()).length >= 2,
+        { timeout: 15_000 });
       assert.ok(await page.locator(".msg.user .msg-images img").count() >= 1);
       assert.match(await page.textContent(".receipt") ?? "", /in \d+ · out \d+ \(\d+ tok\)/);
 
@@ -141,7 +147,8 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       if (width < 1280) await page.click("#open-wallet-panel");
       await page.waitForSelector(".telemetry-grid");
       // T9: tras la primera respuesta el chat pide un título (una tercera llamada cobrada).
-      await page.waitForFunction(() => /Mensajes\s*3/.test(document.getElementById("wallet")?.textContent ?? ""));
+      await page.waitForFunction(() => /Mensajes\s*3/.test(document.getElementById("wallet")?.textContent ?? ""),
+        { timeout: 15_000 });
       const wallet = await page.textContent("#wallet");
       assert.match(wallet!, /Saldo disponible/);
       assert.match(wallet!, /Alcance estimado\s*~[\d,]+ msg/);
