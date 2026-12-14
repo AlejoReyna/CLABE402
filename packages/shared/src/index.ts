@@ -159,7 +159,14 @@ export type Account = z.infer<typeof accountSchema>;
 export type DomainEvent = z.infer<typeof eventSchema>;
 export type Usage = z.infer<typeof usageSchema>;
 
-export async function* readSse(body: ReadableStream<Uint8Array>) {
+type SseReadObserver = {
+  onRead(): void;
+  onEof(partialFrame: boolean): void;
+  onReadError(error: unknown): void;
+  onFrameLimit(): void;
+};
+
+export async function* readSse(body: ReadableStream<Uint8Array>, observer?: SseReadObserver) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -168,9 +175,19 @@ export async function* readSse(body: ReadableStream<Uint8Array>) {
   let event: string | undefined;
   try {
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (error) {
+        observer?.onReadError(error);
+        throw error;
+      }
+      if (chunk.done) {
+        observer?.onEof(buffer.length > 0 || data.length > 0);
+        break;
+      }
+      observer?.onRead();
+      buffer += decoder.decode(chunk.value, { stream: true });
       let end: number;
       while ((end = buffer.indexOf("\n")) >= 0) {
         const line = buffer.slice(0, end).replace(/\r$/, "");
@@ -184,7 +201,10 @@ export async function* readSse(body: ReadableStream<Uint8Array>) {
         if (line.startsWith("id:")) id = line.slice(3).trimStart();
         if (line.startsWith("event:")) event = line.slice(6).trimStart();
       }
-      if (buffer.length > 4_000_000 || data.length > 5000) throw new Error("SSE frame exceeds limits");
+      if (buffer.length > 4_000_000 || data.length > 5000) {
+        observer?.onFrameLimit();
+        throw new Error("SSE frame exceeds limits");
+      }
     }
   } finally {
     await reader.cancel().catch(() => undefined);
