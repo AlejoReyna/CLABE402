@@ -27,8 +27,14 @@ test("F1 chat: con la GPU devolviendo 503 aparece la espera de GPU, no el error 
     await page.route(ORIGIN + "/**", async (route) => {
       const url = new URL(route.request().url());
       if (url.pathname.startsWith("/v1/")) {
-        const response = await route.fetch({ url: f.url + url.pathname + url.search });
-        return route.fulfill({ response });
+        // The page keeps polling (/v1/warmup) after the assertions; once the fixture closes, the proxied
+        // request fails. Abort it instead of leaving an unhandled rejection that fails a passing test.
+        try {
+          const response = await route.fetch({ url: f.url + url.pathname + url.search });
+          return await route.fulfill({ response });
+        } catch {
+          return route.abort().catch(() => undefined);
+        }
       }
       const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
       try {
