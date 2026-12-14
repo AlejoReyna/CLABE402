@@ -149,6 +149,10 @@ jobs:
           CHAT_VISIBLE_MODELS: ${{ vars.CHAT_VISIBLE_MODELS }}
           UPSTREAM_EXTRA_TIMEOUT_MS: ${{ vars.UPSTREAM_EXTRA_TIMEOUT_MS || '600000' }}
           CHAT_DEFAULT_MODEL: ${{ vars.CHAT_DEFAULT_MODEL }}
+          # Registro con correo para la plataforma (nunca admin). "1" lo enciende; el remitente cae en ADMIN_2FA_FROM_EMAIL.
+          EMAIL_LOGIN_ENABLED: ${{ vars.EMAIL_LOGIN_ENABLED }}
+          EMAIL_LOGIN_FROM_EMAIL: ${{ vars.EMAIL_LOGIN_FROM_EMAIL }}
+          EMAIL_LOGIN_SIGNUPS_PER_IP_DAY: ${{ vars.EMAIL_LOGIN_SIGNUPS_PER_IP_DAY }}
         run: |
           set -o pipefail
           node scripts/deploy-lightsail.mjs "$AWS_REGION" "${{ steps.push.outputs.image }}" | tee deploy.log

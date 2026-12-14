@@ -427,6 +427,70 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       UPDATE admin_sessions SET revoked_at = now() WHERE token_hash = ${tokenHash} AND revoked_at IS NULL`);
   }
 
+  // ---- Entrada a la plataforma con correo (correo -> código -> llave de la plataforma). Nunca toca admin_*. ----
+
+  /** Invalida los códigos vivos de ese correo y guarda el nuevo (solo digests HMAC). */
+  async createUserLoginCode(emailDigest: string, codeHash: string, expiresAt: Date) {
+    await this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(381498924, hashtext(${emailDigest}))`);
+      await tx.execute(sql`UPDATE user_login_codes SET used_at = now() WHERE email_digest = ${emailDigest} AND used_at IS NULL`);
+      await tx.execute(sql`INSERT INTO user_login_codes (email_digest, code_hash, expires_at)
+        VALUES (${emailDigest}, ${codeHash}, ${expiresAt})`);
+    });
+  }
+
+  /** Igual que el código del admin: un uso, vence, y al quinto intento fallido se invalida. */
+  async consumeUserLoginCode(emailDigest: string, codeHash: string): Promise<boolean> {
+    const { rows } = await this.db.execute<{ accepted: boolean }>(sql`
+      UPDATE user_login_codes SET attempts = attempts + 1,
+        used_at = CASE WHEN code_hash = ${codeHash} OR attempts >= 4 THEN now() ELSE NULL END
+      WHERE email_digest = ${emailDigest} AND used_at IS NULL AND attempts < 5 AND expires_at > now()
+      RETURNING code_hash = ${codeHash} AS accepted`);
+    return rows[0]?.accepted === true;
+  }
+
+  /** Cuenta ya ligada a ese correo verificado (o undefined). */
+  async emailLoginAccount(emailDigest: string) {
+    const { rows: [row] } = await this.db.execute<{ account_id: string }>(sql`
+      SELECT account_id FROM account_logins WHERE email_digest = ${emailDigest}`);
+    return row?.account_id;
+  }
+
+  /** Cuentas nuevas abiertas por correo desde esa red en las últimas 24 h. */
+  async emailSignupsFromIp(ipHash: string) {
+    const { rows: [row] } = await this.db.execute<{ count: string }>(sql`
+      SELECT count(*) AS count FROM account_logins WHERE signup_ip_hash = ${ipHash} AND created_at > now() - interval '1 day'`);
+    return Number(row?.count ?? 0);
+  }
+
+  /**
+   * Después de un código correcto: abre la cuenta del correo (saldo 0, sin vencimiento, sin campaña ni bono) o
+   * reutiliza la que ya tenía, y entrega una llave nueva de la plataforma (created_via = 'email'). Una cuenta
+   * pausada por el admin no recibe llave.
+   */
+  async emailLogin(emailDigest: string, email: string, ipHash: string):
+    Promise<{ ok: true; api_key: string; account: string; handle: string; created: boolean } | { ok: false; reason: "paused" }> {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT pg_advisory_xact_lock(381498924, hashtext(${emailDigest}))`);
+      const { rows: [known] } = await tx.execute<{ id: string; handle: string; status: string }>(sql`
+        SELECT a.id, a.handle, a.status FROM account_logins l JOIN accounts a ON a.id = l.account_id
+        WHERE l.email_digest = ${emailDigest}`);
+      if (known?.status === "paused") return { ok: false as const, reason: "paused" as const };
+      let account = known?.id;
+      let handle = known?.handle;
+      if (!account) {
+        account = randomUUID();
+        handle = "mail-" + randomBytes(8).toString("hex");
+        await tx.execute(sql`INSERT INTO accounts (id, handle, email, signup_ip_hash) VALUES (${account}, ${handle}, ${email}, ${ipHash})`);
+        await tx.execute(sql`INSERT INTO account_logins (email_digest, account_id, signup_ip_hash) VALUES (${emailDigest}, ${account}, ${ipHash})`);
+      }
+      const key = "sk-refill-" + randomBytes(32).toString("base64url");
+      await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix, created_via)
+        VALUES (${hash(key)}, ${account}, ${key.slice(0, 15)}, 'email')`);
+      return { ok: true as const, api_key: key, account, handle: handle!, created: !known };
+    });
+  }
+
   /** Balance minus live reservations, in micro-pesos. Read-only: no row lock. */
   async spendableMicros(account: string) {
     const { rows: [row] } = await this.db.execute<{ spendable: string }>(sql`

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
 import { after, before, test } from "node:test";
 import { accountSchema } from "@refillmx/shared";
 import { newVoucherCode } from "../src/domain/voucher.js";
@@ -8,8 +9,12 @@ let env: Awaited<ReturnType<typeof fixture>>;
 before(async () => { env = await fixture(); });
 after(async () => { await env.close(); });
 
-const ipA = "203.0.113." + Math.floor(Math.random() * 200 + 1);
-const ipB = "198.51.100." + Math.floor(Math.random() * 200 + 1);
+// Test files run in parallel against one database, and others redeem vouchers from random addresses in the
+// same IPv4 documentation ranges. A shared address can already be at the daily cap, so each network here is a
+// fresh IPv6 documentation address that no other test uses.
+const uniqueIp = () => "2001:db8:76:" + (randomBytes(10).toString("hex").match(/.{4}/g) as string[]).join(":");
+const ipA = uniqueIp();
+const ipB = uniqueIp();
 
 async function makeVoucher(amount = 10_000_000n, uses = 1, days = 1) {
   const code = newVoucherCode();
@@ -52,13 +57,13 @@ test("a voucher creates a funded account whose key can chat", async () => {
 test("a single-use voucher cannot be redeemed twice", async () => {
   const code = await makeVoucher();
   assert.equal((await redeem(code, ipB)).status, 201);
-  const again = await redeem(code, "192.0.2.77");
+  const again = await redeem(code, uniqueIp());
   assert.equal(again.status, 410);
   assert.equal(((await again.json()) as { error: { code: string } }).error.code, "voucher_exhausted");
 });
 
 test("one network cannot claim the same multi-use code twice nor exceed its daily cap", async () => {
-  const ip = "192.0.2." + Math.floor(Math.random() * 200 + 1);
+  const ip = uniqueIp();
   const shared = await makeVoucher(5_000_000n, 10);
   assert.equal((await redeem(shared, ip)).status, 201);
   assert.equal((await redeem(shared, ip)).status, 409);
@@ -69,14 +74,14 @@ test("one network cannot claim the same multi-use code twice nor exceed its dail
 });
 
 test("unknown, malformed and expired codes are refused", async () => {
-  assert.equal((await redeem("RFL-0000-0000-0000", "192.0.2.201")).status, 404);
-  assert.equal((await redeem("<script>", "192.0.2.201")).status, 400);
+  assert.equal((await redeem("RFL-0000-0000-0000", uniqueIp())).status, 404);
+  assert.equal((await redeem("<script>", uniqueIp())).status, 400);
   const expired = newVoucherCode();
   await env.store.createVouchers({
     codes: [expired.normalized], campaign: "test", amount: 1_000_000n, maxRedemptions: 1,
     expiresAt: new Date(Date.now() - 1000),
   });
-  assert.equal((await redeem(expired.display, "192.0.2.202")).status, 410);
+  assert.equal((await redeem(expired.display, uniqueIp())).status, 410);
 });
 
 test("CORS only answers allowed terminal origins", async () => {

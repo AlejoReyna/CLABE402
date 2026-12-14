@@ -10,6 +10,8 @@ import { accountSchema, chargeSchema, sessionSchema } from "@refillmx/shared";
 import type { Charge } from "@refillmx/shared";
 import { PostgresStore } from "../src/adapters/postgres.js";
 import { PeyHttp } from "../src/adapters/pey.js";
+import { PeyEventLog } from "../src/adapters/pey-events.js";
+import { AuditStore } from "../src/adapters/audit-store.js";
 import { UpstreamHttp } from "../src/adapters/upstream.js";
 import { ChatGateway } from "../src/application/chat.js";
 import { Charges } from "../src/application/charges.js";
@@ -45,6 +47,8 @@ export type FixtureAppOptions = {
   /** More catalog models (e.g. Gemma on Cloud Run). The fixture's one upstream serves them, keyed by upstream id. */
   extraModels?: ExtraModelOption[];
   chatModels?: { visible: string[]; default?: string };
+  /** Email sign-up. With enabled and no notifier, a fake one captures the codes in env.loginCodes. */
+  emailLogin?: { enabled: boolean; notifier?: import("../src/ports/services.js").LoginCodeNotifier; signupsPerIpDaily?: number };
 };
 
 export async function fixture(
@@ -71,6 +75,8 @@ export async function fixture(
     upstreamModels: [] as unknown[],
     onChatCompletion: undefined as undefined | ((body: Record<string, unknown>) => Response | undefined),
     peyRequests: [] as { path: string; body: Record<string, unknown> }[],
+    /** When set, the fake pey answers every charge with this HTTP status. */
+    peyStatus: undefined as number | undefined,
   };
   const provider = new Hono();
   const usage = { prompt_tokens: 220, completion_tokens: 100, total_tokens: 320 };
@@ -110,6 +116,7 @@ export async function fixture(
   provider.post("/codi/:channel", async (c) => {
     const body = await c.req.json();
     state.peyRequests.push({ path: c.req.path, body });
+    if (state.peyStatus) return Response.json({ error: "rejected" }, { status: state.peyStatus });
     if (c.req.param("channel") === "pn") return c.json({ transactionId: randomUUID(), codiId: "00000000000000000000" });
     return c.json({ id: randomUUID(), qrString: "isolated-test-qr-fixture" }, 201);
   });
@@ -126,8 +133,9 @@ export async function fixture(
     } } : {}),
     ...(extraModels ? { extraModels } : {}),
   });
+  const peyEvents = new PeyEventLog(store.pool);
   const charges = new Charges(store,
-    new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret);
+    new PeyHttp(upstream.url, "fixture-only", "https://refill.example", bankAccountId), secret, peyEvents);
   const llm = new UpstreamHttp(upstream.url, "fixture-only");
   const gateway = new ChatGateway(store, llm, async (account) =>
     charges.create(account, { method: "qr", amount_mxn: 20 }), 19_770_000n, 1_200_000n, minReservation,
@@ -139,7 +147,15 @@ export async function fixture(
   const appOptionsWithOtp = createOptions.adminOtpEmail && !createOptions.adminOtpNotifier
     ? { ...createOptions, adminOtpNotifier: { async sendAdminOtp(p: { to: string; code: string; expiresMinutes: number }) { otpSent.push({ ...p }); return true; } } }
     : createOptions;
-  const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store), models,
+  const loginCodes: { to: string; code: string; expiresMinutes: number }[] = [];
+  if (appOptionsWithOtp.emailLogin?.enabled && !appOptionsWithOtp.emailLogin.notifier) {
+    appOptionsWithOtp.emailLogin = { ...appOptionsWithOtp.emailLogin,
+      notifier: { async sendLoginCode(p) { loginCodes.push({ ...p }); return true; } } };
+  }
+  const auditKey = createOptions.adminApiKey ?? createOptions.adminToken;
+  const audit = auditKey ? new AuditStore(store.pool, auditKey) : undefined;
+  const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store, peyEvents), models,
+    ...(audit ? { audit } : {}),
     warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined, minChatReserveMxn: "0.100000",
     terminalOrigins: ["https://terminal.example"], ...appOptionsWithOtp });
@@ -226,10 +242,11 @@ export async function fixture(
     return chargeSchema.parse(await response.json());
   };
 
-  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, otpSent,
+  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, otpSent, peyEvents, audit, loginCodes,
     lastOtpCode: () => otpSent[otpSent.length - 1]?.code, close: async () => {
     server.close();
     upstream.close();
+    await peyEvents.pending;
     await store.pool.end();
   } };
 }
