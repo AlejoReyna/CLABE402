@@ -493,7 +493,7 @@ emailBox.addEventListener("submit", async (event) => {
   }
 });
 
-// Código en el enlace (clabe402.xyz/#CL402-XXXX desde LinkedIn): se llena el campo.
+// Código en el enlace (clabe402.xyz/acceso#CL402-XXXX; los enlaces viejos /#… llegan redirigidos desde la portada): se llena el campo.
 const hashCode = decodeURIComponent(location.hash.slice(1));
 if (/^[A-Za-z0-9-]{8,40}$/.test(hashCode)) inlineInput.value = hashCode.toUpperCase();
 

@@ -38,7 +38,7 @@ async function setup(t: import("node:test").TestContext, cliNpxEnabled: boolean)
         return route.fulfill({ status: response.status, body: Buffer.from(await response.arrayBuffer()),
           headers: { "Content-Type": response.headers.get("Content-Type") ?? "application/json" } });
       }
-      const file = url.pathname === "/" ? "acceso.html" : url.pathname === "/vincular" ? "vincular.html" : url.pathname.slice(1);
+      const file = url.pathname === "/acceso" ? "acceso.html" : url.pathname === "/" ? "home.html" : url.pathname === "/vincular" ? "vincular.html" : url.pathname.slice(1);
       try {
         return route.fulfill({ status: 200, body: await readFile(join(dist, file)), contentType: types[extname(file)] ?? "text/html" });
       } catch {
@@ -63,7 +63,7 @@ test("configurar en otra app: un comando por app, copiar solo el comando y la co
       const context = await open(width, height);
       await context.grantPermissions(["clipboard-read", "clipboard-write"]);
       const page = await context.newPage();
-      await page.goto(ORIGIN + "/");
+      await page.goto(ORIGIN + "/acceso");
       await page.getByRole("button", { name: "Configurar en otra app" }).click();
       const panel = page.getByRole("tabpanel");
       const command = page.locator("#apps-quick-code");
@@ -103,7 +103,7 @@ test("configurar en otra app: un comando por app, copiar solo el comando y la co
     // A denied clipboard says so instead of claiming success.
     const denied = await open(1280, 820);
     const page = await denied.newPage();
-    await page.goto(ORIGIN + "/");
+    await page.goto(ORIGIN + "/acceso");
     // A string, so the test runner's transpiler adds no helpers that do not exist in the page.
     await page.evaluate(`Object.defineProperty(navigator, "clipboard", { value: { writeText() { return Promise.reject(new Error("denied")); } } })`);
     await page.getByRole("button", { name: "Configurar en otra app" }).click();
@@ -118,7 +118,7 @@ test("configurar en otra app: sin el paquete publicado se queda la configuració
   const { open, errors } = await setup(t, false);
   const context = await open(1280, 820);
   const page = await context.newPage();
-  await page.goto(ORIGIN + "/");
+  await page.goto(ORIGIN + "/acceso");
   await page.getByRole("button", { name: "Configurar en otra app" }).click();
   await page.locator("#apps-setup-code").waitFor();
   assert.equal(await page.locator("#apps-quick").isVisible(), false);

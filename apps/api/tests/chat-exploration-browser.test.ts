@@ -71,10 +71,10 @@ async function open(browser: Browser, f: Awaited<ReturnType<typeof fixture>>, wi
       return route.fulfill({ status: response.status, body: Buffer.from(await response.arrayBuffer()),
         headers: { "Content-Type": response.headers.get("Content-Type") ?? "application/json" } });
     }
-    // Same paths as production: / is the home page, /chat/ the chat (its build uses base "/", so its assets are
-    // looked up in the chat build first).
+    // Same paths as production: / is the landing, /acceso early access, /chat/ the chat (its build uses base "/",
+    // so its assets are looked up in the chat build first).
     const path = url.pathname;
-    const candidates = path === "/" ? [uiDist + "acceso.html"] : path === "/chat/" ? [chatDist + "index.html"]
+    const candidates = path === "/acceso" ? [uiDist + "acceso.html"] : path === "/" ? [uiDist + "home.html"] : path === "/chat/" ? [chatDist + "index.html"]
       : [chatDist + path.slice(1).replace(/^chat\//, ""), uiDist + path.slice(1)];
     for (const file of candidates) {
       try {
@@ -112,7 +112,7 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     const startProbes = f.state.modelProbes;
 
     // 1. Home page: "Explorar el chat" beside "Configurar en otra app", and it opens /chat/.
-    await page.goto(ORIGIN + "/");
+    await page.goto(ORIGIN + "/acceso");
     const explore = page.getByRole("link", { name: "Explorar el chat" });
     await explore.waitFor();
     assert.equal(await explore.getAttribute("href"), "/chat/");
@@ -176,7 +176,7 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     const modalText = await page.textContent("#view-access") ?? "";
     assert.match(modalText, /Puedes explorar Clabe402 libremente\. Para enviar mensajes necesitas activar tu acceso\./);
     assert.ok(await page.getByRole("button", { name: "Canjear voucher" }).first().isVisible());
-    assert.equal(await page.locator("#view-access a", { hasText: "Ver oportunidades de acceso" }).getAttribute("href"), "/");
+    assert.equal(await page.locator("#view-access a", { hasText: "Ver oportunidades de acceso" }).getAttribute("href"), "/acceso");
     assert.equal(await page.inputValue("#input"), draft);
     assert.equal(await page.locator(".msg").count(), 0, "no fake reply or 402 card in the thread");
     await page.waitForTimeout(400);
@@ -276,7 +276,7 @@ test("exploración en 390, 768, 1440 y 1920: sin desbordes, teclado, sin llamada
     const calls = f.state.calls;
     for (const [width, height] of [[390, 844], [768, 1024], [1440, 900], [1920, 1080]] as const) {
       const { page, log, errors, context } = await open(browser, f, width, height);
-      await page.goto(ORIGIN + "/");
+      await page.goto(ORIGIN + "/acceso");
       const explore = page.getByRole("link", { name: "Explorar el chat" });
       await explore.waitFor();
       assert.ok(await explore.isVisible(), width + ": home link visible");
@@ -307,7 +307,7 @@ test("exploración en 390, 768, 1440 y 1920: sin desbordes, teclado, sin llamada
 
     // Every card of the round taken: the home link stays, the chat says so, no waitlist.
     const { page, log, errors, context } = await open(browser, f, 1440, 900, { roundOver: true });
-    await page.goto(ORIGIN + "/");
+    await page.goto(ORIGIN + "/acceso");
     await page.getByRole("link", { name: "Explorar el chat" }).waitFor();
     await page.locator('[data-card="push"].is-redeemed').waitFor({ state: "attached" });
     assert.ok(await page.getByRole("link", { name: "Explorar el chat" }).isVisible());
