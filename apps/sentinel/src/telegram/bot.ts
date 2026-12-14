@@ -88,13 +88,27 @@ export function createBot(
 
   bot.command("modelo", async (ctx) => {
     const snap = await snapOrRefresh();
-    await ctx.reply([
-      `Modelo: ${s.GCP_MINI_MODEL_ID}`,
-      `Revisión: ${snap.cloudRun.revision ?? "N/D"}`,
-      `Contexto: ver despliegue Cloud Run`,
-      `Cargado: ${snap.vllm.reachable === true ? "sí" : snap.vllm.reachable === false ? "no" : "N/D"}`,
-      `Última inferencia OK: ${snap.vllm.lastOkInferenceAt ?? "N/D"}`,
-    ].join("\n"));
+    const lines = [
+      `Modo GCP: ${snap.gateway.deploymentMode}`,
+      "",
+      `🔵 Clabe402 Mini (${s.GATEWAY_MINI_MODEL_ID})`,
+      `  Upstream: ${s.GCP_MINI_MODEL_ID}`,
+      `  Catálogo público: ${snap.gateway.miniListed ? "sí" : "no"}`,
+      "",
+    ];
+    if (snap.gateway.deploymentMode === "dual") {
+      lines.push(
+        `🟢 Clabe402 Nano (${s.GATEWAY_NANO_MODEL_ID})`,
+        `  Catálogo público: ${snap.gateway.nanoListed ? "sí" : "no (pendiente activación)"}`,
+        "",
+      );
+    }
+    lines.push(
+      `Revisión Cloud Run: ${snap.cloudRun.revision ?? "N/D"}`,
+      `Motor cargado (sondeo): ${snap.vllm.reachable === true ? "sí" : snap.vllm.reachable === false ? "no" : "N/D"}`,
+      `Última inferencia OK (monitor): ${snap.vllm.lastOkInferenceAt ?? "N/D"}`,
+    );
+    await ctx.reply(lines.join("\n"));
   });
 
   bot.command("salud", async (ctx) => {

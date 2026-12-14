@@ -1,6 +1,8 @@
 # Clabe402 Sentinel
 
-Bot de Telegram que monitorea en tiempo real la GPU Mini en Google Cloud Run (`clabe402-mini`), el gateway público y costos estimados. Corre **fuera** del servicio GPU (ideal: mismo servidor Lightsail que el gateway, proceso separado).
+Bot de Telegram que monitorea la GPU en Cloud Run (`clabe402-mini`, media RTX PRO 6000), el gateway y costos estimados. Corre **fuera** del contenedor GPU (p. ej. Lightsail).
+
+**Producción (dic 2026):** tráfico 100 % **Clabe402 Mini** (Gemma 4 26B). **Nano** (Qwen3 1.7B) validado en dual aislado; usar `GCP_DEPLOYMENT_MODE=dual` cuando Nano esté en el catálogo ([docs/infra-gcp-dual-mini-nano.md](../../docs/infra-gcp-dual-mini-nano.md)).
 
 ## Características
 
