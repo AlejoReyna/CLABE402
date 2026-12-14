@@ -1,3 +1,5 @@
+import { publicPricing } from "../domain/pricing.js";
+import type { GpuCost } from "../domain/pricing.js";
 import { createHash } from "node:crypto";
 import { isIP } from "node:net";
 import { Hono } from "hono";
@@ -95,6 +97,8 @@ type Deps = {
   docsDist?: string;
   /** Hostname that serves the static documentation site (defaults to docs.clabe402.xyz). */
   docsHost?: string;
+  /** Billing inputs for GET /v1/public/pricing: the same fx, markup and web tool price the ledger uses. */
+  pricing?: { fx: bigint; markup: bigint; webToolPriceUsdMicros: bigint; gpu?: GpuCost };
 };
 
 const defaultTrial = { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: false };
@@ -117,7 +121,7 @@ export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
-  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, docsDist, docsHost,
+  earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, docsDist, docsHost, pricing,
 }: Deps) {
   const app = new Hono();
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
@@ -216,6 +220,15 @@ export function createApp({
     c.header("Cache-Control", "public, max-age=60");
     return c.json(chatModelList);
   });
+  // How pesos turn into tokens, for the landing: the catalog prices and quote() the ledger bills with. Public and
+  // cacheable, it reads no account and asks no upstream.
+  if (pricing) {
+    const pricingBody = publicPricing(models, pricing.fx, pricing.markup, pricing.webToolPriceUsdMicros, pricing.gpu);
+    app.get("/v1/public/pricing", (c) => {
+      c.header("Cache-Control", "public, max-age=300");
+      return c.json(pricingBody);
+    });
+  }
   app.get("/v1/models", (c) => c.json({
     // default and interfaces are optional metadata for clients such as `clabe402` (see apps/cli/README.md): the
     // first model is the default, and every model is served on the three coding APIs.
