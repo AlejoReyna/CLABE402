@@ -1,8 +1,9 @@
 import { HTML_ARTIFACT_SANDBOX, isHtmlPreviewLang, prepareHtmlSrcdoc } from "./html-artifact";
 
 /* Minimal, safe rendering of model replies: code blocks, inline code, bold, lists and paragraphs.
- * Markdown-ish prose uses DOM textContent only. Fenced ```html blocks get a sandboxed iframe preview. */
-export function renderReply(target: HTMLElement, raw: string) {
+ * Markdown-ish prose uses DOM textContent only. Fenced ```html blocks get a sandboxed iframe preview once the reply ends: while it streams they stay as code,
+ * because every chunk rebuilds the bubble and would reload the iframe. */
+export function renderReply(target: HTMLElement, raw: string, { streaming = false } = {}) {
   const text = raw.replace(/<think>[\s\S]*?(<\/think>|$)/g, "").trimStart();
   target.replaceChildren();
   const parts = text.split(/```/);
@@ -12,7 +13,7 @@ export function renderReply(target: HTMLElement, raw: string) {
       const lang = newline > -1 ? part.slice(0, newline).trim() : "";
       const code = newline > -1 ? part.slice(newline + 1) : part;
       const body = code.replace(/\n$/, "");
-      target.append(isHtmlPreviewLang(lang) ? htmlArtifactBlock(body) : codeBlock(body, lang));
+      target.append(!streaming && isHtmlPreviewLang(lang) ? htmlArtifactBlock(body) : codeBlock(body, lang));
     } else {
       blocks(target, part);
     }
@@ -72,10 +73,10 @@ function htmlArtifactBlock(code: string) {
   codeBtn.textContent = "Código";
   codeBtn.setAttribute("aria-pressed", "false");
 
-  const openBtn = document.createElement("button");
-  openBtn.type = "button";
-  openBtn.className = "link-btn";
-  openBtn.textContent = "Abrir";
+  const fullBtn = document.createElement("button");
+  fullBtn.type = "button";
+  fullBtn.className = "link-btn";
+  fullBtn.textContent = "Pantalla completa";
 
   const downloadBtn = document.createElement("button");
   downloadBtn.type = "button";
@@ -94,7 +95,9 @@ function htmlArtifactBlock(code: string) {
   iframe.setAttribute("sandbox", HTML_ARTIFACT_SANDBOX);
   iframe.setAttribute("referrerpolicy", "no-referrer");
   iframe.setAttribute("loading", "lazy");
-  iframe.srcdoc = srcdoc;
+  iframe.src = import.meta.env.BASE_URL + "artifact.html";
+  // The sandboxed page has an opaque origin, so "*" is the only target that reaches it.
+  iframe.addEventListener("load", () => iframe.contentWindow?.postMessage({ html: srcdoc }, "*"), { once: true });
   preview.append(iframe);
 
   const pre = document.createElement("pre");
@@ -113,15 +116,12 @@ function htmlArtifactBlock(code: string) {
   previewBtn.addEventListener("click", () => setMode("preview"));
   codeBtn.addEventListener("click", () => setMode("code"));
 
-  const blobUrl = () => URL.createObjectURL(new Blob([srcdoc], { type: "text/html;charset=utf-8" }));
-  openBtn.addEventListener("click", () => {
-    const url = blobUrl();
-    const tab = window.open(url, "_blank", "noopener,noreferrer");
-    if (!tab) URL.revokeObjectURL(url);
-    else tab.addEventListener("load", () => URL.revokeObjectURL(url), { once: true });
+  fullBtn.addEventListener("click", () => {
+    setMode("preview");
+    void iframe.requestFullscreen?.().catch(() => undefined);
   });
   downloadBtn.addEventListener("click", () => {
-    const url = blobUrl();
+    const url = URL.createObjectURL(new Blob([srcdoc], { type: "text/html;charset=utf-8" }));
     const link = document.createElement("a");
     link.href = url;
     link.download = "clabe402-artifact.html";
@@ -134,7 +134,7 @@ function htmlArtifactBlock(code: string) {
     setTimeout(() => (copy.textContent = "Copiar"), 1500);
   });
 
-  actions.append(previewBtn, codeBtn, openBtn, downloadBtn, copy);
+  actions.append(previewBtn, codeBtn, fullBtn, downloadBtn, copy);
   bar.append(label, actions);
   wrap.append(bar, preview, pre);
   return wrap;

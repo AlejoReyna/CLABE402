@@ -19,6 +19,11 @@ export function mountChatSite(app: Hono, chatDist: string) {
     return c.redirect("/chat/?school=" + encodeURIComponent(c.req.param("name") ?? ""), 302);
   });
   app.get("/chat/privacidad.html", serveStatic({ path: chatDist + "privacidad.html" }));
+  // The HTML preview frame. The header keeps it sandboxed even when someone opens the URL directly.
+  app.get("/chat/artifact.html", (c, next) => {
+    c.header("Content-Security-Policy", "sandbox allow-scripts allow-downloads");
+    return serveStatic({ path: chatDist + "artifact.html" })(c, next);
+  });
   app.get("/chat/assets/*", serveStatic({ root: chatDist, rewriteRequestPath: (path) => path.replace(/^\/chat/, "") }));
   app.get("/chat/logo.png", serveStatic({ path: chatDist + "logo.png" }));
 }
