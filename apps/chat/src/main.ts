@@ -3,8 +3,9 @@ import { createGiftCheckout, renderGiftCheckout } from "../../ui/src/gift";
 import type { GiftCheckoutController } from "../../ui/src/gift";
 import type { Account, UsageToday } from "@refillmx/shared";
 import {
-  GATEWAY, accessState, account, authHeaders, balance, cancelStream, config, earlyAccessRound, endpoint, gpuStatus, models, redeemVoucher,
-  reply, requestEmailCode, saveWithEmail, streamChat, threadTitle, usageToday, verifyEmailCode, warmup,
+  GATEWAY, accessState, account, authHeaders, balance, cancelStream, config, deleteSavedThread, deleteSavedThreads, earlyAccessRound,
+  endpoint, gpuStatus, models, redeemVoucher, reply, requestEmailCode, saveThread, saveWithEmail, savedThreads, streamChat, threadTitle,
+  usageToday, verifyEmailCode, warmup,
 } from "./api";
 import { canSend, isAuthorized, isExploring, resolveAccess, roundExhausted, staleModelChoice, voucherError } from "./access";
 import type { AccessState, ServerAccess } from "./access";
@@ -18,13 +19,17 @@ import { renderReply, renderSources } from "./render";
 import { LiveActivity, renderActivity, splitThinking } from "./activity";
 import type { Activity } from "./activity";
 import {
-  cleanGeneratedTitle, clearThreads, estimateContextTokens, fallbackTitle, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when,
+  LEGACY_STORE, cleanGeneratedTitle, clearThreads, estimateContextTokens, fallbackTitle, fitHistory, loadThreads, mergeThreads, normalizeThreads, saveThreads,
+  setThreadsOwner, titleFrom, toStored, trimOldImages, uid, when,
 } from "./threads";
 import type { Message, Thread } from "./threads";
 
+const HISTORY_TURNS = 20;
 const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español de México, salvo que te escriban en otro " +
-  "idioma. Eres claro y breve; usas listas cortas y bloques de código solo cuando ayudan. Si no sabes algo, lo dices.";
-const HISTORY_TURNS = 12;
+  "idioma. Eres claro y breve; usas listas cortas y bloques de código solo cuando ayudan. Si no sabes algo, lo dices. " +
+  `Esto es un hilo del chat de Clabe402: con cada mensaje recibes los anteriores de este mismo hilo (hasta los últimos ${HISTORY_TURNS}) ` +
+  "y son tu memoria de la conversación. Si te preguntan qué se dijo antes en el hilo, responde a partir de ellos. " +
+  "No ves otros hilos del usuario ni lo que pasó fuera de este.";
 const PRO_STORE = "rfl.chat.pro";
 const DEPTH_STORE = "rfl.chat.depth";
 const WEB_STORE = "rfl.chat.web";
@@ -52,6 +57,61 @@ const scrim = $("scrim");
 
 let threads = loadThreads();
 let activeId: string | null = null;
+/** Handle of the account whose threads are loaded (null: no account, the browser-only store). */
+let threadsOwner: string | null = null;
+
+/** Saves one thread on the account too, so another device sees it. Best effort: the local copy is the fallback. */
+function pushThread(thread: Thread) {
+  if (!threadsOwner || !thread.messages.length) return;
+  const owner = threadsOwner;
+  void saveThread(toStored(thread)).catch(() => {
+    if (owner === threadsOwner) console.warn("No se pudo guardar el hilo en tu cuenta; sigue en este navegador");
+  });
+}
+
+/**
+ * Switches the thread list to this account's (or to the browser-only list with no account), merges it with what
+ * the gateway saved for the account, and uploads what only this browser had. Threads from before per-account
+ * storage (LEGACY_STORE) move into the first account that syncs here.
+ */
+async function syncThreads(owner: string | null) {
+  if (owner === threadsOwner) return;
+  threadsOwner = owner;
+  setThreadsOwner(owner);
+  let local = loadThreads();
+  if (owner) {
+    const legacy = loadThreads(LEGACY_STORE);
+    if (legacy.length) {
+      local = mergeThreads(local, legacy).threads;
+      saveThreads(local);
+      clearThreads(LEGACY_STORE);
+    }
+  }
+  const showLocal = () => {
+    if (busy) return;
+    threads = local;
+    if (activeId && !threads.some((t) => t.id === activeId)) activeId = null;
+    renderThreadList();
+    if (!pendingPayment) renderConversation();
+  };
+  if (!owner) return showLocal();
+  showLocal();
+  try {
+    const remote = await savedThreads();
+    if (owner !== threadsOwner) return;
+    const { threads: merged, upload } = mergeThreads(busy ? threads : local, normalizeThreads(remote));
+    const changed = !busy;
+    if (changed) {
+      threads = merged;
+      saveThreads(threads);
+      renderThreadList();
+      if (!pendingPayment) renderConversation();
+    }
+    for (const thread of upload) pushThread(thread);
+  } catch {
+    console.warn("No se pudieron leer los hilos guardados en tu cuenta; se muestran los de este navegador");
+  }
+}
 let busy: AbortController | undefined;
 /** Resumable-stream id of the in-flight reply, so Detener can cancel it server-side (F2). */
 let activeStreamId: string | undefined;
@@ -348,6 +408,7 @@ function renderThreadList() {
     remove.addEventListener("click", () => {
       threads = threads.filter((t) => t.id !== thread.id);
       saveThreads(threads);
+      if (threadsOwner) void deleteSavedThread(thread.id).catch(() => toast("No se pudo borrar el hilo de tu cuenta", "error"));
       if (activeId === thread.id) newThread();
       else renderThreadList();
     });
@@ -369,7 +430,10 @@ $("confirm-clear").addEventListener("click", () => {
   clearThreads();
   closeModal();
   newThread();
-  toast("Hilos borrados de este navegador");
+  if (threadsOwner) {
+    void deleteSavedThreads().then(() => toast("Hilos borrados de tu cuenta y de este navegador"))
+      .catch(() => toast("Se borraron de este navegador, pero no de tu cuenta. Intenta de nuevo.", "error"));
+  } else toast("Hilos borrados de este navegador");
 });
 
 function newThread() {
@@ -695,6 +759,7 @@ async function submit(text: string) {
   thread.messages.push(message);
   thread.updatedAt = Date.now();
   saveThreads(threads);
+  pushThread(thread);
   home.hidden = true;
   conversation.dataset.empty = "false";
   const userNode = messageNode(message);
@@ -717,6 +782,7 @@ async function generateThreadTitle(thread: Thread, model: Model, firstPrompt: st
   thread.title = title ?? fallbackTitle(firstPrompt);
   thread.updatedAt = Date.now();
   saveThreads(threads);
+  pushThread(thread);
   renderThreadList();
 }
 
@@ -762,7 +828,7 @@ async function respond() {
     head.querySelector(".stream-model")!.textContent = model.id;
     // Images ride on every user turn in the window; if that body would pass the server's size
     // limit, trimOldImages replaces the oldest ones with a placeholder (never the current turn's).
-    const rawHistory: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
+    const rawHistory: ChatMessage[] = fitHistory(thread.messages.slice(-HISTORY_TURNS)).map((m) => {
       if (m.role === "user" && m.images?.length) {
         const parts: ContentPart[] = [
           ...(m.text ? [{ type: "text" as const, text: m.text }] : []),
@@ -840,6 +906,7 @@ async function respond() {
     thread.messages.push(answer);
     thread.updatedAt = Date.now();
     saveThreads(threads);
+    pushThread(thread);
     updateEstimate();
     if (firstReply && promptText) void generateThreadTitle(thread, model, promptText);
     li.replaceWith(messageNode(answer));
@@ -859,7 +926,9 @@ async function respond() {
         activity: stoppedActivity,
       };
       thread.messages.push(answer);
+      thread.updatedAt = Date.now();
       saveThreads(threads);
+      pushThread(thread);
       li.replaceWith(messageNode(answer));
     } else if (["access_pending", "access_not_granted", "trial_expired", "invalid_api_key", "invite_required"]
       .includes((error as { code?: string }).code ?? "") || status === 401) {
@@ -879,7 +948,7 @@ async function respond() {
     } else if ((error as { code?: string }).code === "gpu_warming_up" && activeId === thread.id) {
       li.remove();
       showGpuWait();
-    } else if ((error as { code?: string }).code === "gpu_busy" && activeId === thread.id) {
+    } else if (["gpu_busy", "gpu_full"].includes((error as { code?: string }).code ?? "") && activeId === thread.id) {
       li.remove();
       const notice = retryNode();
       notice.querySelector("span")!.textContent = (error as Error).message;
@@ -1637,6 +1706,7 @@ async function refreshBalance() {
   try {
     snapshot = await balance();
     setBalance(snapshot.balance_mxn);
+    void syncThreads(snapshot.handle);
     if (isOpen("wallet")) renderWalletMain();
   } catch (error) {
     // 401: the key was revoked or its account paused. It stays saved (an admin can lift a pause), but the chat
@@ -1666,6 +1736,7 @@ async function refreshAccess() {
   applyAccess();
   if (isAuthorized(access)) await refreshBalance();
   else {
+    void syncThreads(null);
     snapshot = undefined;
     today = undefined;
     setBalance("0");
