@@ -1,10 +1,13 @@
 """Runs a command in a pseudo-terminal, sends keys once a text shows up, and prints everything it wrote.
-Usage: terminal.py '<json: {"argv": [...], "steps": [["wait text", "keys"], ...]}>'  (env comes from the parent)."""
-import json, os, pty, select, sys, time
+Usage: terminal.py '<json: {"argv": [...], "steps": [["wait text", "keys"], ...], "rows": 24, "cols": 80}>'
+(env comes from the parent; rows and cols are optional)."""
+import fcntl, json, os, pty, select, struct, sys, termios, time
 
 spec = json.loads(sys.argv[1])
 pid, fd = pty.fork()
 if pid == 0:
+    if "rows" in spec or "cols" in spec:
+        fcntl.ioctl(sys.stdout.fileno(), termios.TIOCSWINSZ, struct.pack("HHHH", spec.get("rows", 24), spec.get("cols", 80), 0, 0))
     os.execvp(spec["argv"][0], spec["argv"])
 out = b""
 steps = list(spec["steps"])
