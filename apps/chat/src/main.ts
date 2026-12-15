@@ -797,7 +797,7 @@ async function respond() {
       track.remove(); // first chunk: the indeterminate bar has done its job
       bubble.classList.remove("typing");
       bubble.innerHTML = "";
-      renderReply(bubble, partial);
+      renderReply(bubble, partial, { streaming: true });
       const outTok = Math.ceil(partial.length / 4);
       const live = costOf(model, estIn, outTok);
       counter.textContent = "~" + (estIn + outTok).toLocaleString("es-MX") + " tok · ~$" + live.toFixed(4) + " MXN";
