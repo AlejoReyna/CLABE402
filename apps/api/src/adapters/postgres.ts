@@ -17,7 +17,10 @@ import type { PromoPolicy, SlotMethod, TrialInfo } from "../domain/promo.js";
 
 type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
-type AccountRow = { id: string; handle: string; balance_micros: string; low_balance_micros: string; routing_mode: RoutingMode };
+type AccountRow = {
+  id: string; handle: string; balance_micros: string; low_balance_micros: string; routing_mode: RoutingMode;
+  email?: string | null; trial_method?: string | null;
+};
 type ChargeRow = {
   id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
   method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
@@ -880,7 +883,12 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return Boolean(row?.used);
   }
 
-  async redeemVoucher(code: string, ipHash: string, perIpDaily: number, deviceAccount?: string): Promise<VoucherRedeemResult> {
+  async redeemVoucher(code: string, ipHash: string, perIpDaily: number, opts?: {
+    deviceAccount?: string; sessionAccount?: string; sessionApiKey?: string;
+  }): Promise<VoucherRedeemResult> {
+    const deviceAccount = opts?.deviceAccount;
+    const sessionAccount = opts?.sessionAccount;
+    const sessionApiKey = opts?.sessionApiKey;
     const codeHash = hash(code);
     return this.db.transaction(async (tx) => {
       const { rows: [voucher] } = await tx.execute<{
@@ -904,15 +912,12 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       if (seen?.same_code) return { ok: false, reason: "already_redeemed" };
       if (Number(seen?.today ?? 0) >= perIpDaily) return { ok: false, reason: "ip_limit" };
 
-      const id = randomUUID();
-      const key = "sk-refill-" + randomBytes(32).toString("base64url");
-      const handle = "guest-" + randomBytes(6).toString("hex");
       const amount = BigInt(voucher.amount_micros);
       // Free trial voucher (not a judge's, a gift or a paid batch): counts against the promo budget and
       // gives access for a limited time from this moment.
       const policy = this.promo;
       const trial = !voucher.gift_id && !voucher.charge_id && !policy.priorityCampaigns.includes(voucher.campaign);
-      if (trial && deviceAccount) {
+      if (trial && deviceAccount && !sessionAccount) {
         const { rows: [used] } = await tx.execute<{ used: boolean }>(sql`
           SELECT EXISTS (SELECT 1 FROM accounts WHERE id = ${deviceAccount} AND trial_method IS NOT NULL) AS used`);
         if (used?.used) return { ok: false, reason: "device_used" };
@@ -921,6 +926,44 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       if (trial && !await promoRoom(tx, policy, amount)) return { ok: false, reason: "budget" };
       const hours = trial ? voucher.access_hours ?? policy.voucherAccessHours : 0;
       const expiresAt = hours > 0 ? new Date(Date.now() + hours * 3_600_000) : null;
+
+      if (sessionAccount && sessionApiKey) {
+        const existing = await lock(tx, sessionAccount);
+        const credited = BigInt(existing.balance_micros) + amount;
+        const ledgerKey = "voucher:" + codeHash + ":" + sessionAccount;
+        const { rows: [entry] } = await tx.execute<{ id: string }>(sql`
+          INSERT INTO ledger_entries
+            (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+          VALUES (${sessionAccount}, 'ADJUSTMENT', ${amount}, 'ADJUSTMENTS', ${credited}, ${ledgerKey},
+            ${JSON.stringify({ kind: "VOUCHER_REDEEMED", campaign: voucher.campaign })}::jsonb)
+          ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`);
+        if (!entry) return { ok: false, reason: "already_redeemed" };
+        const guestTrial = trial && !existing.email?.trim();
+        if (guestTrial) {
+          await tx.execute(sql`UPDATE accounts SET balance_micros = ${credited}, trial_method = 'voucher',
+            access_expires_at = ${expiresAt?.toISOString() ?? null}::timestamptz WHERE id = ${sessionAccount}`);
+          await tx.execute(sql`INSERT INTO promo_credits (account_id, source, amount_micros)
+            VALUES (${sessionAccount}, 'voucher', ${amount})`);
+          await recordSlot(tx, "voucher", sessionAccount);
+        } else {
+          await tx.execute(sql`UPDATE accounts SET balance_micros = ${credited} WHERE id = ${sessionAccount}`);
+          if (trial) {
+            await tx.execute(sql`INSERT INTO promo_credits (account_id, source, amount_micros)
+              VALUES (${sessionAccount}, 'voucher', ${amount})`);
+          }
+        }
+        await tx.execute(sql`UPDATE vouchers SET redemptions = redemptions + 1 WHERE code_hash = ${codeHash}`);
+        await tx.execute(sql`INSERT INTO voucher_redemptions (code_hash, account_id, ip_hash)
+          VALUES (${codeHash}, ${sessionAccount}, ${ipHash})`);
+        return {
+          ok: true, api_key: sessionApiKey, handle: existing.handle, balance: credited,
+          expires_at: guestTrial ? expiresAt : null, account: sessionAccount, trial: guestTrial,
+        };
+      }
+
+      const id = randomUUID();
+      const key = "sk-refill-" + randomBytes(32).toString("base64url");
+      const handle = "guest-" + randomBytes(6).toString("hex");
       await tx.execute(sql`INSERT INTO accounts (id, handle, balance_micros, trial_method, access_expires_at)
         VALUES (${id}, ${handle}, ${amount}, ${trial ? "voucher" : null}, ${expiresAt?.toISOString() ?? null}::timestamptz)`);
       if (trial) {
