@@ -49,7 +49,7 @@ body {
   color: var(--text-primary);
   font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 ::selection {
@@ -1854,10 +1854,207 @@ input:focus-visible {
   .docs-nav-btn { white-space: nowrap; width: auto; }
 }
 
+/* === Parche móvil Clabe402 (referencia MOBILE_PATCH_CSS) === */
 @media (max-width: 760px) {
-  .apps-console { grid-template-columns: 1fr; }
-  .apps-step + .apps-step { border-left: 0; border-top: 1px solid var(--border-hair); }
+  .container { padding-inline: 16px; }
+
+  /* 1. Header: evitar overflow con 3 o 4 botones */
+  .header-inner {
+    height: auto;
+    min-height: 60px;
+    padding-block: 10px;
+    gap: 8px;
+  }
+  .brand-lockup {
+    gap: 7px;
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+  .brand-eagle { width: 24px; height: 24px; }
+  .header-actions {
+    gap: 6px;
+    flex-wrap: nowrap;
+    justify-content: flex-end;
+  }
+  .nav-btn {
+    height: 34px;
+    padding-inline: 11px;
+    font-size: 12px;
+  }
+  #nav-install { display: none; }
+
+  /* 2. Hero CTAs y proof grid */
+  .hero-section { padding-top: 28px; padding-bottom: 48px; }
+  .hero-title { font-size: clamp(2rem, 8.8vw, 2.6rem); line-height: 1.06; }
+  .hero-subtitle { font-size: 15px; }
+  .hero-ctas {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .hero-ctas > a,
+  .hero-ctas > button {
+    flex: 1 1 140px;
+    justify-content: center;
+    text-align: center;
+  }
+  .hero-proof {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    margin-top: 1.5rem;
+    padding-top: 1.1rem;
+  }
+  .proof-item {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .proof-item span { text-align: right; font-size: 12px; }
+
+  /* De pesos a tokens */
+  .pt-shell,
+  .pt-panel {
+    min-width: 0;
+  }
+  .pt-panel {
+    padding: 20px 16px;
+  }
   .pt-metrics-grid { grid-template-columns: 1fr; }
+
+  /* 3. Cómo instalar: .apps-tabs 2x2 sin colisión de .apps-tab-pill */
+  .apps-header,
+  .install-head-row,
+  .section-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+  .install-head-row .section-head {
+    margin-bottom: 0;
+  }
+  .apps-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 4px;
+    min-width: 0;
+    width: 100%;
+    border-radius: 16px;
+    padding: 5px;
+  }
+  .apps-tab-pill { display: none !important; }
+  .apps-tabs button {
+    height: 38px;
+    padding-inline: 8px;
+    font-size: 12.5px;
+    border-radius: 12px;
+    border: 1px solid transparent;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .apps-tabs button[aria-selected="true"] {
+    background: #202026;
+    border-color: var(--border-mid);
+    color: #ffffff;
+  }
+
+  .apps-key {
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  .apps-key-value {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .apps-key-value code {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  /* 4. Consola, quick-line y barras de terminal */
+  .apps-console { grid-template-columns: 1fr; }
+  .apps-step { padding: 16px; min-width: 0; }
+  .apps-step + .apps-step { border-left: 0; border-top: 1px solid var(--border-hair); }
+  .apps-quick-line {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .apps-quick-line pre {
+    width: 100%;
+    min-width: 0;
+    font-size: 12.5px;
+    padding: 11px 12px;
+    overflow-x: auto;
+  }
+  .apps-quick-line button {
+    width: 100%;
+    justify-content: center;
+    min-height: 38px;
+  }
+  .apps-terminal-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 10px 12px;
+  }
+  .apps-footer {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  /* 5. GPUs specs y Docs responsive */
+  .gpu-specs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .gpu-specs > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+  .docs-content { min-width: 0; }
+  .docs-content pre,
+  .code-box pre {
+    max-width: 100%;
+    overflow-x: auto;
+    font-size: 12px;
+  }
+  .code-box-bar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .docs-table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .docs-table th,
+  .docs-table td {
+    white-space: nowrap;
+    padding: 8px 10px;
+    font-size: 12px;
+  }
+}
+
+@media (max-width: 480px) {
+  .container { padding-inline: 14px; }
+  .nav-btn {
+    height: 32px;
+    padding-inline: 10px;
+    font-size: 11.5px;
+  }
+  .hero-ctas > a,
+  .hero-ctas > button {
+    flex: 1 1 100%;
+  }
+  .proof-item {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .proof-item span { text-align: left; }
 }
 
 @media (prefers-reduced-motion: reduce) {
