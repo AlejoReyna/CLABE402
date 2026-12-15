@@ -956,11 +956,13 @@ function alternativeModel(): Model | undefined {
 }
 
 function useModel(model: Model) {
+  if (!model.available) return;
   selectedId = model.id;
   const fallback = catalog.find((m) => m.isDefault) ?? catalog[0];
   try { localStorage.setItem(PRO_STORE, model.id === fallback?.id ? "" : model.id); } catch { /* private mode */ }
-  void pollGpu();
   updateModelPill();
+  void pollGpu();
+  applyAccess();
   updateEstimate();
   renderWalletMain();
 }
@@ -1019,6 +1021,7 @@ function modelOption(m: Model) {
   const option = document.createElement("button");
   option.type = "button";
   option.className = "model-option md-ripple";
+  option.disabled = !m.available;
   option.setAttribute("role", "option");
   const selected = displayModel().id === m.id;
   option.setAttribute("aria-selected", String(selected));
@@ -1062,6 +1065,7 @@ function modelOption(m: Model) {
     option.append(facts);
   }
   option.addEventListener("click", () => {
+    if (!m.available) return;
     useModel(m);
     closeModelMenu();
     modelButton.focus();
