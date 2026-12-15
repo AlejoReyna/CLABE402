@@ -41,6 +41,15 @@ export const fundInput = z.object({
   ...chargeFields, handle: fundHandle, supporter_name: supporterText, supporter_note: supporterText,
 }).strict().refine(hasPushPhone);
 export type FundDetails = Pick<z.infer<typeof fundInput>, "supporter_name" | "supporter_note">;
+/** CoDi gift to someone identified by email (and optional display name) before payment. */
+export const giftCodiInput = z.object({
+  ...chargeFields,
+  recipient_email: z.string().trim().email().max(254),
+  recipient_name: z.string().trim().max(80).optional(),
+  supporter_name: supporterText,
+  supporter_note: supporterText,
+}).strict().refine(hasPushPhone);
+export type GiftCodiInput = z.infer<typeof giftCodiInput>;
 export const giftCertificateInput = z.object({
   recipient_email: z.string().trim().email().max(254),
   recipient_name: z.string().trim().max(80).optional(),

@@ -88,7 +88,8 @@
 .gift-checkout .gift-ticket .gift-field {
   margin: 0; min-width: 0; font-size: .6rem; font-weight: 900; letter-spacing: .08em; text-transform: uppercase;
 }
-.gift-checkout .gift-ticket .gift-field-email { grid-column: 1 / -1; }
+.gift-checkout .gift-ticket .gift-field-email,
+.gift-checkout .gift-ticket .gift-field-phone { grid-column: 1 / -1; }
 .gift-checkout .gift-ticket .gift-inputs:has(#gift-email-field[hidden]) { grid-template-columns: minmax(0, 1fr); }
 .gift-checkout .gift-ticket .gift-field-email, .gift-checkout .gift-ticket .gift-field-recipient { color: var(--ticket-to); }
 .gift-checkout .gift-ticket .gift-field-note { color: var(--ticket-note); }

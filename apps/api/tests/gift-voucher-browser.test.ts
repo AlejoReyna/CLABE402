@@ -69,16 +69,16 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     await page.getByRole("tab", { name: "Recargar" }).click();
     await page.getByRole("button", { name: "Regalar", exact: true }).click();
 
-    const voucherMode = page.getByRole("button", { name: "Voucher con código" });
+    const voucherMode = page.getByRole("button", { name: "Código CLBE" });
     const email = page.locator("#gift-email");
     await voucherMode.click();
     assert.equal(await voucherMode.getAttribute("aria-pressed"), "true");
-    assert.equal(await page.getByRole("button", { name: "Con mi saldo" }).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "Transferir saldo" }).getAttribute("aria-pressed"), "false");
     assert.ok(await page.locator("#gift-recipient").isHidden());
     assert.ok(await page.locator("#gift-sender-name").isVisible());
     assert.equal(await page.locator("#gift-sender-name").getAttribute("placeholder"), "Tu nombre");
     await page.getByRole("button", { name: "$50", exact: true }).click();
-    const issue50 = page.getByRole("button", { name: "Emitir voucher · $50" });
+    const issue50 = page.getByRole("button", { name: "Emitir código · $50" });
     assert.ok(await issue50.isEnabled());
     await measure("Formulario de voucher");
 
@@ -160,7 +160,7 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     await page.getByRole("button", { name: "$10", exact: true }).click();
     await email.fill("otra@example.com");
     const second = page.waitForResponse((response) => response.url().endsWith("/v1/gifts/vouchers"));
-    await page.getByRole("button", { name: "Emitir voucher · $10" }).click();
+    await page.getByRole("button", { name: "Emitir código · $10" }).click();
     const secondVoucher = giftVoucherResponseSchema.parse(await (await second).json());
     assert.equal(secondVoucher.email_dispatched, false);
     await page.getByText("No pudimos enviar el correo; comparte el código tú.").waitFor();
@@ -186,9 +186,9 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
 
     // Not enough balance: the button is disabled and says why.
     await page.getByRole("button", { name: "$50", exact: true }).click();
-    assert.ok(await page.getByRole("button", { name: "Emitir voucher · $50" }).isDisabled());
+    assert.ok(await page.getByRole("button", { name: "Emitir código · $50" }).isDisabled());
     await page.getByText("Necesitas $50 de saldo. Recarga y vuelve.").waitFor();
-    assert.equal(await page.getByRole("button", { name: "Emitir voucher · $50" }).getAttribute("aria-describedby"), "gift-voucher-hint");
+    assert.equal(await page.getByRole("button", { name: "Emitir código · $50" }).getAttribute("aria-describedby"), "gift-voucher-hint");
     await measure("Saldo insuficiente");
 
     // Stale balance: another client spends it first, so the API answers 402 and the UI shows its message.
@@ -206,16 +206,16 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
       await route.continue();
     }, { times: 1 });
     await email.fill("cuarta@example.com");
-    await page.getByRole("button", { name: "Emitir voucher · $20" }).click();
+    await page.getByRole("button", { name: "Emitir código · $20" }).click();
     await page.getByText("Saldo disponible insuficiente para emitir este voucher.").waitFor();
     assert.equal(otherStatus, 201);
     await page.waitForFunction(() => document.querySelector("#balance")?.textContent?.includes("0.00"));
-    assert.ok(await page.getByRole("button", { name: "Emitir voucher · $20" }).isDisabled());
+    assert.ok(await page.getByRole("button", { name: "Emitir código · $20" }).isDisabled());
     await page.getByText("Necesitas $20 de saldo. Recarga y vuelve.").waitFor();
     assert.equal((await sender.snapshot()).balance_mxn, "0.000000");
 
     // The other ways to gift are still there.
-    await page.getByRole("button", { name: "Con CoDi QR" }).click();
+    await page.getByRole("button", { name: "CoDi QR" }).click();
     assert.ok(await page.locator("#gift-recipient").isVisible());
     // QR also takes the sender: it goes out as the payment's supporter name.
     assert.ok(await page.locator("#gift-sender-name").isVisible());
@@ -241,11 +241,11 @@ test("the voucher card fits a phone screen", { skip, timeout: 25_000 }, async (t
   }, { origin: f.url, key: sender.key });
   await page.goto(f.url);
   await page.getByRole("button", { name: "Regalar", exact: true }).click();
-  await page.getByRole("button", { name: "Voucher con código" }).click();
+  await page.getByRole("button", { name: "Código CLBE" }).click();
   await page.getByRole("button", { name: "$10", exact: true }).click();
   await page.locator("#gift-email").fill("amigo@example.com");
   await page.locator("#gift-note-input").fill("x".repeat(140));
-  await page.getByRole("button", { name: "Emitir voucher · $10" }).click();
+  await page.getByRole("button", { name: "Emitir código · $10" }).click();
   await page.getByText("Este código no se vuelve a mostrar.").waitFor();
   const result = await layout(page);
   assert.ok(result.overflowX.every((x) => x <= 0), JSON.stringify(result.overflowX));

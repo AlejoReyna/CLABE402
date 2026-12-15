@@ -111,7 +111,8 @@
 /* Formulario: pistas del modo voucher (dentro del boleto dorado). */
 .gift-checkout .gift-ticket #gift-voucher-hint { margin: 0; color: var(--ticket-ink-soft); font-size: .66rem; font-weight: 700; }
 .gift-checkout .gift-ticket #gift-voucher-hint[data-tone="warn"] { color: var(--ticket-note); }
-.gift-checkout .gift-ticket .gift-payment { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.gift-checkout .gift-ticket .gift-payment { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gift-checkout .gift-ticket .gift-field-phone { grid-column: 1 / -1; }
 .gift-checkout .gift-ticket .gift-payment .mode-switch-btn { white-space: normal; text-align: center; line-height: 1.1; }
 
 /* En el panel nativo el contenido se encoge para caber; con la tarjeta emitida, mejor desplazarse. */

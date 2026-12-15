@@ -203,7 +203,7 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       await page.click(".wallet-actions button:has-text('Regalar')");
       await page.click("#gift-pay-voucher");
       await page.fill("#gift-email", "amigo@example.com");
-      await page.getByRole("button", { name: "Emitir voucher · $20" }).waitFor();
+      await page.getByRole("button", { name: "Emitir código · $20" }).waitFor();
       await page.click('#view-gift [data-gift-amount="10"]');
       await page.click("#create-gift");
       await page.getByRole("status").filter({ hasText: "Voucher de $10.00 MXN emitido para amigo@example.com" }).waitFor({ timeout: 15_000 });
