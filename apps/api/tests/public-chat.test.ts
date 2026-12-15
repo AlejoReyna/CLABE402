@@ -14,8 +14,14 @@ import { fixture } from "./fixture.js";
 
 const GEMMA = "gemma-4-26b";
 const GEMMA_UPSTREAM = "nvidia/Gemma-4-26B-A4B-NVFP4";
+const NANO = "qwen3-1.7b";
+const NANO_UPSTREAM = "Qwen/Qwen3-1.7B";
 const gemma = {
   id: GEMMA, label: "Mini · Gemma 4 26B", upstream: GEMMA_UPSTREAM, inputUsd: "0.20", outputUsd: "0.60", maxContext: 65_536,
+  runtime: { hosting: "dedicated" as const, provider: "Google Cloud Run", gpu: "NVIDIA RTX PRO 6000 (½) 48 GB", region: "us-central1" },
+};
+const nano = {
+  id: NANO, label: "Nano · Qwen3 1.7B", upstream: NANO_UPSTREAM, inputUsd: "0.08", outputUsd: "0.24", maxContext: 16_384,
   runtime: { hosting: "dedicated" as const, provider: "Google Cloud Run", gpu: "NVIDIA RTX PRO 6000 (½) 48 GB", region: "us-central1" },
 };
 
@@ -211,8 +217,69 @@ test("Gemma unavailable or starting: an honest error and no charge", async () =>
 test("chatPresentation names Gemma from its upstream id and keeps other labels", () => {
   assert.deepEqual(chatPresentation({ upstream: GEMMA_UPSTREAM, public: { id: GEMMA, label: "Mini · Gemma 4 26B" } }),
     { name: "Gemma 4", detail: "26B · A4B" });
+  assert.deepEqual(chatPresentation({ upstream: NANO_UPSTREAM, public: { id: NANO, label: "Nano · Qwen3 1.7B" } }),
+    { name: "Qwen3", detail: "1.7B" });
   assert.deepEqual(chatPresentation({ upstream: "Qwen/Qwen3.6-35B-A3B-FP8", public: { id: "qwen3.6-35b-a3b", label: "Qwen 3.6" } }),
-    { name: "Qwen 3.6" });
+    { name: "Qwen3", detail: "35B" });
+});
+
+test("dual mini chat catalog: both models visible, Gemma default, Nano served as asked", async () => {
+  const dual = await fixture(false, undefined, undefined, {
+    inviteRequired: true,
+    extraModels: [gemma, nano],
+    chatModels: { visible: [GEMMA, NANO], default: GEMMA },
+    trial: { maxInflight: 1, ratePerMinute: 50, maxCompletionTokens: 256, wakesGpu: false },
+    gpuStatus: async () => ({ state: "off", since: null, normal_seconds: 150, checked_at: new Date().toISOString() }),
+    earlyAccessPerIpDaily: 50,
+  });
+  try {
+  const list = await fetch(dual.url + "/v1/public/chat-models");
+  const body = await list.json() as { default: string; data: Array<Record<string, unknown>> };
+  assert.equal(body.default, GEMMA);
+  assert.equal(body.data.length, 2);
+  assert.deepEqual(body.data.map((m) => m.id), [GEMMA, NANO]);
+  assert.equal(body.data[0]!.name, "Gemma 4");
+  assert.equal(body.data[1]!.name, "Qwen3");
+  assert.equal(body.data[1]!.detail, "1.7B");
+  assert.equal(body.data[0]!.default, true);
+  assert.equal(body.data[1]!.default, false);
+  const raw = JSON.stringify(body);
+  assert.doesNotMatch(raw, /Mini|Nano|nvidia\/|baseUrl/);
+
+  const { api_key: key } = await (async () => {
+    const code = newVoucherCode();
+    await dual.store.createVouchers({
+      codes: [code.normalized], campaign: "dual-chat-" + randomInt(1e9), amount: 20_000_000n, maxRedemptions: 1,
+      expiresAt: new Date(Date.now() + 86_400_000),
+    });
+    const response = await fetch(dual.url + "/v1/vouchers/redeem", {
+      method: "POST", headers: { "Content-Type": "application/json", "X-Forwarded-For": ip() },
+      body: JSON.stringify({ code: code.display }),
+    });
+    assert.equal(response.status, 201);
+    return await response.json() as { api_key: string };
+  })();
+
+  const gemmaRes = await fetch(dual.url + "/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "X-Forwarded-For": ip() },
+    body: JSON.stringify({ model: GEMMA, messages: [{ role: "user", content: "hola" }], max_tokens: 64 }),
+  });
+  assert.equal(gemmaRes.status, 200);
+  assert.equal(dual.state.upstreamModels.at(-1), GEMMA_UPSTREAM);
+
+  const nanoRes = await fetch(dual.url + "/v1/chat/completions", {
+    method: "POST",
+    headers: { Authorization: "Bearer " + key, "Content-Type": "application/json", "X-Forwarded-For": ip() },
+    body: JSON.stringify({ model: NANO, messages: [{ role: "user", content: "hola nano" }], max_tokens: 64 }),
+  });
+  assert.equal(nanoRes.status, 200);
+  assert.equal((await nanoRes.json() as { model: string }).model, NANO);
+  assert.equal(dual.state.upstreamModels.at(-1), NANO_UPSTREAM);
+  assert.equal(dual.state.upstreamModels.filter((m) => m === GEMMA_UPSTREAM).length, 1);
+  } finally {
+    await dual.close();
+  }
 });
 
 test("voucher errors keep exploration and leak nothing about other winners", async () => {

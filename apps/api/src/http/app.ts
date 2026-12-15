@@ -264,7 +264,8 @@ export function createApp({
     pending_payment: [409, "voucher_pending_payment", "Ese código aún no está activo: falta confirmar su pago."],
     paused: [403, "voucher_paused", "Este voucher está pausado."],
     budget: [503, "promo_sold_out", "Se acabó el cupo de vouchers de hoy. Vuelve mañana."],
-    device_used: [409, "promo_already_redeemed", "Este dispositivo ya usó su acceso anticipado."],
+    device_used: [409, "promo_already_redeemed",
+      "Este dispositivo ya canjeó su acceso anticipado gratuito. El código no se ha quemado: entra con tu correo o prueba en otra ventana."],
     slot_taken: [410, "promo_slot_taken", "Alguien más ya redimió este voucher."],
   } as const;
 
@@ -284,7 +285,12 @@ export function createApp({
     if (!await store.rate("voucher:ip:" + ip, 10, 3600) || !await store.rate("voucher:global", 60)) return limit();
     const input = redeemInput.safeParse(await c.req.json().catch(() => null));
     if (!input.success) return apiError(400, "invalid_voucher", "Escribe un código válido.");
-    const outcome = await store.redeemVoucher(input.data.code, ip, voucherPerIpDaily, deviceAccount(c));
+    const sessionKey = bearerKey(c);
+    const sessionAccount = sessionKey ? await store.authenticate(sessionKey) : undefined;
+    const outcome = await store.redeemVoucher(input.data.code, ip, voucherPerIpDaily, {
+      deviceAccount: deviceAccount(c),
+      ...(sessionAccount ? { sessionAccount, sessionApiKey: sessionKey! } : {}),
+    });
     if (!outcome.ok) {
       const [status, code, message] = voucherErrors[outcome.reason];
       return apiError(status, code, message);
@@ -396,7 +402,8 @@ export function createApp({
     if (!input.success) return apiError(400, "invalid_request", "Elige QR o push y escribe un celular de 10 dígitos.");
     const device = deviceAccount(c);
     if (device && await store.trialUsed(device)) {
-      return apiError(409, "promo_already_redeemed", "Este dispositivo ya usó su acceso anticipado.");
+      return apiError(409, "promo_already_redeemed",
+        "Este dispositivo ya canjeó su acceso anticipado gratuito. El código no se ha quemado: entra con tu correo o prueba en otra ventana.");
     }
     if (!await store.earlyAccessOpen()) {
       return apiError(503, "promo_sold_out", "Se acabó el cupo de hoy para el voucher de $0.01. Vuelve mañana.");

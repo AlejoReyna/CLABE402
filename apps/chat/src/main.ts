@@ -925,7 +925,6 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
     text: rechargeEnabled()
       ? "Recarga con CoDi desde la app de tu banco. En cuanto llegue tu pago y la GPU esté lista, sigo con tu mensaje solito."
       : "Canjea un voucher con saldo para seguir. En cuanto se acredite y la GPU esté lista, sigo con tu mensaje solito.",
-    voucherBlocked,
     readyText: "Sigo con tu mensaje.",
     onPaid: (balanceMxn) => {
       setBalance(balanceMxn);
@@ -956,11 +955,13 @@ function alternativeModel(): Model | undefined {
 }
 
 function useModel(model: Model) {
+  if (!model.available) return;
   selectedId = model.id;
   const fallback = catalog.find((m) => m.isDefault) ?? catalog[0];
   try { localStorage.setItem(PRO_STORE, model.id === fallback?.id ? "" : model.id); } catch { /* private mode */ }
-  void pollGpu();
   updateModelPill();
+  void pollGpu();
+  applyAccess();
   updateEstimate();
   renderWalletMain();
 }
@@ -1019,6 +1020,7 @@ function modelOption(m: Model) {
   const option = document.createElement("button");
   option.type = "button";
   option.className = "model-option md-ripple";
+  option.disabled = !m.available;
   option.setAttribute("role", "option");
   const selected = displayModel().id === m.id;
   option.setAttribute("aria-selected", String(selected));
@@ -1062,6 +1064,7 @@ function modelOption(m: Model) {
     option.append(facts);
   }
   option.addEventListener("click", () => {
+    if (!m.available) return;
     useModel(m);
     closeModelMenu();
     modelButton.focus();
@@ -1364,14 +1367,6 @@ async function pollGpu() {
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) void pollGpu();
 });
-
-function voucherBlocked() {
-  // Only a valid account limits vouchers: an old, paused or revoked key never stops a visitor from redeeming.
-  if (!isAuthorized(access)) return null;
-  if (account.usedVoucher) return "Esta cuenta ya usó un voucher. Para seguir, recarga con CoDi.";
-  if (Number(snapshot?.balance_mxn ?? 0) >= 0.01) return "Los vouchers son para empezar. Tu cuenta ya tiene saldo.";
-  return null;
-}
 
 /* ─── Composer: depth selector & live estimate ────────────────────────────── */
 
@@ -2170,7 +2165,6 @@ async function openRecharge() {
     charge: null, allowCent, peso, initialAmount: walletTopup, allowCodi: rechargeEnabled(), waitGpu: onOwnGpu(),
     title: "Elige cuánto recargar",
     text: "Te mandamos el cobro CoDi a tu celular o escaneas el código. El saldo llega en segundos.",
-    voucherBlocked,
     onPaid: (balanceMxn) => {
       setBalance(balanceMxn);
       toast("Saldo acreditado · " + peso(balanceMxn) + " MXN");
@@ -2204,7 +2198,7 @@ function renderVoucherView(code = "") {
   }
   const intro = document.createElement("p");
   intro.className = "muted";
-  intro.textContent = "Si alguien te dio un código, escríbelo aquí. Se abre una cuenta nueva con ese saldo, guardada en este navegador.";
+  intro.textContent = "Si alguien te dio un código, escríbelo aquí. Al canjearlo, el saldo se acredita a tu cuenta actual en este navegador.";
   const formEl = document.createElement("form");
   formEl.className = "voucher-form stacked";
   formEl.innerHTML = `<label for="wallet-voucher">Código</label><input id="wallet-voucher" class="font-digits" autocomplete="off" spellcheck="false"
@@ -2212,13 +2206,9 @@ function renderVoucherView(code = "") {
     <p class="error" role="alert"></p>`;
   const error = formEl.querySelector<HTMLElement>(".error")!;
   const field = formEl.querySelector<HTMLInputElement>("input")!;
-  const blocked = voucherBlocked();
-  if (blocked && account.key) error.textContent = blocked;
   formEl.addEventListener("submit", async (event) => {
     event.preventDefault();
     error.textContent = "";
-    const reason = voucherBlocked();
-    if (reason && account.key) return void (error.textContent = reason);
     if (!field.value.trim()) return void (error.textContent = "Escribe el código de tu voucher.");
     const button = formEl.querySelector("button")!;
     button.disabled = true;
