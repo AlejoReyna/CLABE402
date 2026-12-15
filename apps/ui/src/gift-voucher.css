@@ -70,7 +70,7 @@
   overflow-wrap: anywhere;
 }
 .voucher-from b { color: #3b2604; font-weight: 600; }
-.voucher-note { display: block; font-style: italic; color: #9e2f1b; }
+.voucher-note { display: block; color: #9e2f1b; }
 .voucher-note:empty { display: none; }
 .voucher-code { text-align: right; }
 .voucher-code span {
