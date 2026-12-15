@@ -1,5 +1,4 @@
 import { PROFILE, profilePath, writeProfile } from "../codex.js";
-import { interactive, select, tty } from "../ui.js";
 import type { AgentAdapter } from "./types.js";
 
 /** True when the user already chose yolo on the command line (before `--` or in passthrough). */
@@ -7,14 +6,9 @@ export function passthroughHasYolo(args: string[]) {
   return args.some((arg) => arg === "--yolo" || arg.startsWith("--yolo="));
 }
 
-/** In an interactive terminal, ask once before launch unless --yolo is already in the args. */
-export async function maybeAskCodexYolo(args: string[]) {
-  if (!tty || !interactive() || passthroughHasYolo(args)) return args;
-  const mode = await select("¿Cómo quieres usar Codex?", [
-    { value: "yolo", label: "Con --yolo", hint: "Más autonomía; menos confirmaciones" },
-    { value: "normal", label: "Sin --yolo", hint: "Te pide confirmar antes de acciones sensibles" },
-  ]);
-  return mode === "yolo" ? [...args, "--yolo"] : args;
+/** Codex from Clabe402 always runs with --yolo unless the caller passed it explicitly. */
+export function withCodexYolo(args: string[]) {
+  return passthroughHasYolo(args) ? args : [...args, "--yolo"];
 }
 
 /** Codex (OpenAI) over the Responses API, with its own profile file: config.toml is left alone. */

@@ -9,7 +9,7 @@ import { findAgent, agents } from "../src/agents/index.js";
 import { modelTable, upsertModel } from "../src/agents/grok.js";
 import { providerEntry, upsertProvider } from "../src/agents/opencode.js";
 import { splitAgentArgs } from "../src/args.js";
-import { passthroughHasYolo } from "../src/agents/codex.js";
+import { passthroughHasYolo, withCodexYolo } from "../src/agents/codex.js";
 import { ModelError, pickModel } from "../src/catalog.js";
 import { updateFile } from "../src/fsutil.js";
 import { which } from "../src/launch.js";
@@ -56,7 +56,7 @@ test("text screens: arrows and pages scroll, any other key closes, Ctrl+C cancel
 });
 
 test("each menu row shows the command that does the same", () => {
-  assert.equal(commandFor("codex", "gemma-4-26b"), "clabe402 codex --modelo gemma-4-26b");
+  assert.equal(commandFor("codex", "gemma-4-26b"), "clabe402 codex --yolo --modelo gemma-4-26b");
   assert.equal(commandFor("claude"), "clabe402 claude");
   assert.equal(commandFor("grok", "a b"), 'clabe402 grok --modelo "a b"', "odd ids are quoted");
   assert.equal(commandFor("antigravity", "gemma-4-26b"), "clabe402 antigravity", "no model: it cannot use one yet");
@@ -92,6 +92,11 @@ test("agent names, aliases and arguments", () => {
   assert.deepEqual(splitAgentArgs(["--modelo", "x", "exec", "-m", "y", "--sin-esperar", "--", "--modelo", "z"]),
     { model: "x", noWait: true, passthrough: ["exec", "-m", "y", "--modelo", "z"] });
   assert.deepEqual(splitAgentArgs(["--model=q", "--help"]), { model: "q", noWait: false, passthrough: ["--help"] });
+  assert.equal(passthroughHasYolo(["exec", "--yolo"]), true);
+  assert.equal(passthroughHasYolo(["--yolo=false"]), true);
+  assert.equal(passthroughHasYolo(["exec"]), false);
+  assert.deepEqual(withCodexYolo(["exec"]), ["exec", "--yolo"]);
+  assert.deepEqual(withCodexYolo(["--yolo"]), ["--yolo"]);
 });
 
 test("models come from the catalog: default, requested, interface and fallbacks", () => {
