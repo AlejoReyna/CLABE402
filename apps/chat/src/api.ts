@@ -33,8 +33,6 @@ export const account = {
     if (fromVoucher) localStorage.setItem(VOUCHER_STORE, key.slice(-12));
     else localStorage.removeItem(VOUCHER_STORE);
   },
-  /** One voucher per account: true when the current account was opened with a voucher. */
-  get usedVoucher() { return Boolean(this.key) && localStorage.getItem(VOUCHER_STORE) === this.key.slice(-12); },
   forget() {
     localStorage.removeItem(KEY_STORE);
     localStorage.removeItem(VOUCHER_STORE);
@@ -98,13 +96,14 @@ async function publicCall(path: string) {
 /* No anonymous accounts: the chat never calls /v1/demo/session. A key comes only from a voucher, a won $0.01 CoDi
  * access on the home page, or a key the person already had. */
 
-/** Redeems a voucher into its own account. Same origin, the browser's device cookie rides along so the gateway's
- *  one-trial-per-browser rule applies here exactly as on the home page. */
+/** Redeems a voucher through the gateway. Sends the saved key when present so the balance can credit the same
+ *  account; otherwise the gateway opens a funded account. Device cookie and promo limits are enforced server-side. */
 export async function redeemVoucher(code: string) {
   const body = await call("/vouchers/redeem", {
     method: "POST", body: JSON.stringify({ code: code.trim() }), credentials: "same-origin",
   }) as { api_key: string; balance_mxn: string };
-  account.set(body.api_key, true);
+  const sameKey = Boolean(account.key) && body.api_key === account.key;
+  account.set(body.api_key, !sameKey);
   return body;
 }
 
