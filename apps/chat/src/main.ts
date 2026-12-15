@@ -150,7 +150,8 @@ let emailLogin = false;
  * the gateway refuses the charge anyway for anyone else. Gifting follows the same rule: it spends the sender's
  * balance, so it needs a valid access, and the gateway checks the account again on /v1/gifts. */
 const rechargeEnabled = () => serverAccess?.can_topup === true && isAuthorized(access);
-const giftEnabled = () => isAuthorized(access);
+/** CoDi QR gifts are public; balance/voucher modes still require a valid key on the gateway. */
+const giftEnabled = () => true;
 /** Downscaled image data URLs waiting in the composer (max 4 per message). */
 let pendingImages: string[] = [];
 const MAX_IMAGES = 4;
@@ -2538,6 +2539,7 @@ async function boot() {
   if (!isAuthorized(access)) void loadRound();
   if (!busy && !pendingPayment) renderConversation();
   if (hashCode) openModal(isAuthorized(access) ? "voucher" : "access", hashCode);
+  else if (location.hash === "#gift") openModal("gift");
   else input.focus({ preventScroll: true });
 }
 

@@ -58,10 +58,12 @@ test("Kubo sends a balance gift and falls back to CoDi at 396×560 under Tauri C
     await page.getByRole("tab", { name: "Recargar" }).click();
     await page.getByRole("button", { name: "Regalar", exact: true }).click();
 
-    const balance = page.getByRole("button", { name: "Con mi saldo" });
-    const qr = page.getByRole("button", { name: "Con CoDi QR" });
+    const balance = page.getByRole("button", { name: "Transferir saldo" });
+    const qr = page.getByRole("button", { name: "CoDi QR" });
     const email = page.locator("#gift-email");
     const handle = page.locator("#gift-recipient");
+    assert.equal(await qr.getAttribute("aria-pressed"), "true");
+    await balance.click();
     assert.equal(await balance.getAttribute("aria-pressed"), "true");
     await measure("Formulario de saldo");
     await page.getByRole("button", { name: "Enviar regalo · $20" }).click();
@@ -98,7 +100,7 @@ test("Kubo sends a balance gift and falls back to CoDi at 396×560 under Tauri C
     await page.getByText("Tu saldo disponible no alcanza para este regalo.").waitFor();
     await page.waitForFunction(() => document.querySelector("#balance")?.textContent?.includes("10.00"));
     await measure("Saldo insuficiente");
-    await page.getByRole("button", { name: "Usar CoDi QR" }).click();
+    await page.getByRole("button", { name: "Pagar con CoDi" }).click();
     assert.equal(await qr.getAttribute("aria-pressed"), "true");
     assert.equal(await handle.inputValue(), "@" + recipient.handle);
     await measure("Formulario CoDi");

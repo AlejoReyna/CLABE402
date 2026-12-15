@@ -1112,6 +1112,79 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return refunded;
   }
 
+  async ensureCodiGiftRecipient(input: {
+    recipientEmail: string;
+    recipientEmailDigest: string;
+    recipientName?: string;
+    recipientHandle?: string;
+    createdByAccountId?: string;
+  }): Promise<import("../ports/services.js").GiftCodiRecipientResult> {
+    return this.db.transaction(async (tx) => {
+      let recipientId: string | undefined;
+      let label: string | undefined;
+      const normalizedEmail = input.recipientEmail.trim().toLowerCase();
+
+      if (input.recipientHandle) {
+        const { rows: [found] } = await tx.execute<{ id: string; handle: string }>(sql`
+          SELECT id, handle FROM accounts WHERE handle = ${input.recipientHandle} AND status <> 'unclaimed'`);
+        if (!found) return { ok: false, reason: "handle_not_found" };
+        recipientId = found.id;
+        label = "@" + found.handle;
+      } else {
+        const explicitHandle = input.recipientName?.startsWith("@")
+          ? input.recipientName.slice(1).trim()
+          : undefined;
+        if (explicitHandle && /^[a-zA-Z0-9_-]{1,64}$/.test(explicitHandle)) {
+          const { rows: [byHandle] } = await tx.execute<{ id: string; handle: string }>(sql`
+            SELECT id, handle FROM accounts WHERE handle = ${explicitHandle} AND status <> 'unclaimed'`);
+          if (byHandle) {
+            recipientId = byHandle.id;
+            label = "@" + byHandle.handle;
+          }
+        }
+        if (!recipientId) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(381498924, hashtext(${input.recipientEmailDigest}))`);
+          const { rows: [verified] } = await tx.execute<{ id: string; handle: string }>(sql`
+            SELECT l.account_id AS id, a.handle
+            FROM account_logins l JOIN accounts a ON a.id = l.account_id
+            WHERE l.email_digest = ${input.recipientEmailDigest} AND a.status <> 'unclaimed'`);
+          if (verified) {
+            recipientId = verified.id;
+            label = "@" + verified.handle;
+          } else {
+            const { rows: [invited] } = await tx.execute<{ id: string; handle: string; display_name: string | null }>(sql`
+              SELECT a.id, a.handle, a.display_name FROM gift_recipient_invites i
+              JOIN accounts a ON a.id = i.account_id
+              WHERE i.email_digest = ${input.recipientEmailDigest} AND i.claimed_at IS NULL`);
+            if (invited) {
+              recipientId = invited.id;
+              label = invited.display_name || input.recipientName || normalizedEmail;
+              if (input.recipientName && !invited.display_name) {
+                await tx.execute(sql`UPDATE accounts SET display_name = ${input.recipientName} WHERE id = ${invited.id}`);
+              }
+            }
+          }
+        }
+      }
+
+      if (!recipientId) {
+        const invitedId = randomUUID();
+        const invitedHandle = "gift-" + randomBytes(8).toString("hex");
+        await tx.execute(sql`INSERT INTO accounts
+          (id, handle, display_name, email, status, registration_source, balance_micros)
+          VALUES (${invitedId}, ${invitedHandle}, ${input.recipientName || null}, ${normalizedEmail},
+            'unclaimed', 'gift_voucher', 0)`);
+        await tx.execute(sql`INSERT INTO gift_recipient_invites
+          (email_digest, account_id, created_by_account_id)
+          VALUES (${input.recipientEmailDigest}, ${invitedId}, ${input.createdByAccountId || null})`);
+        recipientId = invitedId;
+        label = input.recipientName || normalizedEmail;
+      }
+
+      return { ok: true, accountId: recipientId, label: label ?? normalizedEmail };
+    });
+  }
+
   async issueGiftFromBalance(account: string, input: {
     giftId: string;
     amount: bigint;
