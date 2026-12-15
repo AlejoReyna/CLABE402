@@ -1,5 +1,7 @@
 # CI en runner self-hosted macOS (`clabe402`)
 
+> **Por defecto el CI corre en `ubuntu-latest`.** Para usar la Mac, crea la variable de repositorio `CI_RUNNER` con `["self-hosted","macOS","clabe402"]`; bórrala para volver a GitHub. No uses el runner propio mientras el repositorio sea público.
+
 Los workflows `ci.yml` y `deploy-api.yml` usan un runner propio en macOS con etiquetas **`self-hosted`**, **`macOS`** y **`clabe402`**. Registra el runner **antes de fusionar** el PR que activa esos workflows; si no hay runner en línea, los jobs quedan en cola.
 
 `release-desktop.yml` sigue en runners hospedados por GitHub (matriz multiplataforma).
@@ -42,6 +44,29 @@ sudo ./svc.sh status
 4. Comprueba en GitHub que el runner aparece **Idle** con etiquetas `self-hosted`, `macOS`, `clabe402`.
 
 Sustituye la versión del runner por la [última estable](https://github.com/actions/runner/releases) si la de arriba está desactualizada.
+
+## Docker Desktop y un build manual
+
+CI no cierra Docker. Si el daemon no responde y no hay procesos de Docker, un LaunchAgent del usuario (`~/Library/LaunchAgents/com.clabe402.docker-desktop.plist`) abre Docker Desktop en segundo plano y lo vuelve a abrir si el runner lo termina al acabar el job. Si Docker ya está arrancando, CI solo espera (hasta ocho minutos).
+
+Ese agente y un job de Actions comparten la misma Mac que un `docker build` a mano. Mientras publicas la imagen o haces el deploy a Lightsail, para el runner para que el job no arranque Docker a medias ni el runner lo marque como proceso huérfano:
+
+```bash
+cd ~/actions-runner
+sudo ./svc.sh stop
+```
+
+O en GitHub: **Settings → Actions → Runners** → quita la etiqueta `clabe402` (o para el runner) hasta que termine el build. Para volver:
+
+```bash
+sudo ./svc.sh start
+```
+
+Si hace falta cerrar Docker y que no se reabra solo:
+
+```bash
+launchctl bootout "gui/$(id -u)/com.clabe402.docker-desktop"
+```
 
 ## Comportamiento del CI en macOS
 

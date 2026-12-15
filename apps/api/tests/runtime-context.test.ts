@@ -288,3 +288,14 @@ test("runtime identity matches model family: Gemma reports Google, Qwen reports 
   assert.match(qwenPrompt, /Tongyi \(Alibaba\)/);
 });
 
+
+test("with web tools the prompt asks to search time-sensitive facts before answering, and dates the request", () => {
+  const prompt = runtimeSystemPrompt(
+    { public: { id: "gemma-4-26b" }, upstream: "nvidia/Gemma-4-26B-A4B-NVFP4" },
+    { searchEnabled: true, now: new Date("2026-12-14T12:00:00Z") },
+    true,
+  );
+  assert.match(prompt, /antes de contestar, invoca web_search/);
+  assert.match(prompt, /aunque creas saberlo/);
+  assert.match(prompt, /2026-12-14T12:00:00\.000Z/);
+});
