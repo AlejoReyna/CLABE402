@@ -91,14 +91,15 @@ test("ActiveSeats: the total must leave at least one public seat", () => {
   assert.throws(() => new ActiveSeats({ total: 2, judgeSeats: 1, ownerSeats: 1, idleMs: minute }));
 });
 
-test("config: the cap is off by default and checks its seats", () => {
+test("config: the cap is 5 by default (3 public, 1 judge, 1 owner) and checks its seats", () => {
   const base = {
     DATABASE_URL: "postgres://db.example/x", PEY_API_KEY: "k", PEY_WEBHOOK_SECRET: "whsec_BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH", UPSTREAM_LLM_API_KEY: "k",
     UPSTREAM_LLM_BASE_URL: "https://gpu.example/v1", PUBLIC_ORIGIN: "https://clabe402.example",
   };
-  const off = config(base as NodeJS.ProcessEnv);
-  assert.equal(off.GPU_ACTIVE_USERS_MAX, 0);
-  const on = config({ ...base, GPU_ACTIVE_USERS_MAX: "10", GPU_OWNER_ACCOUNT_IDS: "6f1c1a8e-3a0b-4c7e-9d2f-1b2c3d4e5f60",
+  const byDefault = config(base as NodeJS.ProcessEnv);
+  assert.equal(byDefault.GPU_ACTIVE_USERS_MAX, 5);
+  assert.equal(config({ ...base, GPU_ACTIVE_USERS_MAX: "0" } as NodeJS.ProcessEnv).GPU_ACTIVE_USERS_MAX, 0, "0 turns it off");
+  const on = config({ ...base, GPU_OWNER_ACCOUNT_IDS: "6f1c1a8e-3a0b-4c7e-9d2f-1b2c3d4e5f60",
     GPU_ACTIVE_USERS_MODELS: "gemma-4-26b" } as NodeJS.ProcessEnv);
   assert.equal(on.GPU_ACTIVE_USERS_JUDGE_SEATS, 1);
   assert.equal(on.GPU_ACTIVE_USERS_OWNER_SEATS, 1);

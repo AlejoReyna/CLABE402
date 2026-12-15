@@ -80,10 +80,10 @@ const schema = z.object({
   // Public in-flight requests on the GPU model (vLLM serves MAX_NUM_SEQS=64 at once). 0 = no cap.
   PUBLIC_GPU_MAX_INFLIGHT: z.coerce.number().int().min(0).max(1000).default(40),
   PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: z.coerce.number().int().min(1).max(100).default(3),
-  // Cap on people using the GPU at once (0 = off). An account counts as active from its first request until
+  // Cap on people using the GPU at once (0 = off; 5 by default: 3 public, 1 judge, 1 owner). An account counts as active from its first request until
   // GPU_ACTIVE_USERS_IDLE_SECONDS after its last answer ends. Seats in the total: GPU_ACTIVE_USERS_JUDGE_SEATS kept
   // for judges (PRIORITY_CAMPAIGNS), GPU_ACTIVE_USERS_OWNER_SEATS kept for GPU_OWNER_ACCOUNT_IDS, the rest public.
-  GPU_ACTIVE_USERS_MAX: z.coerce.number().int().min(0).max(1000).default(0),
+  GPU_ACTIVE_USERS_MAX: z.coerce.number().int().min(0).max(1000).default(5),
   GPU_ACTIVE_USERS_JUDGE_SEATS: z.coerce.number().int().min(0).max(100).default(1),
   GPU_ACTIVE_USERS_OWNER_SEATS: z.coerce.number().int().min(0).max(100).default(1),
   GPU_ACTIVE_USERS_IDLE_SECONDS: z.coerce.number().int().min(30).max(3600).default(300),

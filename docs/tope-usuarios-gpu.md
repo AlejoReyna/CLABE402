@@ -26,7 +26,7 @@ nuevo recibe un aviso claro y no se le cobra nada. Hay lugares apartados para el
 
 | Variable | Por omisión | Qué hace |
 |---|---|---|
-| `GPU_ACTIVE_USERS_MAX` | `0` (apagado) | Personas activas a la vez, lugares apartados incluidos. Debe dejar al menos uno público. |
+| `GPU_ACTIVE_USERS_MAX` | `5` | Personas activas a la vez, lugares apartados incluidos (`0` = apagado). Debe dejar al menos uno público. |
 | `GPU_ACTIVE_USERS_JUDGE_SEATS` | `1` | Lugares solo para el jurado. |
 | `GPU_ACTIVE_USERS_OWNER_SEATS` | `1` | Lugares solo para `GPU_OWNER_ACCOUNT_IDS`. |
 | `GPU_ACTIVE_USERS_IDLE_SECONDS` | `300` | Segundos sin actividad tras los que una cuenta deja de contar como activa. |
@@ -55,9 +55,9 @@ ya las pasan al contenedor.
   así que 16 respuestas a la vez dan para ~40 personas en el chat. Un agente (Claude Code, Codex, OpenCode) genera
   casi todo el tiempo y a veces pide 2 o 3 cosas en paralelo: ~8 a 12 agentes.
 
-**Recomendación mientras no haya prueba:** `GPU_ACTIVE_USERS_MAX=10` (8 público + 1 jurado + 1 dueño). Con 8 agentes
-públicos a ~1,3 respuestas en promedio más el jurado y tú quedan ~12 de 16: margen para ráfagas en paralelo y para
-contextos largos. Si la prueba muestra que aguanta más, súbelo.
+**Valor elegido:** `GPU_ACTIVE_USERS_MAX=5` (3 público + 1 jurado + 1 dueño), el valor por omisión. Aun si las cinco
+cuentas son agentes con 2 o 3 respuestas en paralelo, quedan dentro de las 16: margen amplio para contextos largos.
+Si la prueba de carga muestra que aguanta más, súbelo con la variable.
 
 Nota: `PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT` (respuestas en paralelo por cuenta) solo aplica hoy al modelo principal
 (`UPSTREAM_LLM_BASE_URL`), no a Gemma en Cloud Run.
