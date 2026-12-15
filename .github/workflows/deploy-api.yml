@@ -26,7 +26,7 @@ jobs:
   deploy:
     name: Lightsail
     needs: ci
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, clabe402]
     timeout-minutes: 30
     environment:
       name: production
@@ -55,9 +55,29 @@ jobs:
 
       - name: Instalar lightsailctl
         run: |
-          sudo curl -fsSL "https://s3.us-west-2.amazonaws.com/lightsailctl/latest/linux-amd64/lightsailctl" \
-            -o /usr/local/bin/lightsailctl
-          sudo chmod +x /usr/local/bin/lightsailctl
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64|Linux-amd64)
+              url="https://s3.us-west-2.amazonaws.com/lightsailctl/latest/linux-amd64/lightsailctl"
+              ;;
+            Darwin-arm64)
+              url="https://s3.us-west-2.amazonaws.com/lightsailctl/latest/darwin-arm64/lightsailctl"
+              ;;
+            Darwin-x86_64)
+              url="https://s3.us-west-2.amazonaws.com/lightsailctl/latest/darwin-amd64/lightsailctl"
+              ;;
+            *)
+              echo "::error::lightsailctl: OS/arquitectura no soportada: $(uname -s) $(uname -m)"
+              exit 1
+              ;;
+          esac
+          dest=/usr/local/bin/lightsailctl
+          curl -fsSL "$url" -o /tmp/lightsailctl
+          chmod +x /tmp/lightsailctl
+          if [ -w /usr/local/bin ]; then
+            mv /tmp/lightsailctl "$dest"
+          else
+            sudo mv /tmp/lightsailctl "$dest"
+          fi
 
       - name: Construir imagen
         run: docker build --platform linux/amd64 -t "refillmx:${GITHUB_SHA::12}" .
