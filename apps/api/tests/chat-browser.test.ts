@@ -43,6 +43,7 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
     // The fixture upstream is always warm; let this voucher-only flow wake/report it like before.
     const f = await fixture(true, undefined, 1n, {
       trial: { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: true },
+      priorityCampaigns: ["chat-browser-topup"],
     });
     t.after(f.close);
     const shots = process.env.CHAT_SHOTS;
@@ -171,9 +172,18 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       assert.ok(await page.locator(".wallet-actions button:has-text('Regalar')").isDisabled());
       assert.ok(await page.locator(".wallet-actions button:has-text('Canjear voucher')").isEnabled());
 
-      // A voucher is refused while the account has balance (one voucher per account, vouchers are to start).
+      // The wallet no longer pre-blocks vouchers when the account already has balance; the gateway decides on submit.
       await page.click(".wallet-actions button:has-text('Voucher')");
-      assert.match(await page.textContent("#view-voucher .error") ?? "", /(ya usó un voucher|ya tiene saldo)/);
+      assert.equal((await page.textContent("#view-voucher .error"))?.trim() ?? "", "");
+      assert.match(await page.textContent("#view-voucher") ?? "", /acredita a tu cuenta actual/);
+      assert.ok(await page.locator("#wallet-voucher").isEnabled());
+      const topUp = newVoucherCode();
+      await f.store.createVouchers({ codes: [topUp.normalized], campaign: "chat-browser-topup", amount: 10_000_000n,
+        maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
+      await page.fill("#wallet-voucher", topUp.display);
+      await page.click("#view-voucher button[type=submit]");
+      await page.waitForFunction(() => /Voucher canjeado/.test(document.getElementById("toasts")?.textContent ?? ""),
+        { timeout: 15_000 });
       await page.click("#modal-close");
       assert.deepEqual(errors, []);
       await close();
