@@ -13,8 +13,6 @@ export type PaymentOptions = {
   title: string;
   text: string;
   allowCent: boolean;
-  /** Why a voucher can't be used right now, or null when it can. */
-  voucherBlocked: () => string | null;
   /** The balance moved: update the pill right away. */
   onPaid: (balanceMxn: string, how: PaidHow, amount: string) => void;
   /** Payment in and GPU answering: the thread can go on. */
@@ -478,8 +476,6 @@ export function paymentCard(options: PaymentOptions) {
     voucherError.textContent = "";
     const code = voucherInput.value.trim();
     if (!code) return void (voucherError.textContent = "Escribe el código de tu voucher.");
-    const blocked = options.voucherBlocked();
-    if (blocked) return void (voucherError.textContent = blocked);
     voucherSubmit.disabled = true;
     try {
       const result = await redeemVoucher(code);
