@@ -8,7 +8,7 @@ import { bodyLimit } from "hono/body-limit";
 import { streamSSE } from "hono/streaming";
 import { z } from "zod";
 import {
-  createChargeInput, fundHandle, fundInput, giftCertificateInput, giftVoucherInput, routingInput, threadInput, threadSessionId,
+  createChargeInput, fundHandle, fundInput, giftCertificateInput, giftCodiInput, giftVoucherInput, routingInput, threadInput, threadSessionId,
 } from "@refillmx/shared";
 import type { PostgresStore } from "../adapters/postgres.js";
 import type { Charges } from "../application/charges.js";
@@ -549,6 +549,24 @@ export function createApp({
     const account = await store.accountForHandle(input.data.handle);
     if (!account) return unknownHandle();
     return createCharge(account, input.data, {
+      supporter_name: input.data.supporter_name, supporter_note: input.data.supporter_note,
+    });
+  });
+  app.post("/v1/charges/codi/gift", async (c) => {
+    if (!await store.rate("fund:ip:" + clientIp(c), 10, 60) || !await store.rate("fund:global", 60)) return limit();
+    const input = giftCodiInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return apiError(400, "invalid_gift", "Revisa el correo, el monto y el método de pago.");
+    const normalizedEmail = input.data.recipient_email.trim().toLowerCase();
+    const rawName = input.data.recipient_name?.trim();
+    const parsedName = rawName ? fundHandle.safeParse(rawName) : undefined;
+    const resolved = await store.ensureCodiGiftRecipient({
+      recipientEmail: normalizedEmail,
+      recipientEmailDigest: emailDigest(normalizedEmail),
+      recipientName: parsedName?.success ? undefined : rawName,
+      recipientHandle: parsedName?.success ? parsedName.data : undefined,
+    });
+    if (!resolved.ok) return unknownHandle();
+    return createCharge(resolved.accountId, input.data, {
       supporter_name: input.data.supporter_name, supporter_note: input.data.supporter_note,
     });
   });

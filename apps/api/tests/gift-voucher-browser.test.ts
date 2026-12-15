@@ -69,11 +69,11 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     await page.getByRole("tab", { name: "Recargar" }).click();
     await page.getByRole("button", { name: "Regalar", exact: true }).click();
 
-    const voucherMode = page.getByRole("button", { name: "Voucher con código" });
+    const voucherMode = page.getByRole("button", { name: "Código CLBE" });
     const email = page.locator("#gift-email");
     await voucherMode.click();
     assert.equal(await voucherMode.getAttribute("aria-pressed"), "true");
-    assert.equal(await page.getByRole("button", { name: "Con mi saldo" }).getAttribute("aria-pressed"), "false");
+    assert.equal(await page.getByRole("button", { name: "Transferir saldo" }).getAttribute("aria-pressed"), "false");
     assert.ok(await page.locator("#gift-recipient").isHidden());
     assert.ok(await page.locator("#gift-sender-name").isVisible());
     assert.equal(await page.locator("#gift-sender-name").getAttribute("placeholder"), "Tu nombre");
@@ -215,7 +215,7 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     assert.equal((await sender.snapshot()).balance_mxn, "0.000000");
 
     // The other ways to gift are still there.
-    await page.getByRole("button", { name: "Con CoDi QR" }).click();
+    await page.getByRole("button", { name: "CoDi QR" }).click();
     assert.ok(await page.locator("#gift-recipient").isVisible());
     // QR also takes the sender: it goes out as the payment's supporter name.
     assert.ok(await page.locator("#gift-sender-name").isVisible());
@@ -241,7 +241,7 @@ test("the voucher card fits a phone screen", { skip, timeout: 25_000 }, async (t
   }, { origin: f.url, key: sender.key });
   await page.goto(f.url);
   await page.getByRole("button", { name: "Regalar", exact: true }).click();
-  await page.getByRole("button", { name: "Voucher con código" }).click();
+  await page.getByRole("button", { name: "Código CLBE" }).click();
   await page.getByRole("button", { name: "$10", exact: true }).click();
   await page.locator("#gift-email").fill("amigo@example.com");
   await page.locator("#gift-note-input").fill("x".repeat(140));

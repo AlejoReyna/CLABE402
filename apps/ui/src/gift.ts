@@ -1,6 +1,7 @@
 import QRCode from "qrcode";
 import {
-  chargeSchema, fundHandle, fundInput, giftCertificateInput, giftCertificateResponseSchema, giftVoucherInput,
+  chargeSchema, fundHandle, fundInput, giftCertificateInput, giftCertificateResponseSchema, giftCodiInput,
+  giftVoucherInput,
   giftVoucherResponseSchema, moneySchema,
 } from "@refillmx/shared";
 import type { Charge } from "@refillmx/shared";
@@ -12,7 +13,8 @@ import type { VoucherCard } from "./gift-voucher";
 
 export type CheckoutMode = "self" | "gift";
 export type GiftAmount = 10 | 20 | 50;
-type GiftPayment = "balance" | "qr" | "voucher";
+type GiftPayment = "balance" | "qr" | "push" | "voucher";
+const isCodiPayment = (mode: GiftPayment) => mode === "qr" || mode === "push";
 
 export interface GiftCheckoutDeps {
   native: boolean;
@@ -65,13 +67,18 @@ export function renderGiftCheckout(native: boolean, dark = false): string {
             <button type="button" data-gift-amount="20" aria-pressed="true">$20</button>
             <button type="button" data-gift-amount="50" aria-pressed="false">$50</button>
           </div>
-          <div class="mode-switch gift-payment" role="group" aria-label="Fuente de pago del regalo">
-            <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Con mi saldo</button>
-            <button id="gift-pay-qr" type="button" class="mode-switch-btn" aria-pressed="true">Con CoDi QR</button>
-            <button id="gift-pay-voucher" type="button" class="mode-switch-btn" aria-pressed="false">Voucher con código</button>
+          <div class="mode-switch gift-payment" role="group" aria-label="Cómo pagar el regalo">
+            <button id="gift-pay-qr" type="button" class="mode-switch-btn" aria-pressed="true">CoDi QR</button>
+            <button id="gift-pay-push" type="button" class="mode-switch-btn" aria-pressed="false">CoDi Push</button>
+            <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Transferir saldo</button>
+            <button id="gift-pay-voucher" type="button" class="mode-switch-btn" aria-pressed="false">Código CLBE</button>
           </div>
           <div class="gift-inputs">
-            <label id="gift-email-field" class="gift-field gift-field-email" for="gift-email" hidden>Correo del destinatario
+            <label id="gift-phone-field" class="gift-field gift-field-phone" for="gift-phone" hidden>Celular para CoDi Push
+              <input id="gift-phone" name="phone_mx" type="tel" inputmode="numeric" maxlength="10" autocomplete="tel"
+                placeholder="10 dígitos" disabled>
+            </label>
+            <label id="gift-email-field" class="gift-field gift-field-email" for="gift-email">Correo del destinatario
               <input id="gift-email" name="recipient_email" type="email" maxlength="254" autocomplete="off" required disabled>
             </label>
             <label id="gift-recipient-field" class="gift-field gift-field-recipient" for="gift-recipient">Para<span id="gift-handle-optional" hidden> · opcional</span>
@@ -94,7 +101,7 @@ export function renderGiftCheckout(native: boolean, dark = false): string {
       <p class="subtle payment-note gift-legal">${icon.lock} Créditos de API prepagados no retirables en efectivo.</p>
       <div class="gift-feedback">
         <p id="gift-error" class="error" role="status"></p>
-        <button id="gift-use-qr" class="secondary gift-use-qr" type="button" hidden>Usar CoDi QR</button>
+        <button id="gift-use-qr" class="secondary gift-use-qr" type="button" hidden>Pagar con CoDi</button>
       </div>
     </form>
     <div id="gift-stage" class="gift-stage gift-ticket" data-gift-status="pending" hidden>
@@ -146,7 +153,8 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
   };
 
   const balanceAvailable = () => deps.availableBalance() >= giftAmount;
-  const payment = () => preference ?? (balanceAvailable() ? "balance" : "qr");
+  /** Default CoDi QR so «pagar» and «saldo prepagado» are not mixed up at first glance. */
+  const payment = () => preference ?? "qr";
 
   const clearError = () => {
     say("gift-error", "");
@@ -154,7 +162,11 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
   };
 
   const focusRecipient = () => {
-    if (!el("gift-compose")?.hidden) el(payment() === "qr" ? "gift-recipient" : "gift-email")?.focus();
+    if (el("gift-compose")?.hidden) return;
+    const mode = payment();
+    if (mode === "push") el<HTMLInputElement>("gift-phone")?.focus();
+    else if (isCodiPayment(mode)) el<HTMLInputElement>("gift-recipient")?.focus();
+    else el<HTMLInputElement>("gift-email")?.focus();
   };
 
   const renderCompose = () => {
@@ -167,20 +179,26 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     }
     const balanceButton = el<HTMLButtonElement>("gift-pay-balance")!;
     const qrButton = el<HTMLButtonElement>("gift-pay-qr")!;
+    const pushButton = el<HTMLButtonElement>("gift-pay-push")!;
     const voucherButton = el<HTMLButtonElement>("gift-pay-voucher")!;
     balanceButton.setAttribute("aria-pressed", String(fromBalance));
     balanceButton.disabled = submitting || (!fromBalance && !balanceAvailable());
     qrButton.setAttribute("aria-pressed", String(mode === "qr"));
     qrButton.disabled = submitting;
+    pushButton.setAttribute("aria-pressed", String(mode === "push"));
+    pushButton.disabled = submitting;
     voucherButton.setAttribute("aria-pressed", String(voucher));
     voucherButton.disabled = submitting;
-    el("gift-email-field")!.hidden = mode === "qr";
-    el<HTMLInputElement>("gift-email")!.disabled = mode === "qr";
+    const phoneInput = el<HTMLInputElement>("gift-phone")!;
+    el("gift-phone-field")!.hidden = mode !== "push";
+    phoneInput.disabled = mode !== "push" || submitting;
+    phoneInput.required = mode === "push";
+    el<HTMLInputElement>("gift-email")!.disabled = submitting;
     el("gift-handle-optional")!.hidden = !fromBalance;
     el("gift-certificate-note")!.hidden = !fromBalance;
     el("gift-recipient-field")!.hidden = voucher;
     const recipientInput = el<HTMLInputElement>("gift-recipient")!;
-    recipientInput.required = mode === "qr";
+    recipientInput.required = false;
     recipientInput.disabled = voucher;
     el("gift-sender-field")!.hidden = fromBalance;
     const senderInput = el<HTMLInputElement>("gift-sender-name")!;
@@ -193,10 +211,12 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     hint.dataset.tone = short ? "warn" : "";
     hint.textContent = !voucher ? "" : short
       ? "Necesitas $" + giftAmount + " de saldo. Recarga y vuelve."
-      : "Sale de tu saldo. El código se muestra una sola vez.";
+      : "Descuenta tu saldo y entrega un código CLBE (una sola vez).";
     el<HTMLButtonElement>("create-gift")!.disabled = submitting || short;
     say("gift-ticket-value", "$" + giftAmount);
-    say("gift-action", (voucher ? "Emitir voucher · $" : fromBalance ? "Enviar regalo · $" : "Generar QR de regalo · $") + giftAmount);
+    const actionPrefix = voucher ? "Emitir código · $" : fromBalance ? "Enviar regalo · $"
+      : mode === "push" ? "Enviar push de regalo · $" : "Generar QR de regalo · $";
+    say("gift-action", actionPrefix + giftAmount);
   };
 
   /* ---------- Voucher con código ---------- */
@@ -375,7 +395,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     const amountLabel = charge.credit_mxn && charge.credit_mxn !== charge.amount_mxn
       ? `${deps.peso(charge.credit_mxn)} MXN (pagas ${deps.peso(charge.amount_mxn)})`
       : deps.peso(charge.amount_mxn) + " MXN";
-    say("gift-stage-recipient", "Para @" + recipient);
+    say("gift-stage-recipient", "Para " + recipient);
     say("gift-stage-amount", amountLabel);
 
     const stageNote = el("gift-stage-note");
@@ -394,8 +414,9 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
       stageNote.hidden = !note;
       stageNote.textContent = note ? "«" + note + "»" : "";
     }
+    const push = charge.method === "push";
     if (qrWrap) {
-      qrWrap.hidden = false;
+      qrWrap.hidden = push;
       qrWrap.dataset.hasQr = "false";
     }
     if (qrImage) qrImage.hidden = true;
@@ -410,13 +431,14 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
 
     say(
       "gift-stage-caption",
-      charge.status === "CREATING" ? "Preparando el QR CoDi del regalo…" :
+      charge.status === "CREATING" ? (push ? "Preparando el push CoDi del regalo…" : "Preparando el QR CoDi del regalo…") :
       charge.status === "FAILED" ? "No se pudo completar el cobro. Intenta de nuevo." :
-      charge.status === "EXPIRED" ? "El QR expiró. Genera uno nuevo." :
+      charge.status === "EXPIRED" ? (push ? "El push expiró. Genera uno nuevo." : "El QR expiró. Genera uno nuevo.") :
+      push ? "Acepta la notificación CoDi en tu banco para enviar este regalo." :
       "Escanea con CoDi en tu banco para enviar este regalo.",
     );
 
-    if (charge.status !== "PENDING" || !charge.qr_payload || !qrImage || !qrWrap) return;
+    if (push || charge.status !== "PENDING" || !charge.qr_payload || !qrImage || !qrWrap) return;
     const revision = ++qrRevision;
     try {
       const dataUrl = await QRCode.toDataURL(charge.qr_payload, { width: 224, margin: 2, errorCorrectionLevel: "M" });
@@ -618,24 +640,86 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
       return;
     }
 
-    const parsedHandle = fundHandle.safeParse(rawRecipient);
-    if (!parsedHandle.success) {
-      say("gift-error", "Escribe el nombre de la cuenta (letras, números, - o _, sin espacios).");
-      recipientInput?.focus();
+    const mode = payment();
+    if (!isCodiPayment(mode)) return;
+
+    const codiMethod = mode === "push" ? "push" : "qr";
+    const phoneMx = el<HTMLInputElement>("gift-phone")!.value.replaceAll(/\s/g, "");
+    if (codiMethod === "push" && !/^\d{10}$/.test(phoneMx)) {
+      say("gift-error", "Escribe un celular mexicano de 10 dígitos para CoDi Push.");
+      el<HTMLInputElement>("gift-phone")?.focus();
       return;
     }
 
+    const email = el<HTMLInputElement>("gift-email")!;
+    const parsedHandle = rawRecipient ? fundHandle.safeParse(rawRecipient) : undefined;
     const sender = deps.senderHandle();
     const senderName = (el<HTMLInputElement>("gift-sender-name")?.value ?? "").trim();
-    const parsed = fundInput.safeParse({
-      handle: parsedHandle.data,
-      method: "qr",
-      amount_mxn: giftAmount,
+    const phoneFields = codiMethod === "push" ? { phone_mx: phoneMx } : {};
+    const supporter = {
       ...(senderName ? { supporter_name: senderName } : sender ? { supporter_name: "@" + sender } : {}),
       ...(rawNote ? { supporter_note: rawNote } : {}),
+    };
+
+    if (parsedHandle?.success) {
+      const parsed = fundInput.safeParse({
+        handle: parsedHandle.data,
+        method: codiMethod,
+        amount_mxn: giftAmount,
+        ...phoneFields,
+        ...supporter,
+      });
+      if (!parsed.success) {
+        say("gift-error", "Revisa el monto, el destinatario y la nota (máx. 140 caracteres).");
+        return;
+      }
+
+      submitting = true;
+      renderCompose();
+      clearError();
+      try {
+        const response = await fetch(deps.endpoint("/v1/charges/codi/fund"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(parsed.data),
+        });
+        if (response.status === 404) {
+          throw new Error("No encontramos la cuenta «" + parsedHandle.data + "». Pídele su nombre de cuenta de Clabe402.");
+        }
+        const created = chargeSchema.parse(await deps.reply(response));
+        if (revision !== sessionRevision) return;
+        await renderStage({ charge: created, recipient: "@" + parsedHandle.data, note: rawNote });
+        if (created.status === "PENDING" || created.status === "CREATING") {
+          startPolling(created.id);
+        } else if (created.status === "PAID") {
+          confirmPaid(created.id, created);
+        }
+      } catch (error) {
+        if (revision === sessionRevision) say("gift-error", deps.humanError(error));
+      } finally {
+        if (revision === sessionRevision) {
+          submitting = false;
+          renderCompose();
+        }
+      }
+      return;
+    }
+
+    const parsed = giftCodiInput.safeParse({
+      recipient_email: email.value,
+      recipient_name: rawRecipient || undefined,
+      method: codiMethod,
+      amount_mxn: giftAmount,
+      ...phoneFields,
+      ...supporter,
     });
     if (!parsed.success) {
-      say("gift-error", "Revisa el monto, el destinatario y la nota (máx. 140 caracteres).");
+      const field = parsed.error.issues[0]?.path[0];
+      say("gift-error", field === "recipient_email" ? "Escribe un correo válido."
+        : field === "recipient_name" ? "El nombre admite hasta 80 caracteres."
+        : field === "phone_mx" ? "Escribe un celular mexicano de 10 dígitos."
+        : "Revisa el monto y el método de pago.");
+      (field === "phone_mx" ? el("gift-phone") : field === "recipient_email" ? email : recipientInput)?.focus();
       return;
     }
 
@@ -643,17 +727,18 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     renderCompose();
     clearError();
     try {
-      const response = await fetch(deps.endpoint("/v1/charges/codi/fund"), {
+      const response = await fetch(deps.endpoint("/v1/charges/codi/gift"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(parsed.data),
       });
       if (response.status === 404) {
-        throw new Error("No encontramos la cuenta «" + parsedHandle.data + "». Pídele su nombre de cuenta de Clabe402.");
+        throw new Error("No encontramos esa cuenta de Clabe402. Revisa el correo o usa el nombre de cuenta.");
       }
       const created = chargeSchema.parse(await deps.reply(response));
       if (revision !== sessionRevision) return;
-      await renderStage({ charge: created, recipient: parsedHandle.data, note: rawNote });
+      const label = rawRecipient || email.value.trim();
+      await renderStage({ charge: created, recipient: label, note: rawNote });
       if (created.status === "PENDING" || created.status === "CREATING") {
         startPolling(created.id);
       } else if (created.status === "PAID") {
@@ -685,6 +770,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
   };
   el("gift-pay-balance")?.addEventListener("click", () => choosePayment("balance"));
   el("gift-pay-qr")?.addEventListener("click", () => choosePayment("qr"));
+  el("gift-pay-push")?.addEventListener("click", () => choosePayment("push"));
   el("gift-pay-voucher")?.addEventListener("click", () => choosePayment("voucher"));
   el("voucher-copy")?.addEventListener("click", () => void copyVoucher());
   el("voucher-download")?.addEventListener("click", () => void saveVoucher());
