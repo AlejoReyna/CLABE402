@@ -183,7 +183,7 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
     float sHeroGlow=sh*m*(.32+.68*bw);
     // Desvanece lo que se acerque al borde del lienzo para que nada se vea recortado en seco.
     float edge=max(abs(sHero.x),abs(sHero.y));
-    alphaHero*=1.-smoothstep(.9,.995,edge);
+    alphaHero*=1.-smoothstep(.96,1.,edge);
 
     gl_Position=vec4(sHero,0.,1.);
     gl_PointSize=ptSizeHero;
@@ -355,7 +355,7 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
         minY = Math.min(minY, (qy / qz) * 1.7 * k);
       }
     }
-    const M = 0.9;
+    const M = 0.97;
     const half = (maxY - minY) / 2;
     const fitted = Math.min(1, M / maxX, M / half);
     return { fit: fitted, yB: (-(maxY + minY) / 2) * fitted };
@@ -374,15 +374,15 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
     const asp = W / H;
     const k = Math.min(1, asp * 1.25);
     ({ fit, yB: yBase } = ringFit(asp));
-    // Las figuras conservan su tamaño en pantalla aunque el anillo se reduzca, sin pasar del borde inferior.
+    // Las figuras se centran en el lienzo (no en el anillo) y ocupan casi todo el alto disponible.
     const scaleY = (1.7 * k * fit) / 2.1;
-    const availW = W * 0.8;
-    const availH = H * Math.max(0.4, Math.min(0.62, 0.84 + yBase + 0.08));
+    const availW = W * 0.9;
+    const availH = H * 0.8;
     for (let i = 0; i < SC; i++) {
       sizes[i] = fitShape(decoded[i]!, availW, availH, scaleY, H);
     }
     eOffX = 0;
-    eOffY = 0.08 / scaleY;
+    eOffY = (0.03 - yBase) / scaleY;
     rOffX = 0;
     rOffY = 0;
   }

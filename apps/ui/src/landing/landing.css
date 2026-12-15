@@ -269,7 +269,7 @@ input:focus-visible {
 
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: center;
   gap: clamp(1.75rem, 3.8vw, 3.25rem);
 }
@@ -333,8 +333,8 @@ input:focus-visible {
 .hero-visual {
   position: relative;
   width: 100%;
-  aspect-ratio: 1.06 / 1;
-  max-height: 480px;
+  aspect-ratio: 1 / 1;
+  max-height: 640px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -358,7 +358,9 @@ input:focus-visible {
 
 /* ---------------- Vista 1B: Elige cómo usarlo ---------------- */
 .choose-section {
-  padding-block: clamp(0.5rem, 2vw, 1.5rem) clamp(2.5rem, 5vw, 4rem);
+  /* La sección ocupa una pantalla: 90% para los paneles y 10% de respiro (5% arriba y 5% abajo). */
+  padding-block: 5vh;
+  padding-block: 5svh;
 }
 
 .choose-section [hidden] {
@@ -369,7 +371,9 @@ input:focus-visible {
   position: relative;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  min-height: clamp(380px, 38vw, 480px);
+  height: 90vh;
+  height: 90svh;
+  min-height: 380px;
   border: 1px solid var(--border-hair);
   border-radius: 22px;
   overflow: hidden;
@@ -573,7 +577,9 @@ input:focus-visible {
   .choose-shell {
     grid-template-columns: 1fr;
     grid-template-rows: auto repeat(2, minmax(300px, 1fr));
-    min-height: 0;
+    height: auto;
+    min-height: 90vh;
+    min-height: 90svh;
   }
 
   .choose-title {
@@ -604,6 +610,9 @@ input:focus-visible {
   .choose-shell {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     grid-template-rows: auto 1fr;
+    height: auto;
+    min-height: 90vh;
+    min-height: 90svh;
   }
 
   .choose-title {
@@ -1832,7 +1841,7 @@ input:focus-visible {
 @media (max-width: 960px) {
   .hero-grid { grid-template-columns: 1fr; }
   .hero-visual-wrap { order: -1; }
-  .hero-visual { max-height: 360px; }
+  .hero-visual { max-height: 460px; }
   .pt-shell { grid-template-columns: 1fr; }
   .pt-guarantees { grid-template-columns: 1fr; }
   .gpu-grid { grid-template-columns: 1fr; }
