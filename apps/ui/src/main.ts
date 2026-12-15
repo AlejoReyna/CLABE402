@@ -301,7 +301,9 @@ async function showCharge(next: Charge | null, reveal = false): Promise<void> {
     next.status === "EXPIRED" ? "El cobro expiró. Genera otro." :
     next.method === "push" ? "Abre la notificación CoDi de tu banco y autoriza el pago." :
     "Abre CoDi en tu app bancaria, escanea y autoriza el pago.");
-  say("charge-amount", peso(next.amount_mxn) + " MXN");
+  say("charge-amount", next.credit_mxn && next.credit_mxn !== next.amount_mxn
+    ? `${peso(next.credit_mxn)} MXN (pagas ${peso(next.amount_mxn)})`
+    : peso(next.amount_mxn) + " MXN");
   const qrImage = el<HTMLImageElement>("charge-qr");
   const share = el<HTMLAnchorElement>("share-link");
   qrImage.hidden = true;

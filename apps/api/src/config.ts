@@ -152,6 +152,12 @@ const schema = z.object({
     z.string().trim().email().max(254).optional()),
   // Cuentas nuevas por correo que puede abrir una misma red (IP) en 24 h. Entrar a una cuenta existente no cuenta.
   EMAIL_LOGIN_SIGNUPS_PER_IP_DAY: z.coerce.number().int().min(1).max(1000).default(20),
+  // Saldo de bienvenida (MXN) para cuentas nuevas creadas con correo (0 = sin saldo inicial).
+  EMAIL_LOGIN_WELCOME_MXN: z.coerce.number().min(0).max(100).default(3),
+  // "1" cobra $0.01/$0.02/$0.05 por CoDi para recargas de $10/$20/$50 ($0.01 en las tres para jueces).
+  PROMO_TOPUP_PRICING_ENABLED: z.enum(["0", "1"]).default("1").transform((value) => value === "1"),
+  // Límite de saldo recargado por día (hora CDMX) por usuario en MXN (0 = sin límite). No aplica a jueces.
+  TOPUP_DAILY_LIMIT_MXN: z.coerce.number().min(0).max(100_000).default(50),
   // Comma-separated https origins of a standalone Admin Console build, allowed by CORS.
   ADMIN_ORIGINS: z.string().default("").transform((value) => value.split(",").map((v) => v.trim()).filter(Boolean))
     .pipe(z.array(https.transform((value) => new URL(value).origin))),

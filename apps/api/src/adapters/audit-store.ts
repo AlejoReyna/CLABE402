@@ -34,8 +34,9 @@ const RESULTS = new Set(["created", "rejected", "timeout", "error", "credited", 
   "mismatch", "unmatched", "ignored"]);
 const LEDGER_TYPES = new Set(["TOPUP_CODI", "USAGE_LLM", "ADJUSTMENT", "ADMIN_ADJUST"]);
 /** The only metadata keys the jury sees. Admin reasons, gift notes and gift ids are free text or secrets. */
-const LEDGER_KINDS = new Set(["EARLY_ACCESS", "EARLY_ACCESS_BONUS", "VOUCHER_REDEEMED", "GIFT_VOUCHER_SENT",
-  "GIFT_VOUCHER_REFUNDED", "GIFT_SENT", "GIFT_RECEIVED", "ADMIN_OPENING_BALANCE", "ADMIN_ADJUST"]);
+const LEDGER_KINDS = new Set(["EARLY_ACCESS", "EARLY_ACCESS_BONUS", "TOPUP_PROMO_BONUS", "WELCOME_BONUS",
+  "VOUCHER_REDEEMED", "GIFT_VOUCHER_SENT", "GIFT_VOUCHER_REFUNDED", "GIFT_SENT", "GIFT_RECEIVED",
+  "ADMIN_OPENING_BALANCE", "ADMIN_ADJUST"]);
 
 export class AuditStore {
   constructor(private readonly pool: Pool, private readonly key: string) {}
