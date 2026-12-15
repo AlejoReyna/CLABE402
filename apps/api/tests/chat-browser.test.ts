@@ -241,7 +241,7 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       if (width < 900) await list.page.click("#open-threads");
       await list.page.waitForSelector(".thread-item");
       assert.equal(await list.page.locator(".thread-item").count(), 4);
-      assert.match(await list.page.textContent("#threads") ?? "", /solo en este navegador/);
+      assert.match(await list.page.textContent("#threads") ?? "", /se guardan en tu cuenta/);
       await list.page.click(".thread-item:first-child .thread-open");
       await list.page.waitForSelector(".msg.assistant ol li");
       if (width < 900) await list.page.click("#open-threads");

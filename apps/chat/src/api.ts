@@ -3,6 +3,7 @@ import { accountSchema, chargeSchema, usageTodaySchema } from "@refillmx/shared"
 import type { Account, Charge, UsageToday } from "@refillmx/shared";
 import { parseServerAccess } from "./access";
 import type { ServerAccess } from "./access";
+import type { StoredThread } from "./threads";
 
 export const GATEWAY = String(import.meta.env.VITE_GATEWAY_URL ?? "").replace(/\/+$/, "");
 const KEY_STORE = "rfl.k";
@@ -314,6 +315,25 @@ export async function threadTitle(model: Model, firstPrompt: string): Promise<st
 }
 
 /** Tells the gateway the user pressed Detener (F2): abort the upstream for that stream. */
+/* ─── Threads saved on the account (GET/PUT/DELETE /v1/chat/threads) ──────────── */
+export async function savedThreads(): Promise<StoredThread[]> {
+  const data = await call("/chat/threads") as { data?: unknown };
+  return Array.isArray(data?.data) ? data.data as StoredThread[] : [];
+}
+
+export async function saveThread(thread: StoredThread): Promise<void> {
+  const { id, ...body } = thread;
+  await call("/chat/threads/" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify(body) });
+}
+
+export async function deleteSavedThread(id: string): Promise<void> {
+  await call("/chat/threads/" + encodeURIComponent(id), { method: "DELETE" });
+}
+
+export async function deleteSavedThreads(): Promise<void> {
+  await call("/chat/threads", { method: "DELETE" });
+}
+
 export async function cancelStream(streamId: string): Promise<void> {
   const response = await fetch(endpoint(`/v1/chat/streams/${streamId}/cancel`), {
     method: "POST",
