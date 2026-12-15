@@ -198,10 +198,21 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       await page.waitForFunction(() => /Muy pronto/.test(document.querySelector("#view-email .status")?.textContent ?? ""));
       await page.click("#modal-close");
 
-      // With a valid access CoDi top-ups are on (the gateway allows them); gifting stays off; vouchers stay on.
+      // With a valid access CoDi top-ups, gifting and vouchers are all on.
       assert.ok(await page.locator(".wallet-actions .btn-platinum").isEnabled());
-      assert.ok(await page.locator(".wallet-actions button:has-text('Regalar')").isDisabled());
+      assert.ok(await page.locator(".wallet-actions button:has-text('Regalar')").isEnabled());
       assert.ok(await page.locator(".wallet-actions button:has-text('Canjear voucher')").isEnabled());
+
+      // Gifting: turn $10 of balance into a voucher code, under the chat's own CSP.
+      await page.click(".wallet-actions button:has-text('Regalar')");
+      await page.click("#gift-pay-voucher");
+      await page.fill("#gift-email", "amigo@example.com");
+      await page.getByRole("button", { name: "Emitir voucher · $20" }).waitFor();
+      await page.click('#view-gift [data-gift-amount="10"]');
+      await page.click("#create-gift");
+      await page.getByRole("status").filter({ hasText: "Voucher de $10.00 MXN emitido para amigo@example.com" }).waitFor({ timeout: 15_000 });
+      assert.match(await page.locator("#voucher-code").textContent() ?? "", /^CLBE-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+      await page.click("#modal-close");
 
       // The wallet no longer pre-blocks vouchers when the account already has balance; the gateway decides on submit.
       await page.click(".wallet-actions button:has-text('Voucher')");
