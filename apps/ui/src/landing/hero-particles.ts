@@ -133,7 +133,7 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
   // Vertex shader original (WebGL2, un solo draw call) adaptado al contenedor del hero
   const vs = `#version 300 es
   in vec2 aP; in vec4 aFrom; in vec4 aTo;
-  uniform float uT,uAsp,uPulse,uPx,uM,uRingMix,uSw,uYBase;
+  uniform float uT,uAsp,uPulse,uPx,uM,uRingMix,uSw,uYBase,uFit;
   uniform vec2 uSizeFrom,uSizeTo,uEOff,uROff;
   out float vA; out float vR; out float vS; out float vB; out float vIsS;
   mat2 rot(float a){ float c=cos(a),s=sin(a); return mat2(c,-s,s,c); }
@@ -172,7 +172,7 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
       p=q; m=rm;
     }
     float t=.32; vec3 q=vec3(p.x,p.y*cos(t)-p.z*sin(t),p.y*sin(t)+p.z*cos(t)+2.1);
-    vec2 sHero=q.xy/q.z*1.7; float k=min(1.,uAsp*1.25); sHero*=k; sHero.y+=uYBase; sHero.x/=uAsp;
+    vec2 sHero=q.xy/q.z*1.7; float k=min(1.,uAsp*1.25); sHero*=k*uFit; sHero.y+=uYBase; sHero.x/=uAsp;
     float dp=clamp((q.z-1.)/2.4,0.,1.);
     float ra=mix(.78,.10,dp)*smoothstep(0.,.08,aP.x);
     float tw=.5+.5*sin(uT*(1.2+sd*2.2)+sd*60.); tw=.64+.36*tw*tw;
@@ -181,6 +181,9 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
     float ptSizeHero=uPx*mix(mix(2.2,.85,dp),pSz,m);
     float alphaHero=isS>.5 ? mix(ra,(.26+.74*bw)*tw+sh*.38*bw,m) : ra*mix(1.,.24,uRingMix);
     float sHeroGlow=sh*m*(.32+.68*bw);
+    // Desvanece lo que se acerque al borde del lienzo para que nada se vea recortado en seco.
+    float edge=max(abs(sHero.x),abs(sHero.y));
+    alphaHero*=1.-smoothstep(.9,.995,edge);
 
     gl_Position=vec4(sHero,0.,1.);
     gl_PointSize=ptSizeHero;
@@ -312,7 +315,7 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
 
   const U = (name: string) => gl.getUniformLocation(prog, name);
   const uT = U("uT"), uAsp = U("uAsp"), uPulse = U("uPulse"), uPx = U("uPx");
-  const uM = U("uM"), uRingMix = U("uRingMix"), uSw = U("uSw");
+  const uM = U("uM"), uRingMix = U("uRingMix"), uSw = U("uSw"), uFit = U("uFit");
   const uSizeFrom = U("uSizeFrom"), uSizeTo = U("uSizeTo"), uYBase = U("uYBase");
   const uEOff = U("uEOff"), uROff = U("uROff");
 
@@ -325,6 +328,38 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
   let eOffY = 0.14;
   let rOffX = 0;
   let rOffY = 0;
+  let fit = 1;
+
+  /**
+   * Escala que mete el anillo completo en el lienzo. Con la perspectiva del anillo (radio 1.35,
+   * inclinado 0.32 rad, cámara a 2.1) su proyección llegaba a ±1.35 en x y a 1.1 en y con el
+   * lienzo casi cuadrado del hero, así que los lados y la parte de arriba quedaban fuera del
+   * viewport y el aro se veía cortado. Muestreamos el contorno exterior (con la ola y el pulso),
+   * reducimos todo lo necesario para dejar un margen y centramos el aro en vertical.
+   */
+  function ringFit(asp: number): { fit: number; yB: number } {
+    const k = Math.min(1, asp * 1.25);
+    const t = 0.32;
+    let maxX = 0;
+    let maxY = -Infinity;
+    let minY = Infinity;
+    for (let i = 0; i < 360; i++) {
+      const a = (i / 360) * Math.PI * 2;
+      for (const y of [-0.14, 0.14]) {
+        const x = Math.cos(a) * 1.35;
+        const z = Math.sin(a) * 1.35;
+        const qy = y * Math.cos(t) - z * Math.sin(t);
+        const qz = y * Math.sin(t) + z * Math.cos(t) + 2.1;
+        maxX = Math.max(maxX, Math.abs((x / qz) * 1.7 * k) / asp);
+        maxY = Math.max(maxY, (qy / qz) * 1.7 * k);
+        minY = Math.min(minY, (qy / qz) * 1.7 * k);
+      }
+    }
+    const M = 0.9;
+    const half = (maxY - minY) / 2;
+    const fitted = Math.min(1, M / maxX, M / half);
+    return { fit: fitted, yB: (-(maxY + minY) / 2) * fitted };
+  }
 
   function fitShape(d: DecodedShape, maxW: number, maxH: number, scaleY: number, viewH: number): [number, number] {
     const hPx = Math.min(maxH * d.scale, maxW / d.aspect);
@@ -338,13 +373,14 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
     if (!W || !H) return;
     const asp = W / H;
     const k = Math.min(1, asp * 1.25);
-    const scaleY = (1.7 * k) / 2.1;
-    const availW = W * 0.86;
-    const availH = H * 0.78;
+    ({ fit, yB: yBase } = ringFit(asp));
+    // Las figuras conservan su tamaño en pantalla aunque el anillo se reduzca, sin pasar del borde inferior.
+    const scaleY = (1.7 * k * fit) / 2.1;
+    const availW = W * 0.8;
+    const availH = H * Math.max(0.4, Math.min(0.62, 0.84 + yBase + 0.08));
     for (let i = 0; i < SC; i++) {
       sizes[i] = fitShape(decoded[i]!, availW, availH, scaleY, H);
     }
-    yBase = -0.06;
     eOffX = 0;
     eOffY = 0.08 / scaleY;
     rOffX = 0;
@@ -406,6 +442,7 @@ export function mountHeroParticles(canvas: HTMLCanvasElement, reduceMotion: bool
     gl!.uniform2f(uSizeFrom, sizes[st.from]![0], sizes[st.from]![1]);
     gl!.uniform2f(uSizeTo, sizes[st.to]![0], sizes[st.to]![1]);
     gl!.uniform1f(uYBase, yBase);
+    gl!.uniform1f(uFit, fit);
     gl!.uniform2f(uEOff, eOffX, eOffY);
     gl!.uniform2f(uROff, rOffX, rOffY);
     gl!.drawArrays(gl!.POINTS, 0, N);

@@ -51,7 +51,7 @@ const apps = [
 
 const MASK = "••••••••••••";
 const PLACEHOLDER_KEY = "c402_tu_api_key";
-const FALLBACK_MODEL = "qwen3.6-35b-a3b";
+const FALLBACK_MODEL = "gemma-4-26b";
 
 /** Comando rápido por app cuando CLI_NPX_ENABLED está activo: sin `$`, sin llave, sin salto final. */
 export const quickCommand = (app: string) => `npx clabe402 ${app}`;

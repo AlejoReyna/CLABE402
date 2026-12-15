@@ -39,7 +39,7 @@ function buildDocSections(origin: string, modelId: string): Record<DocTabId, Doc
     },
     chat: {
       title: "Chat Completions",
-      desc: "Endpoint estándar compatible con OpenAI con soporte completo para streaming SSE, JSON estructurado y llamadas a herramientas (tool-calling) sobre nuestras GPUs L40S.",
+      desc: "Endpoint estándar compatible con OpenAI con soporte completo para streaming SSE, JSON estructurado y llamadas a herramientas (tool-calling) sobre nuestra GPU NVIDIA RTX PRO 6000.",
       endpoint: { method: "POST", path: "/v1/chat/completions" },
       langs: {
         curl: `curl ${apiBase}/chat/completions \\\n  -H "Content-Type: application/json" \\\n  -H "Authorization: Bearer $CLABE402_API_KEY" \\\n  -d '{\n    "model": "${modelId}",\n    "messages": [{"role": "user", "content": "Explica HTTP 402 en 2 líneas"}],\n    "stream": true\n  }'`,
@@ -89,7 +89,7 @@ export function mountDocsView(
   const origin = location.origin;
   let activeTab: DocTabId = "quickstart";
   let activeLang: CodeLang = "curl";
-  let activeModelId = "qwen3.6-35b-a3b";
+  let activeModelId = "gemma-4-26b";
 
   function render() {
     const sections = buildDocSections(origin, activeModelId);

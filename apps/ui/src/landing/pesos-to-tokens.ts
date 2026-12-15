@@ -12,10 +12,12 @@ export interface PricingModel {
 
 const FALLBACK_MODELS: PricingModel[] = [
   {
-    id: "qwen3.6-35b-a3b",
-    label: "Qwen3.6 35B · GPU L40S",
-    inputMxnPerM: 9.49,
-    outputMxnPerM: 28.47,
+    // Tarifa de referencia si /v1/models no responde: Gemma 4 26B a USD 0.20 / 0.60 por millón,
+    // tipo de cambio 19.77 y margen 1.20 (valores de env.example). El catálogo en vivo la reemplaza.
+    id: "gemma-4-26b",
+    label: "Gemma 4 26B · RTX PRO 6000",
+    inputMxnPerM: 4.74,
+    outputMxnPerM: 14.23,
     live: false,
   },
 ];
