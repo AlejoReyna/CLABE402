@@ -102,6 +102,8 @@ export type AdminAccount = {
   low_balance_threshold_mxn: string;
   routing_mode: string;
   status: string;
+  registration_source: string;
+  claimed_at: string | null;
   key_prefix: string | null;
   created_at: string;
 };

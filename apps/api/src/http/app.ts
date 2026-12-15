@@ -139,7 +139,8 @@ export function createApp({
   // Cap on people active on the GPU at once, with seats kept for judges and for the owner (GPU_ACTIVE_USERS_*).
   const seats = activeSeats ? new ActiveSeats(activeSeats.policy) : undefined;
   const ownerAccounts = new Set(activeSeats?.ownerAccounts ?? []);
-  const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
+  const emailDigest = (email: string) => charges.recipientKey("login-email:" + email.trim().toLowerCase());
+  const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin, emailDigest);
   const giftVoucherService = giftVouchers ?? new GiftVouchers(store, undefined, publicOrigin);
   const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);

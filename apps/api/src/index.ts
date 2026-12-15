@@ -192,7 +192,12 @@ const loginCodeNotifier = settings.EMAIL_LOGIN_ENABLED && loginFromEmail
       : undefined,
   )
   : undefined;
-const gifts = new GiftCertificates(store, giftEmail, settings.PUBLIC_ORIGIN);
+const gifts = new GiftCertificates(
+  store,
+  giftEmail,
+  settings.PUBLIC_ORIGIN,
+  (email) => charges.recipientKey("login-email:" + email.trim().toLowerCase()),
+);
 const giftVouchers = new GiftVouchers(store, giftEmail, settings.PUBLIC_ORIGIN);
 const ui = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const docsDist = fileURLToPath(new URL("../../docs/dist/", import.meta.url));

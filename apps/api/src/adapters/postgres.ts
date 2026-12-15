@@ -139,6 +139,7 @@ async function takeSlot(tx: Tx, policy: PromoPolicy, method: SlotMethod, account
 type AdminAccountRow = {
   id: string; handle: string; display_name: string | null; email: string | null;
   balance_micros: string; low_balance_micros: string; routing_mode: string; status: string;
+  registration_source: string; claimed_at: string | null;
   created_at: string; key_prefix: string | null;
 };
 type AdminVoucherRow = {
@@ -152,7 +153,10 @@ function toAdminAccount(row: AdminAccountRow): AdminAccount {
     id: row.id, handle: row.handle, name: row.display_name, email: row.email,
     balance_micros: row.balance_micros, balance_mxn: money(BigInt(row.balance_micros)),
     low_balance_threshold_mxn: money(BigInt(row.low_balance_micros)),
-    routing_mode: row.routing_mode, status: row.status, key_prefix: row.key_prefix,
+    routing_mode: row.routing_mode, status: row.status,
+    registration_source: row.registration_source ?? "standard",
+    claimed_at: row.claimed_at ? new Date(row.claimed_at).toISOString() : null,
+    key_prefix: row.key_prefix,
     created_at: new Date(row.created_at).toISOString(),
   };
 }
@@ -283,14 +287,14 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
 
   async accountForHandle(handle: string) {
     const { rows: [row] } = await this.db.execute<{ id: string }>(sql`
-      SELECT id FROM accounts WHERE handle = ${handle}`);
+      SELECT id FROM accounts WHERE handle = ${handle} AND status <> 'unclaimed'`);
     return row?.id;
   }
 
   async authenticate(key: string) {
     const { rows: [row] } = await this.db.execute<{ account_id: string }>(sql`
       SELECT account_id FROM api_keys k JOIN accounts a ON a.id = k.account_id
-      WHERE k.key_hash = ${hash(key)} AND k.revoked_at IS NULL AND a.status <> 'paused'`);
+      WHERE k.key_hash = ${hash(key)} AND k.revoked_at IS NULL AND a.status = 'active'`);
     return row?.account_id;
   }
 
@@ -355,7 +359,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       if (row.too_soon) return { status: "slow_down" as const };
       if (row.status === "pending" || !row.account_id) return { status: "pending" as const };
       const { rows: [active] } = await tx.execute<{ id: string }>(sql`
-        SELECT id FROM accounts WHERE id = ${row.account_id} AND status <> 'paused'`);
+        SELECT id FROM accounts WHERE id = ${row.account_id} AND status = 'active'`);
       await tx.execute(sql`UPDATE device_authorizations SET status = ${active ? "consumed" : "denied"}, consumed_at = now() WHERE id = ${row.id}`);
       if (!active) return { status: "denied" as const };
       const key = "sk-refill-" + randomBytes(32).toString("base64url");
@@ -452,10 +456,13 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     return rows[0]?.accepted === true;
   }
 
-  /** Cuenta ya ligada a ese correo verificado (o undefined). */
+  /** Cuenta ya ligada a ese correo verificado o invitación de regalo sin reclamar (o undefined). */
   async emailLoginAccount(emailDigest: string) {
     const { rows: [row] } = await this.db.execute<{ account_id: string }>(sql`
-      SELECT account_id FROM account_logins WHERE email_digest = ${emailDigest}`);
+      SELECT account_id FROM account_logins WHERE email_digest = ${emailDigest}
+      UNION ALL
+      SELECT account_id FROM gift_recipient_invites WHERE email_digest = ${emailDigest} AND claimed_at IS NULL
+      LIMIT 1`);
     return row?.account_id;
   }
 
@@ -467,9 +474,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
   }
 
   /**
-   * Después de un código correcto: abre la cuenta del correo (saldo 0, sin vencimiento, sin campaña ni bono) o
-   * reutiliza la que ya tenía, y entrega una llave nueva de la plataforma (created_via = 'email'). Una cuenta
-   * pausada por el admin no recibe llave.
+   * Después de un código correcto: abre la cuenta del correo (saldo 0, sin vencimiento, sin campaña ni bono),
+   * reclama una cuenta sin reclamar creada por regalo/voucher para ese correo, o reutiliza la que ya tenía,
+   * y entrega una llave nueva de la plataforma (created_via = 'email'). Una cuenta pausada no recibe llave.
    */
   async emailLogin(emailDigest: string, email: string, ipHash: string):
     Promise<{ ok: true; api_key: string; account: string; handle: string; created: boolean } | { ok: false; reason: "paused" }> {
@@ -481,16 +488,31 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       if (known?.status === "paused") return { ok: false as const, reason: "paused" as const };
       let account = known?.id;
       let handle = known?.handle;
+      let created = !known;
       if (!account) {
-        account = randomUUID();
-        handle = "mail-" + randomBytes(8).toString("hex");
-        await tx.execute(sql`INSERT INTO accounts (id, handle, email, signup_ip_hash) VALUES (${account}, ${handle}, ${email}, ${ipHash})`);
-        await tx.execute(sql`INSERT INTO account_logins (email_digest, account_id, signup_ip_hash) VALUES (${emailDigest}, ${account}, ${ipHash})`);
+        const { rows: [invited] } = await tx.execute<{ id: string; handle: string; status: string }>(sql`
+          SELECT a.id, a.handle, a.status FROM gift_recipient_invites i JOIN accounts a ON a.id = i.account_id
+          WHERE i.email_digest = ${emailDigest} AND i.claimed_at IS NULL FOR UPDATE OF a`);
+        if (invited) {
+          if (invited.status === "paused") return { ok: false as const, reason: "paused" as const };
+          account = invited.id;
+          handle = invited.handle;
+          await tx.execute(sql`UPDATE accounts SET status = 'active', claimed_at = now(), signup_ip_hash = ${ipHash}
+            WHERE id = ${account}`);
+          await tx.execute(sql`UPDATE gift_recipient_invites SET claimed_at = now() WHERE email_digest = ${emailDigest}`);
+          await tx.execute(sql`INSERT INTO account_logins (email_digest, account_id, signup_ip_hash) VALUES (${emailDigest}, ${account}, ${ipHash})`);
+          created = true;
+        } else {
+          account = randomUUID();
+          handle = "mail-" + randomBytes(8).toString("hex");
+          await tx.execute(sql`INSERT INTO accounts (id, handle, email, signup_ip_hash) VALUES (${account}, ${handle}, ${email}, ${ipHash})`);
+          await tx.execute(sql`INSERT INTO account_logins (email_digest, account_id, signup_ip_hash) VALUES (${emailDigest}, ${account}, ${ipHash})`);
+        }
       }
       const key = "sk-refill-" + randomBytes(32).toString("base64url");
       await tx.execute(sql`INSERT INTO api_keys (key_hash, account_id, key_prefix, created_via)
         VALUES (${hash(key)}, ${account}, ${key.slice(0, 15)}, 'email')`);
-      return { ok: true as const, api_key: key, account, handle: handle!, created: !known };
+      return { ok: true as const, api_key: key, account, handle: handle!, created };
     });
   }
 
@@ -1056,22 +1078,56 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
     giftId: string;
     amount: bigint;
     recipientEmail: string;
+    recipientEmailDigest?: string;
+    recipientName?: string;
     recipientHandle?: string;
     note?: string;
   }): Promise<GiftIssueResult> {
     return this.db.transaction(async (tx) => {
       let recipientId: string | undefined;
+      let recipientInvited = false;
+      const normalizedEmail = input.recipientEmail.trim().toLowerCase();
+
       if (input.recipientHandle) {
         const { rows: [found] } = await tx.execute<{ id: string }>(sql`
-          SELECT id FROM accounts WHERE handle = ${input.recipientHandle}`);
+          SELECT id FROM accounts WHERE handle = ${input.recipientHandle} AND status <> 'unclaimed'`);
         if (!found) return { ok: false, reason: "handle_not_found" };
         if (found.id === account) return { ok: false, reason: "self_gift" };
         recipientId = found.id;
+      } else {
+        const explicitHandle = input.recipientName?.startsWith("@")
+          ? input.recipientName.slice(1).trim()
+          : undefined;
+        if (explicitHandle && /^[a-zA-Z0-9_-]{1,64}$/.test(explicitHandle)) {
+          const { rows: [byHandle] } = await tx.execute<{ id: string }>(sql`
+            SELECT id FROM accounts WHERE handle = ${explicitHandle} AND status <> 'unclaimed'`);
+          if (byHandle) {
+            if (byHandle.id === account) return { ok: false, reason: "self_gift" };
+            recipientId = byHandle.id;
+          }
+        }
+        if (!recipientId && input.recipientEmailDigest) {
+          await tx.execute(sql`SELECT pg_advisory_xact_lock(381498924, hashtext(${input.recipientEmailDigest}))`);
+          const { rows: [verified] } = await tx.execute<{ id: string }>(sql`
+            SELECT account_id AS id FROM account_logins WHERE email_digest = ${input.recipientEmailDigest}`);
+          if (verified) {
+            if (verified.id === account) return { ok: false, reason: "self_gift" };
+            recipientId = verified.id;
+          } else {
+            const { rows: [invited] } = await tx.execute<{ id: string }>(sql`
+              SELECT account_id AS id FROM gift_recipient_invites
+              WHERE email_digest = ${input.recipientEmailDigest} AND claimed_at IS NULL`);
+            if (invited) {
+              recipientId = invited.id;
+              recipientInvited = true;
+            }
+          }
+        }
       }
 
       // Lock accounts in deterministic UUID order to avoid deadlocks under concurrent gifts.
-      let sender: AccountRow;
-      let recipient: AccountRow | undefined;
+      let sender: AccountRow & { email?: string | null; display_name?: string | null; status?: string };
+      let recipient: (AccountRow & { display_name?: string | null; status?: string }) | undefined;
       if (recipientId && recipientId < account) {
         recipient = await lock(tx, recipientId);
         sender = await lock(tx, account);
@@ -1080,11 +1136,34 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         if (recipientId) recipient = await lock(tx, recipientId);
       }
 
+      if (!input.recipientHandle && sender.email?.trim().toLowerCase() === normalizedEmail) {
+        return { ok: false, reason: "self_gift" };
+      }
+
       await tx.execute(sql`DELETE FROM reservations WHERE account_id = ${account} AND expires_at <= now()`);
       const senderBalance = BigInt(sender.balance_micros);
       const available = senderBalance - await outstanding(tx, account);
       if (available < input.amount) {
         return { ok: false, reason: "insufficient_balance", balance: senderBalance };
+      }
+
+      // If the recipient does not have an account yet, create an unclaimed gift-voucher account
+      // so the balance waits safely until they sign in with this email.
+      if (!recipient && input.recipientEmailDigest) {
+        const invitedId = randomUUID();
+        const invitedHandle = "gift-" + randomBytes(8).toString("hex");
+        await tx.execute(sql`INSERT INTO accounts
+          (id, handle, display_name, email, status, registration_source, balance_micros)
+          VALUES (${invitedId}, ${invitedHandle}, ${input.recipientName || null}, ${normalizedEmail},
+            'unclaimed', 'gift_voucher', 0)`);
+        await tx.execute(sql`INSERT INTO gift_recipient_invites
+          (email_digest, account_id, created_by_account_id)
+          VALUES (${input.recipientEmailDigest}, ${invitedId}, ${account})`);
+        recipient = await lock(tx, invitedId);
+        recipientInvited = true;
+      } else if (recipient && recipientInvited && input.recipientName && !recipient.display_name) {
+        await tx.execute(sql`UPDATE accounts SET display_name = ${input.recipientName} WHERE id = ${recipient.id}`);
+        recipient = { ...recipient, display_name: input.recipientName };
       }
 
       const senderAfter = senderBalance - input.amount;
@@ -1095,7 +1174,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
           ${JSON.stringify({
             kind: "GIFT_CERTIFICATE_SENT",
             gift_id: input.giftId,
-            recipient_handle: recipient?.handle ?? null,
+            recipient_handle: recipientInvited ? null : (recipient?.handle ?? null),
+            recipient_name: input.recipientName || null,
+            recipient_invited: recipientInvited,
             note: input.note || null,
           })}::jsonb)`);
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${senderAfter} WHERE id = ${account}`);
@@ -1114,25 +1195,30 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
               kind: "GIFT_CERTIFICATE_RECEIVED",
               gift_id: input.giftId,
               sender_handle: sender.handle,
+              recipient_name: input.recipientName || null,
               note: input.note || null,
             })}::jsonb)`);
         await tx.execute(sql`UPDATE accounts SET balance_micros = ${recipientAfter} WHERE id = ${recipient.id}`);
-        await event(tx, recipient.id, {
-          type: "GIFT_RECEIVED",
-          charge_id: input.giftId,
-          balance_mxn: money(recipientAfter),
-          amount_mxn: money(input.amount),
-          supporter_name: "@" + sender.handle,
-          supporter_note: input.note || undefined,
-          codi: await codiTotals(tx, recipient.id),
-        });
+        if (!recipientInvited) {
+          await event(tx, recipient.id, {
+            type: "GIFT_RECEIVED",
+            charge_id: input.giftId,
+            balance_mxn: money(recipientAfter),
+            amount_mxn: money(input.amount),
+            supporter_name: "@" + sender.handle,
+            supporter_note: input.note || undefined,
+            codi: await codiTotals(tx, recipient.id),
+          });
+        }
       }
 
       return {
         ok: true,
         senderHandle: sender.handle,
         balance: senderAfter,
-        recipientHandle: recipient?.handle,
+        recipientHandle: recipientInvited ? undefined : recipient?.handle,
+        recipientName: input.recipientName || recipient?.display_name || undefined,
+        recipientInvited,
       };
     });
   }
