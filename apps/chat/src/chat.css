@@ -860,6 +860,8 @@ button.model-pill:hover { border-color: rgba(255, 255, 255, 0.14); background: v
 .linked-mail { color: var(--text-secondary); font-size: .82rem; overflow-wrap: anywhere; }
 .linked-mail .font-digits { color: var(--platinum); }
 .wallet-foot { color: var(--text-muted); font-size: .78rem; line-height: 1.5; border-top: 1px solid var(--border-hair); padding-top: .8rem; margin-top: auto; }
+.wallet-logout { display: block; width: 100%; text-align: left; margin-top: .35rem; font-size: .8rem; color: var(--text-secondary); }
+.wallet-logout:hover { color: #ffffff; }
 
 /* ─── Modals & toasts ─────────────────────────────────────────────────────── */
 .modal { position: fixed; inset: 0; z-index: 60; display: grid; place-items: end center; pointer-events: none; }

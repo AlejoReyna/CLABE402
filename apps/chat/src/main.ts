@@ -2193,30 +2193,17 @@ function renderWalletMain() {
     body.append(movements);
   }
 
-  if (account.key) {
-    const linked = localStorage.getItem(EMAIL_STORE) ?? "";
-    const save = document.createElement("div");
-    save.className = "save-callout";
-    const saveTitle = document.createElement("p");
-    saveTitle.className = "save-title";
-    saveTitle.innerHTML = icons.mail + `<span>${linked ? "Correo vinculado" : "Guarda tu saldo con correo"}</span>`;
-    const saveText = document.createElement("p");
-    saveText.className = linked ? "linked-mail" : "muted";
-    if (linked) {
-      saveText.append(document.createTextNode("Tu saldo vive en "), Object.assign(document.createElement("span"), { className: "font-digits", textContent: linked }), document.createTextNode(". Puedes entrar desde otro equipo."));
-    } else {
-      saveText.textContent = "Tu cuenta vive solo en este navegador. Vincula un correo para no perder tu saldo.";
-    }
-    const saveButton = document.createElement("button");
-    saveButton.type = "button";
-    saveButton.className = "btn-ghost md-ripple";
-    saveButton.textContent = linked ? "Cambiar correo" : "Guardar con mi correo";
-    saveButton.addEventListener("click", () => openModal("email"));
-    save.append(saveTitle, saveText, saveButton);
-    body.append(save);
-  }
-
   appendWalletFoot(body);
+}
+
+/** Drops the saved API key in this browser (threads stay local). The server does not revoke the key. */
+function logoutInBrowser() {
+  account.forget();
+  localStorage.removeItem(EMAIL_STORE);
+  snapshot = undefined;
+  today = undefined;
+  void refreshAccess();
+  toast("Sesión cerrada en este navegador");
 }
 
 function appendWalletFoot(body: HTMLElement) {
@@ -2230,6 +2217,14 @@ function appendWalletFoot(body: HTMLElement) {
   privacyLink.addEventListener("click", () => openModal("privacy"));
   foot.append(privacyLink);
   body.append(foot);
+  if (account.key) {
+    const logout = document.createElement("button");
+    logout.type = "button";
+    logout.className = "link-btn wallet-logout";
+    logout.textContent = "Cerrar sesión en este navegador";
+    logout.addEventListener("click", logoutInBrowser);
+    body.append(logout);
+  }
 }
 
 /* ─── Modal views wired to the real gateway ───────────────────────────────── */

@@ -191,15 +191,8 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       assert.match(wallet!, /HOY LLEVAS/);
       assert.match(wallet!, /Mensajes\s*3/);
       assert.match(wallet!, /Recargar \$\d+ con CoDi/);
-      for (const label of ["Canjear voucher", "Regalar", "Guardar con mi correo"]) assert.ok(wallet!.includes(label), label);
+      for (const label of ["Canjear voucher", "Regalar", "Cerrar sesión en este navegador"]) assert.ok(wallet!.includes(label), label);
       await shot(page, tag + "-4-panel-saldo");
-
-      // Email save is a reserved gap: the UI explains it's coming.
-      await page.click(".save-callout button");
-      await page.fill("#save-email", "persona@example.com");
-      await page.click("#view-email button[type=submit]");
-      await page.waitForFunction(() => /Muy pronto/.test(document.querySelector("#view-email .status")?.textContent ?? ""));
-      await page.click("#modal-close");
 
       // With a valid access CoDi top-ups, gifting and vouchers are all on.
       assert.ok(await page.locator(".wallet-actions .btn-platinum").isEnabled());
