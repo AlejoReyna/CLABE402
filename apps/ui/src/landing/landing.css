@@ -269,7 +269,7 @@ input:focus-visible {
 
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
   align-items: center;
   gap: clamp(1.75rem, 3.8vw, 3.25rem);
 }
@@ -333,8 +333,8 @@ input:focus-visible {
 .hero-visual {
   position: relative;
   width: 100%;
-  aspect-ratio: 1.06 / 1;
-  max-height: 480px;
+  aspect-ratio: 1 / 1;
+  max-height: 640px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -354,6 +354,279 @@ input:focus-visible {
   width: 100%;
   height: 100%;
   display: block;
+}
+
+/* ---------------- Vista 1B: Elige cómo usarlo ---------------- */
+.choose-section {
+  /* La sección ocupa una pantalla: 90% para los paneles y 10% de respiro (5% arriba y 5% abajo). */
+  padding-block: 5vh;
+  padding-block: 5svh;
+}
+
+.choose-section [hidden] {
+  display: none !important;
+}
+
+.choose-shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  height: 90vh;
+  height: 90svh;
+  min-height: 380px;
+  border: 1px solid var(--border-hair);
+  border-radius: 22px;
+  overflow: hidden;
+  background: var(--bg-void);
+  isolation: isolate;
+}
+
+.choose-title {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  padding: 2rem;
+  text-align: center;
+  font-size: clamp(1.6rem, 3.1vw, 2.5rem);
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+  color: #ffffff;
+  text-shadow: 0 2px 24px rgba(0, 0, 0, 0.85);
+  pointer-events: none;
+  transition: opacity 320ms var(--md-ease-decel), transform 320ms var(--md-ease-decel);
+}
+
+.choose-panel {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  min-height: 100%;
+  overflow: hidden;
+  outline: none;
+}
+
+.choose-panel + .choose-panel {
+  border-left: 1px solid var(--border-hair);
+}
+
+.choose-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+  filter: brightness(0.3) saturate(0.7);
+  transform: scale(1.01);
+  transition: filter 420ms var(--md-ease-decel), transform 600ms var(--md-ease-decel);
+  user-select: none;
+  pointer-events: none;
+}
+
+.choose-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(5, 5, 7, 0) 30%, rgba(5, 5, 7, 0.78) 72%, rgba(5, 5, 7, 0.94) 100%);
+  pointer-events: none;
+  transition: opacity 420ms var(--md-ease-decel);
+}
+
+.choose-content {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  padding: clamp(1.25rem, 2.4vw, 2rem);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.choose-kicker {
+  font-size: 11px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--silver-dim);
+}
+
+.choose-name {
+  margin: 0;
+  font-size: clamp(1.1rem, 1.6vw, 1.35rem);
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.choose-desc {
+  margin: 0;
+  max-width: 34ch;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.choose-reveal {
+  margin-top: 10px;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.choose-cmds {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.choose-cmd {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-mid);
+  background: rgba(9, 9, 11, 0.82);
+  backdrop-filter: blur(6px);
+}
+
+.choose-cmd code {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--platinum);
+  white-space: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.choose-cmd code span {
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.choose-note {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.choose-link {
+  color: var(--platinum);
+  text-decoration: none;
+}
+
+.choose-link:hover {
+  text-decoration: underline;
+}
+
+/* Con puntero fino: imágenes oscurecidas, el panel bajo el cursor se ilumina y la terminal muestra sus comandos. */
+@media (hover: hover) and (pointer: fine) {
+  .choose-panel:hover .choose-img,
+  .choose-panel:focus-within .choose-img {
+    filter: brightness(0.92) saturate(1);
+    transform: scale(1.035);
+  }
+
+  .choose-panel:hover::after,
+  .choose-panel:focus-within::after {
+    opacity: 0.85;
+  }
+
+  .choose-shell:hover .choose-panel:not(:hover) .choose-img {
+    filter: brightness(0.16) saturate(0.5);
+  }
+
+  .choose-shell:hover .choose-title,
+  .choose-shell:focus-within .choose-title {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+
+  .choose-panel[data-choose="terminal"] .choose-reveal {
+    max-height: 0;
+    opacity: 0;
+    margin-top: 0;
+    transform: translateY(8px);
+    overflow: hidden;
+    transition: max-height 420ms var(--md-ease-decel), opacity 320ms var(--md-ease-decel),
+      transform 420ms var(--md-ease-decel), margin-top 420ms var(--md-ease-decel);
+  }
+
+  .choose-panel[data-choose="terminal"]:hover .choose-reveal,
+  .choose-panel[data-choose="terminal"]:focus-within .choose-reveal {
+    max-height: 340px;
+    opacity: 1;
+    margin-top: 10px;
+    transform: none;
+  }
+}
+
+/* En móvil (o sin hover) se apilan dos filas de 50% y todo queda visible. */
+@media (max-width: 760px), (hover: none) {
+  .choose-shell {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto repeat(2, minmax(300px, 1fr));
+    height: auto;
+    min-height: 90vh;
+    min-height: 90svh;
+  }
+
+  .choose-title {
+    position: static;
+    padding: 1.5rem 1.25rem 1.25rem;
+    font-size: clamp(1.4rem, 6vw, 1.9rem);
+    text-shadow: none;
+    border-bottom: 1px solid var(--border-hair);
+  }
+
+  .choose-panel + .choose-panel {
+    border-left: 0;
+    border-top: 1px solid var(--border-hair);
+  }
+
+  .choose-img {
+    filter: brightness(0.5) saturate(0.85);
+  }
+
+  .choose-shell:hover .choose-title,
+  .choose-shell:focus-within .choose-title {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (min-width: 761px) and (hover: none) {
+  .choose-shell {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto 1fr;
+    height: auto;
+    min-height: 90vh;
+    min-height: 90svh;
+  }
+
+  .choose-title {
+    grid-column: 1 / -1;
+  }
+
+  .choose-panel {
+    min-height: 380px;
+  }
+
+  .choose-panel + .choose-panel {
+    border-top: 0;
+    border-left: 1px solid var(--border-hair);
+  }
 }
 
 /* ---------------- Section Headings ---------------- */
@@ -736,6 +1009,22 @@ input:focus-visible {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 20px;
+}
+
+.gpu-grid.is-single {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.gpu-card--wide {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+}
+
+.gpu-card--wide .gpu-stage {
+  aspect-ratio: auto;
+  min-height: 300px;
+  border-bottom: 0;
+  border-right: 1px solid var(--border-hair);
 }
 
 .gpu-card {
@@ -1552,10 +1841,12 @@ input:focus-visible {
 @media (max-width: 960px) {
   .hero-grid { grid-template-columns: 1fr; }
   .hero-visual-wrap { order: -1; }
-  .hero-visual { max-height: 360px; }
+  .hero-visual { max-height: 460px; }
   .pt-shell { grid-template-columns: 1fr; }
   .pt-guarantees { grid-template-columns: 1fr; }
   .gpu-grid { grid-template-columns: 1fr; }
+  .gpu-card--wide { display: flex; }
+  .gpu-card--wide .gpu-stage { aspect-ratio: 16 / 10; min-height: 0; border-right: 0; border-bottom: 1px solid var(--border-hair); }
   .pillars-grid { grid-template-columns: 1fr; }
   .docs-layout { grid-template-columns: 1fr; }
   .docs-sidebar { position: static; flex-direction: row; overflow-x: auto; }
@@ -1573,6 +1864,7 @@ input:focus-visible {
   html { scroll-behavior: auto; }
   .reveal-on-scroll { opacity: 1; transform: none; transition: none; }
   .gpu-photo, .gpu-sheen, .apps-tab-pill { transition: none !important; animation: none !important; }
+  .choose-img, .choose-title, .choose-reveal, .choose-panel::after { transition: none !important; }
   .status-dot, .apps-cursor { animation: none; }
 }
 
