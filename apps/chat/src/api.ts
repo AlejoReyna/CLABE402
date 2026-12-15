@@ -101,10 +101,14 @@ async function publicCall(path: string) {
 /** Redeems a voucher into its own account. Same origin, the browser's device cookie rides along so the gateway's
  *  one-trial-per-browser rule applies here exactly as on the home page. */
 export async function redeemVoucher(code: string) {
+  const fromVoucher = !account.key;
   const body = await call("/vouchers/redeem", {
-    method: "POST", body: JSON.stringify({ code: code.trim() }), credentials: "same-origin",
+    method: "POST",
+    headers: authHeaders(true),
+    body: JSON.stringify({ code: code.trim() }),
+    credentials: "same-origin",
   }) as { api_key: string; balance_mxn: string };
-  account.set(body.api_key, true);
+  account.set(body.api_key, fromVoucher);
   return body;
 }
 
