@@ -39,3 +39,43 @@
 .link-status[data-tone="ok"] { color: var(--emerald); }
 .link-status[data-tone="error"] { color: #f87171; }
 @media (prefers-reduced-motion: reduce) { .link-card * { transition: none !important; } }
+
+/* Modal de registro por correo (misma familia que la portada). */
+.btn-platinum {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem;
+  height: 2.75rem; padding-inline: 1.35rem; border-radius: 999px; border: 1px solid transparent;
+  background: #e4e4e7; color: #09090b; font-family: inherit; font-size: .88rem; font-weight: 600; cursor: pointer;
+}
+.btn-platinum:hover { background: #fff; }
+.email-modal { position: fixed; inset: 0; z-index: 90; display: grid; place-items: center; padding: 1.25rem; }
+.email-modal[hidden] { display: none; }
+.email-modal-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, .72); backdrop-filter: blur(8px); }
+.email-modal-card {
+  position: relative; z-index: 1; width: 100%; max-width: 26rem; border-radius: 1.35rem;
+  background: #111115; border: 1px solid var(--border-mid, rgba(255, 255, 255, .12)); padding: 1.35rem;
+  box-shadow: 0 28px 72px rgba(0, 0, 0, .78);
+}
+.email-modal-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; margin-bottom: .75rem; }
+.email-modal-head h2 { margin: 0; font-size: 1.15rem; font-weight: 600; color: var(--text-primary); }
+.email-close-btn {
+  width: 2rem; height: 2rem; border: 0; border-radius: .55rem; background: transparent; color: var(--text-secondary);
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+}
+.email-close-btn:hover { background: rgba(255, 255, 255, .07); color: #fff; }
+.email-close-btn svg { width: 1rem; height: 1rem; }
+.email-modal-body { display: flex; flex-direction: column; gap: .85rem; }
+.email-modal-desc { margin: 0; font-size: .82rem; line-height: 1.55; color: var(--text-secondary); }
+.email-field-group { display: flex; flex-direction: column; gap: .35rem; }
+.email-field-group label { font-size: .75rem; font-weight: 500; color: var(--text-secondary); }
+.email-field {
+  width: 100%; height: 2.6rem; padding: 0 .8rem; border-radius: .75rem;
+  background: var(--bg-input, #101012); border: 1px solid var(--border-mid, rgba(255, 255, 255, .14));
+  color: var(--text-primary); font-size: .88rem;
+}
+.email-field:focus { outline: 2px solid #e4e4e7; outline-offset: 2px; }
+.email-field[readonly] { opacity: .72; }
+.email-code-input { text-align: center; letter-spacing: .28em; font-weight: 600; }
+.email-submit-btn { width: 100%; }
+.email-hint { margin: 0; min-height: 1.2em; font-size: .78rem; line-height: 1.45; color: var(--text-secondary); }
+.email-hint[data-tone="err"] { color: #f87171; }
+.email-hint[data-tone="ok"] { color: #34d399; }
