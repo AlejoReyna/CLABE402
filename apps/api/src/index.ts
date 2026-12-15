@@ -153,6 +153,7 @@ const runtime = {
   visionEnabled: settings.UPSTREAM_VISION_ENABLED,
   // No Tavily key → web tools are off entirely (the identity block says there is no internet).
   searchEnabled: settings.WEB_SEARCH_ENABLED && Boolean(settings.WEB_SEARCH_API_KEY),
+  about: settings.PROJECT_ABOUT,
 };
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;

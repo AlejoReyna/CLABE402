@@ -101,6 +101,9 @@ const schema = z.object({
   // purpose: the right values depend on the deployment (Modal vs AWS EC2), not the binary.
   INFERENCE_PROVIDER: optionalString,
   GPU_MODEL: optionalString,
+  // "Sobre Clabe402" paragraph of that system prompt: what the project is and who made it. Empty = the default
+  // text in domain/identity.ts. Public: the model tells it to anyone who asks. Billed on every request, so keep it short.
+  PROJECT_ABOUT: optionalString.pipe(z.string().max(2000).optional()),
   // "1" declares the upstream was started with vision enabled (no --language-model-only).
   UPSTREAM_VISION_ENABLED: z.enum(["0", "1"]).default("0").transform((value) => value === "1"),
   // Server-executed web_search/web_fetch tools (domain/web-tools.ts). On unless "0".

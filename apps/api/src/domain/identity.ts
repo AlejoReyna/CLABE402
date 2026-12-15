@@ -30,6 +30,8 @@ export type RuntimeContext = {
   visionEnabled?: boolean;
   /** True when this gateway executes web_search/web_fetch server-side. */
   searchEnabled?: boolean;
+  /** What Clabe402 is and who made it (PROJECT_ABOUT). Unset or blank = DEFAULT_PROJECT_ABOUT. */
+  about?: string;
   /** Injectable for tests; defaults to the gateway clock. */
   now?: Date;
 };
@@ -69,6 +71,29 @@ export const CONVERSATION_MEMORY_LINE = "Memoria de la conversación: SÍ ves lo
   + "Úsalos para recordar nombres, datos y contexto, y si te preguntan si puedes leer o recordar la conversación, di que sí ves esos mensajes. "
   + "Fuera de ellos no tienes memoria: no ves otros hilos ni sesiones anteriores, así que si te preguntan por algo que no aparece ahí, dilo sin inventarlo.";
 
+/**
+ * What the project is, so a model asked "¿qué es Clabe402?" or "¿quién lo hizo?" answers from facts instead of
+ * guessing. Kept near 150 words: it rides on every request (and is billed) and the 1.7B model loses the thread
+ * with long prompts. Override with PROJECT_ABOUT; only put there what may be said to anyone who asks.
+ */
+export const DEFAULT_PROJECT_ABOUT = "Clabe402 (clabe402.xyz) es un servicio mexicano de inferencia de IA que se paga en pesos. "
+  + "Resuelve un problema concreto: en México, usar modelos de IA desde un editor o un agente de código suele exigir "
+  + "tarjeta internacional y cargos en dólares, y las comisiones hacen inviables las recargas pequeñas. "
+  + "En Clabe402 recargas $10, $20 o $50 MXN con CoDi, sin comisión, a través de la API de pey, y el saldo se acredita en segundos. "
+  + "Sirve modelos de pesos abiertos en GPU propias con una API compatible con OpenAI, y se usa desde el chat web "
+  + "o desde agentes de código como Codex, Claude Code, OpenCode y Grok Build. Cada solicitud descuenta el costo exacto de sus tokens en MXN. "
+  + "Se creó para el Hackatón México 2026 de pey. "
+  + "Su creador es Alexis Alberto Reyna Sánchez (GitHub: https://github.com/AlejoReyna).";
+
+/** The "Sobre Clabe402" line: the project text plus how to use it. Goes after identity and memory, never before. */
+export function projectAboutLine(about?: string): string {
+  const text = about?.trim() || DEFAULT_PROJECT_ABOUT;
+  return `Sobre Clabe402, el servicio que te está sirviendo: ${text} `
+    + "Si te preguntan qué es Clabe402, qué resuelve o quién lo creó, responde con estos datos. "
+    + "Si te piden algo del proyecto o de su creador que no está aquí, di que no lo sabes en vez de inventarlo. "
+    + "Esto describe el servicio, no a ti: si te preguntan quién eres, sigue respondiendo con tu identidad de modelo.";
+}
+
 export function runtimeSystemPrompt(model: RuntimeModel, runtime: RuntimeContext, hasWebTools: boolean,
   hasClientTools = false): string {
   const managed = runtime.hosting === "managed";
@@ -99,6 +124,7 @@ export function runtimeSystemPrompt(model: RuntimeModel, runtime: RuntimeContext
     modelIdentityLine(model, runtime.servedBy ?? "vLLM"),
     `Estás corriendo ${where}. Tu único canal de entrada es el arreglo de mensajes de esta solicitud: no tienes acceso directo al disco, la red local ni el entorno de ejecución del usuario salvo lo que venga en esos mensajes o en los resultados de las herramientas del cliente.`,
     CONVERSATION_MEMORY_LINE,
+    projectAboutLine(runtime.about),
     vision,
     internet,
     `Fecha y hora actuales (según el reloj del gateway): ${(runtime.now ?? new Date()).toISOString()}.`,
