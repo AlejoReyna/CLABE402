@@ -461,7 +461,7 @@ export function renderPaymentFailedEmail(payment) {
 }
 
 /** Dispatches to the requested email template ("gift", "payment_credited", or "payment_failed"). */
-/** Gift voucher: a black card with the amount, who sent it, and the code to redeem. */
+/** Gift voucher: golden Boleto Dorado with amount, sender, and redeem code. */
 export function renderGiftVoucherEmail(gift) {
   if (!gift.code) throw new Error("Invalid code.");
   const whole = Number.isInteger(gift.amountValue) ? String(gift.amountValue) : gift.amountValue.toFixed(2);
@@ -474,52 +474,56 @@ export function renderGiftVoucherEmail(gift) {
   const mono = "'SFMono-Regular',Menlo,Consolas,'Courier New',monospace";
 
   const noteHtml = gift.note
-    ? `<div style="margin-top:4px;color:#b3b3b3;font-size:15px;line-height:1.45;">&laquo;${escapeHtml(gift.note)}&raquo;</div>`
+    ? `<div style="margin-top:6px;color:#9e2f1b;font-size:14px;line-height:1.45;font-style:italic;">&laquo;${escapeHtml(gift.note)}&raquo;</div>`
     : "";
-  const html = `<!doctype html>
-<html lang="es-MX"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark"><title>${escapeHtml(subject)}</title></head>
-<body style="margin:0;padding:0;background-color:#1a1a1a;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background-color:#1a1a1a;">
-<tr><td align="center" style="padding:28px 12px;">
-  <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;background-color:#000000;border-radius:4px;">
-    <tr><td style="padding:36px 36px 0 36px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-        <td style="font-family:${sans};font-size:15px;letter-spacing:0.18em;color:#ffffff;">CLABE402</td>
-        <td align="right" style="font-family:${sans};font-size:12px;letter-spacing:0.2em;color:#8a8a8a;">VOUCHER DE REGALO</td>
-      </tr></table>
-    </td></tr>
-    <tr><td style="padding:44px 36px 36px 36px;font-family:${sans};">
-      <span style="font-size:92px;line-height:1;font-weight:700;letter-spacing:-0.03em;color:#ffffff;">$${escapeHtml(whole)}</span>
-      <span style="font-size:22px;letter-spacing:0.12em;color:#8a8a8a;padding-left:10px;">MXN</span>
-    </td></tr>
-    <tr><td style="padding:0 36px;"><div style="border-top:1px solid #2e2e2e;font-size:0;line-height:0;">&nbsp;</div></td></tr>
-    <tr><td style="padding:24px 36px 36px 36px;">
-      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>
-        <td valign="bottom" style="font-family:${sans};color:#ffffff;font-size:15px;line-height:1.5;">
-          <span style="color:#b3b3b3;">De</span> <strong>${escapeHtml(sender)}</strong><br>
-          <span style="color:#8a8a8a;">${escapeHtml(handleLine)}</span>
-          ${noteHtml}
+  const innerHtml = `
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f6cb58;background-image:linear-gradient(145deg,#fae084 0%,#f6cb58 38%,#d89f2a 76%,#f3c854 100%);border:1px solid #ffe49c;border-radius:18px;overflow:hidden;box-shadow:0 18px 40px rgba(0,0,0,0.45);">
+      <tr>
+        <td style="padding:22px 28px 12px 28px;border-bottom:1px dashed rgba(25,27,24,0.22);">
+          <div style="font:700 11px/1.2 Georgia,serif;letter-spacing:0.14em;text-transform:uppercase;color:#7a4e08;margin-bottom:8px;">Kubo · Vale por $${escapeHtml(whole)} MXN</div>
+          <span style="display:inline-block;padding:5px 11px;border-radius:999px;background-color:#191b18;color:#f6cb58;font-size:10px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;">BOLETO DORADO · CÓDIGO DE REGALO</span>
         </td>
-        <td valign="bottom" align="right" style="font-family:${sans};">
-          <div style="font-size:11px;letter-spacing:0.2em;color:#8a8a8a;padding-bottom:8px;">CÓDIGO</div>
-          <div style="display:inline-block;border:1px dashed #6b6b6b;padding:12px 18px;font-family:${mono};font-size:20px;letter-spacing:0.08em;color:#ffffff;">${escapeHtml(gift.code)}</div>
+      </tr>
+      <tr>
+        <td style="padding:28px 28px 8px 28px;font-family:${sans};">
+          <span style="font-size:86px;line-height:1;font-weight:700;letter-spacing:-0.04em;color:#3b2604;">$${escapeHtml(whole)}</span>
+          <span style="font-size:22px;letter-spacing:0.1em;color:#5c3d0a;padding-left:8px;">MXN</span>
         </td>
-      </tr></table>
-    </td></tr>
-  </table>
-  <table role="presentation" width="600" cellpadding="0" cellspacing="0" style="width:100%;max-width:600px;">
-    <tr><td align="center" style="padding:22px 0 6px 0;">
-      <a href="${escapeHtml(gift.ctaUrl)}" style="display:inline-block;background-color:#ffffff;color:#000000;text-decoration:none;font-family:${sans};font-weight:700;font-size:15px;padding:13px 28px;border-radius:6px;">Canjear mi voucher</a>
-    </td></tr>
-    <tr><td align="center" style="padding:10px 12px 0 12px;font-family:${sans};font-size:12px;line-height:1.5;color:#8a8a8a;">
-      Créditos de cómputo prepagados para Clabe402, no retirables en efectivo.${expiry ? ` Canjéalo antes del ${escapeHtml(expiry)}.` : ""}
-    </td></tr>
-  </table>
-</td></tr></table></body></html>`;
+      </tr>
+      <tr>
+        <td style="padding:8px 28px 26px 28px;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+            <tr>
+              <td valign="bottom" style="font-family:${sans};font-size:15px;line-height:1.5;color:#3b2604;">
+                <span style="color:#5c3d0a;">De</span> <strong>${escapeHtml(sender)}</strong><br>
+                <span style="color:#5c3d0a;">${escapeHtml(handleLine)}</span>
+                ${noteHtml}
+              </td>
+              <td valign="bottom" align="right" style="font-family:${sans};padding-left:12px;">
+                <div style="font-size:10px;font-weight:800;letter-spacing:0.16em;color:#7a4e08;padding-bottom:8px;">CÓDIGO</div>
+                <div style="display:inline-block;border:2px dashed #7a4e08;background-color:#fff8dcb3;padding:12px 16px;border-radius:8px;font-family:${mono};font-size:18px;font-weight:600;letter-spacing:0.08em;color:#3b2604;">${escapeHtml(gift.code)}</div>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin-top:18px;">
+      <tr>
+        <td align="center" style="padding:6px 0;">
+          <a href="${escapeHtml(gift.ctaUrl)}" style="display:inline-block;background-color:#191b18;color:#f6cb58;text-decoration:none;font-family:${sans};font-weight:800;font-size:15px;padding:13px 28px;border-radius:8px;">Canjear mi boleto</a>
+        </td>
+      </tr>
+      <tr>
+        <td align="center" style="padding:10px 12px 0 12px;font-family:${sans};font-size:12px;line-height:1.5;color:#8a8a8a;">
+          Créditos de cómputo prepagados para Clabe402, no retirables en efectivo.${expiry ? ` Canjéalo antes del ${escapeHtml(expiry)}.` : ""}
+        </td>
+      </tr>
+    </table>`;
+  const html = renderEmailShell({ subject, innerHtml, footerHtml: "" });
 
   const text = [
-    "Clabe402 - Voucher de regalo",
+    "Clabe402 - Boleto dorado (código de regalo)",
     "",
     `$${whole} MXN`,
     `De: ${sender}${handleLine ? ` (${handleLine})` : ""}`,
