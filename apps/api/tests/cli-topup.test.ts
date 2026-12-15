@@ -43,8 +43,9 @@ test("clabe402 recargar: push CoDi, waits for the webhook, then waits for the GP
   const exited = new Promise<number | null>((resolve) => child.on("exit", resolve));
   t.after(() => child.kill());
 
-  for (let i = 0; i < 200 && !out.includes("Esperando tu pago"); i++) await delay(50);
-  assert.match(out, /solicitud de cobro CoDi al …1234/);
+  for (let i = 0; i < 200 && !out.includes("app bancaria"); i++) await delay(50);
+  assert.match(out, /metodo=push[^\n]*estado=esperando/);
+  assert.match(out, /notificacion push[^\n]*cel=\.\.1234/);
   const push = f.state.peyRequests.find((request) => request.path === "/codi/pn");
   assert.equal(push?.body.phoneNumber, "5512341234");
   assert.equal(push?.body.amount, 0.01);
@@ -53,7 +54,7 @@ test("clabe402 recargar: push CoDi, waits for the webhook, then waits for the GP
   assert.ok(pending);
   assert.equal((await f.postWebhook(JSON.stringify(await f.makeCharge(pending)))).status, 200);
   assert.equal(await exited, 0, out);
-  assert.match(out, /Pago recibido · saldo \$0\.01 MXN/);
+  assert.match(out, /estado=acreditado \| saldo=0\.01 MXN/);
   assert.match(out, /GPU lista \(qwen3\.6-35b-a3b\)/);
   assert.match(out, /clabe402 seguir/);
 });
