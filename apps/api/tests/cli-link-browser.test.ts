@@ -184,8 +184,9 @@ test("/vincular: el código llega en el enlace, nada se aprueba sin un clic y la
     const anonymous = await open(375, 812);
     const blank = await anonymous.newPage();
     await blank.goto(ORIGIN + "/vincular#" + (await authorize()).user_code);
-    assert.ok(await blank.getByRole("link", { name: "Activar acceso anticipado" }).isVisible());
-    assert.equal(await blank.locator("#link-key").getAttribute("type"), "password");
+    await blank.getByRole("button", { name: "Revisar" }).click();
+    await blank.getByRole("heading", { name: "Regístrate con tu correo" }).waitFor();
+    assert.ok(await blank.locator("#link-register-email").isVisible());
     await anonymous.close();
     assert.deepEqual(errors, []);
   });
