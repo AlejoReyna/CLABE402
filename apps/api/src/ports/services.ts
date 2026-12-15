@@ -119,7 +119,18 @@ export interface GiftVoucherLedger {
   }): Promise<GiftVoucherIssueResult>;
 }
 
+export type GiftCodiRecipientResult =
+  | { ok: true; accountId: string; label: string }
+  | { ok: false; reason: "handle_not_found" };
+
 export interface GiftLedger {
+  ensureCodiGiftRecipient(input: {
+    recipientEmail: string;
+    recipientEmailDigest: string;
+    recipientName?: string;
+    recipientHandle?: string;
+    createdByAccountId?: string;
+  }): Promise<GiftCodiRecipientResult>;
   issueGiftFromBalance(account: string, input: {
     giftId: string;
     amount: bigint;

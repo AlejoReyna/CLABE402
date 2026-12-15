@@ -8,6 +8,9 @@ import type { GiftEmailNotifier, GiftEmailPayload, GiftLedger } from "../src/por
 test("GiftCertificates skips Lambda email trigger when available balance is insufficient", async () => {
   const sent: GiftEmailPayload[] = [];
   const ledger: GiftLedger = {
+    async ensureCodiGiftRecipient() {
+      return { ok: false, reason: "handle_not_found" };
+    },
     async issueGiftFromBalance() {
       return { ok: false, reason: "insufficient_balance", balance: 5_000_000n };
     },
@@ -37,6 +40,9 @@ test("GiftCertificates skips Lambda email trigger when available balance is insu
 test("GiftCertificates triggers Lambda email notifier once balance check succeeds", async () => {
   const sent: GiftEmailPayload[] = [];
   const ledger: GiftLedger = {
+    async ensureCodiGiftRecipient() {
+      return { ok: false, reason: "handle_not_found" };
+    },
     async issueGiftFromBalance(_account, input) {
       return {
         ok: true,
@@ -78,6 +84,9 @@ test("GiftCertificates triggers Lambda email notifier once balance check succeed
 
 test("GiftCertificates returns ok with email_dispatched false if notifier throws", async () => {
   const ledger: GiftLedger = {
+    async ensureCodiGiftRecipient() {
+      return { ok: false, reason: "handle_not_found" };
+    },
     async issueGiftFromBalance() {
       return { ok: true, senderHandle: "alexis-dev", balance: 10_000_000n };
     },
@@ -130,6 +139,9 @@ test("GiftCertificates accepts a human recipient_name with spaces and forwards e
   let seenDigest: string | undefined;
   let seenName: string | undefined;
   const ledger: GiftLedger = {
+    async ensureCodiGiftRecipient() {
+      return { ok: false, reason: "handle_not_found" };
+    },
     async issueGiftFromBalance(_account, input) {
       seenDigest = input.recipientEmailDigest;
       seenName = input.recipientName;

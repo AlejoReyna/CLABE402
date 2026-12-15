@@ -132,6 +132,32 @@ test("sending a balance gift with a spaced name to an unregistered email creates
   assert.equal(snapshot.balance_mxn, "40.000000");
 });
 
+test("CoDi QR gift with a human name and email creates a charge for an unclaimed recipient", {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async () => {
+  const email = newEmail();
+  const created = await postJson("/v1/charges/codi/gift", {
+    method: "qr",
+    amount_mxn: 20,
+    recipient_email: email,
+    recipient_name: "Ana López",
+    supporter_name: "Patron",
+    supporter_note: "Para el PR",
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.match(String(created.body.id ?? ""), /^[0-9a-f-]{36}$/i);
+  const { rows: [invite] } = await env.store.pool.query(
+    `SELECT a.status, a.registration_source, a.display_name, a.balance_micros
+     FROM gift_recipient_invites i JOIN accounts a ON a.id = i.account_id
+     WHERE a.email = $1`,
+    [email],
+  );
+  assert.equal(invite.status, "unclaimed");
+  assert.equal(invite.registration_source, "gift_voucher");
+  assert.equal(invite.display_name, "Ana López");
+  assert.equal(String(invite.balance_micros), "0");
+});
+
 test("standard email signup is unaffected and keeps registration_source = standard", {
   skip: !process.env.TEST_DATABASE_URL,
 }, async () => {
