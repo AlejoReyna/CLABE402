@@ -69,12 +69,20 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
       const errors: string[] = [];
+      // One network per viewport. The shared CI database allows two voucher redeems per IP per day,
+      // and route.fetch would otherwise send every browser test as the same address.
+      const ip = `203.0.113.${1 + Math.floor(Math.random() * 254)}`;
       page.on("pageerror", (error) => errors.push(error.message));
       page.on("console", (message) => { if (message.type() === "error" && !/402|501|fonts\.googleapis|fonts\.gstatic/.test(message.text())) errors.push(message.text()); });
       await page.route(ORIGIN + "/**", async (route) => {
-        const url = new URL(route.request().url());
+        const request = route.request();
+        const url = new URL(request.url());
         if (url.pathname.startsWith("/v1/")) {
-          const response = await route.fetch({ url: f.url + url.pathname + url.search });
+          const headers = await request.allHeaders();
+          const response = await route.fetch({
+            url: f.url + url.pathname + url.search,
+            headers: { ...headers, "X-Forwarded-For": ip },
+          });
           return route.fulfill({ response });
         }
         const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
