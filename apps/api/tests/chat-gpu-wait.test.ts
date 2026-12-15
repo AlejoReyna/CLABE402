@@ -57,6 +57,8 @@ test("F1 chat: con la GPU devolviendo 503 aparece la espera de GPU, no el error 
     await f.seed(accountId, 5_000_000n);
     await page.reload();
     await page.waitForSelector("#home:not([hidden])");
+    await page.waitForSelector("#model-button[data-ready=true]");
+    await page.waitForFunction(() => document.getElementById("app")?.dataset.access === "active");
     await page.fill("#input", "hola, ¿sigues ahí?");
     await page.click("#send");
     await page.waitForSelector(".gpu-card", { timeout: 20_000 });
