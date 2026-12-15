@@ -99,7 +99,6 @@ async function publicCall(path: string) {
 /** Redeems a voucher through the gateway. Sends the saved key when present so the balance can credit the same
  *  account; otherwise the gateway opens a funded account. Device cookie and promo limits are enforced server-side. */
 export async function redeemVoucher(code: string) {
-  const fromVoucher = !account.key;
   const body = await call("/vouchers/redeem", {
     method: "POST",
     headers: authHeaders(true),
@@ -107,7 +106,7 @@ export async function redeemVoucher(code: string) {
     credentials: "same-origin",
   }) as { api_key: string; balance_mxn: string };
   const sameKey = Boolean(account.key) && body.api_key === account.key;
-  account.set(body.api_key, fromVoucher && !sameKey);
+  account.set(body.api_key, !sameKey);
   return body;
 }
 
