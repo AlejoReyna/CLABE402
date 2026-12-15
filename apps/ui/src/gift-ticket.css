@@ -216,5 +216,11 @@
 .gift-compose:has(#gift-error:not(:empty)) .gift-ticket-cta { display: none; }
 .gift-compose:has(#gift-error:not(:empty)) .gift-kubo { height: 2.7rem; }
 .gift-compose:has(#gift-error:not(:empty)) #gift-certificate-note { display: none; }
+/* CoDi (Para + De): en Kubo el talón se compacta igual para no desbordar el panel. */
+.native .gift-compose:has(#gift-sender-field:not([hidden])) .gift-ticket-cta { display: none; }
+.native .gift-compose:has(#gift-sender-field:not([hidden])) .gift-kubo { height: 2.7rem; }
+.native .gift-compose:has(#gift-sender-field:not([hidden])) .gift-ticket-stub { padding: .32rem .9rem .16rem; }
+.native .gift-compose:has(#gift-sender-field:not([hidden])) .gift-ticket-body { gap: .22rem; padding-bottom: .44rem; }
+.native .gift-compose:has(#gift-sender-field:not([hidden])) .gift-legal { margin-top: .2rem; }
 .gift-checkout .gift-feedback .error { margin-top: .22rem; }
 .gift-checkout .gift-feedback .gift-use-qr { margin-top: .22rem; }
