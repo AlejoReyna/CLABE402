@@ -16,7 +16,8 @@ concurrency:
 jobs:
   api:
     name: Gateway y demo web
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    # PRs en repo público: runners de GitHub (CI_RUNNER suele ser self-hosted y no arranca).
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 35
     env:
       # 55432, not 5432: the Mac runner already has Postgres on 5432 (no role "postgres").
@@ -90,7 +91,8 @@ jobs:
     # Skipped on macOS self-hosted CI; Kubo is validated in release-desktop.yml (Linux).
     name: Kubo (Rust)
     if: false
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    # PRs en repo público: runners de GitHub (CI_RUNNER suele ser self-hosted y no arranca).
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 30
     defaults:
       run:
@@ -125,7 +127,8 @@ jobs:
 
   docker:
     name: Imagen de producción
-    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    # PRs en repo público: runners de GitHub (CI_RUNNER suele ser self-hosted y no arranca).
+    runs-on: ${{ github.event_name == 'pull_request' && 'ubuntu-latest' || fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
