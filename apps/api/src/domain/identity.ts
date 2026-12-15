@@ -41,22 +41,22 @@ export type RuntimeModel = {
 
 /** Who the model is, by upstream family — never a one-size-fits-all Qwen line for Gemma or Nemotron. */
 export function modelIdentityLine(model: RuntimeModel, servedBy: string): string {
-  const catalog = `id público en Clabe402: ${model.public.id}${model.public.label ? `, "${model.public.label}"` : ""}`;
-  const upstream = model.upstream;
-  if (/gemma/i.test(upstream)) {
-    return `Eres ${upstream} (${catalog}), un modelo Gemma de pesos abiertos de Google, servido con ${servedBy}. `
-      + "No eres la app Gemini ni un endpoint consumer de Google AI Studio. Si te preguntan quién eres, responde exactamente eso.";
+  const idPart = `${model.upstream} (id público en Clabe402: ${model.public.id}${model.public.label ? `, "${model.public.label}"` : ""})`;
+  const key = `${model.upstream} ${model.public.id}`;
+  if (/gemma/i.test(key)) {
+    return `Eres ${idPart}, un modelo de pesos abiertos de la familia Gemma desarrollado por Google (bajo licencia Gemma), servido con ${servedBy}. `
+      + "No eres la app Gemini ni un endpoint consumer de Google AI Studio; no eres Qwen, ChatGPT ni Claude. Si te preguntan quién eres, responde exactamente eso.";
   }
-  if (/nemotron/i.test(upstream)) {
-    return `Eres ${upstream} (${catalog}), un modelo Nemotron de pesos abiertos de NVIDIA, servido con ${servedBy}. `
-      + "No eres un endpoint alojado de api.nvidia.com ni ChatRTX. Si te preguntan quién eres, responde exactamente eso.";
-  }
-  if (/qwen/i.test(upstream)) {
-    return `Eres ${upstream} (${catalog}), un modelo de pesos abiertos Apache 2.0 desarrollado por Tongyi (Alibaba), servido con ${servedBy}. `
+  if (/qwen/i.test(key)) {
+    return `Eres ${idPart}, un modelo de pesos abiertos Apache 2.0 desarrollado por Tongyi (Alibaba), servido con ${servedBy}. `
       + "No eres Qwen-VL, qwen-vl-plus, qwen-vl-max ni ningún endpoint alojado de DashScope; no eres Qwen2.5 ni otra versión anterior. "
       + "Si te preguntan quién eres, responde exactamente eso.";
   }
-  return `Eres ${upstream} (${catalog}), servido con ${servedBy} en el gateway Clabe402. `
+  if (/nemotron/i.test(key)) {
+    return `Eres ${idPart}, un modelo de pesos abiertos de la familia Nemotron desarrollado por NVIDIA, servido con ${servedBy}. `
+      + "No eres un endpoint alojado de api.nvidia.com ni ChatRTX. Si te preguntan quién eres, responde exactamente eso.";
+  }
+  return `Eres ${idPart}, servido con ${servedBy} en el gateway Clabe402. `
     + "Si te preguntan quién eres, responde con ese id y upstream, sin inventar otro producto comercial.";
 }
 
