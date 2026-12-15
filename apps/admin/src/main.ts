@@ -41,11 +41,13 @@ function badge(kind: "violet" | "green" | "amber" | "rose" | "zinc" | "sky", lab
 }
 function accountStatusBadge(a: AdminAccount) {
   if (a.status === "paused") return badge("rose", "Pausado");
+  if (a.status === "unclaimed") return badge("sky", "Sin reclamar");
   if (BigInt(a.balance_micros) < BigInt(Math.round(Number(a.low_balance_threshold_mxn) * 1e6))) return badge("amber", "Saldo bajo");
   return badge("green", "Activo");
 }
 function accountState(a: AdminAccount): "emerald" | "amber" | "rose" {
   if (a.status === "paused") return "rose";
+  if (a.status === "unclaimed") return "emerald";
   if (BigInt(a.balance_micros) < BigInt(Math.round(Number(a.low_balance_threshold_mxn) * 1e6))) return "amber";
   return "emerald";
 }
@@ -111,6 +113,8 @@ const VIEWS: Record<Exclude<View, "config">, {
     filters: [
       { value: "all", label: "Todas", test: () => true },
       { value: "active", label: "Activas", test: (r) => (r as AdminAccount).status === "active" },
+      { value: "unclaimed", label: "Sin reclamar", test: (r) => (r as AdminAccount).status === "unclaimed" },
+      { value: "gift_voucher", label: "Por regalo", test: (r) => (r as AdminAccount).registration_source === "gift_voucher" },
       { value: "paused", label: "Pausadas", test: (r) => (r as AdminAccount).status === "paused" },
       { value: "low", label: "Saldo bajo", test: (r) => accountState(r as AdminAccount) === "amber" },
       { value: "auto_saver", label: "auto_saver", test: (r) => (r as AdminAccount).routing_mode === "auto_saver" },

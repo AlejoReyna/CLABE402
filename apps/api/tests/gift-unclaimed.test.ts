@@ -1,0 +1,153 @@
+import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { after, before, test } from "node:test";
+import { fixture } from "./fixture.js";
+
+// Regalar con saldo a correos que aún no tienen cuenta:
+// 1. Acepta nombres con espacios ("Pedro Pascal") en recipient_name sin exigir handle.
+// 2. Crea una cuenta separada en BD (status = 'unclaimed', registration_source = 'gift_voucher',
+//    sin api_keys ni account_logins, oculta de /v1/public/fund/:handle).
+// 3. Múltiples regalos al mismo correo se acumulan en la misma cuenta sin reclamar.
+// 4. Al entrar con ese correo (/v1/auth/email/verify-code), la cuenta se reclama (status = 'active',
+//    claimed_at IS NOT NULL) y conserva todo su saldo, sin afectar a cuentas normales.
+
+let env: Awaited<ReturnType<typeof fixture>>;
+
+before(async () => {
+  env = await fixture(false, undefined, undefined, {
+    emailLogin: { enabled: true, signupsPerIpDaily: 5 },
+  });
+  await env.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'email-%' OR scope LIKE 'gift:%'");
+});
+
+after(async () => {
+  await env.close();
+});
+
+const newIp = () => "2001:db8:9::" + randomBytes(4).toString("hex").match(/.{4}/g)!.join(":");
+const newEmail = () => "invitado-" + randomBytes(6).toString("hex") + "@correo.test";
+
+async function postJson(path: string, body: unknown, headers: Record<string, string> = {}) {
+  const response = await fetch(env.url + path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": newIp(), ...headers },
+    body: JSON.stringify(body),
+  });
+  return { status: response.status, body: await response.json().catch(() => ({})) as Record<string, any> };
+}
+
+test("sending a balance gift with a spaced name to an unregistered email creates an unclaimed gift_voucher account and lets them claim it", {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async () => {
+  const sender = await env.session();
+  await env.seed(sender.id, 100_000_000n);
+  const email = newEmail();
+
+  // First gift with a spaced human name ("Pedro Pascal")
+  const first = await postJson("/v1/gifts", {
+    recipient_email: email,
+    recipient_name: "Pedro Pascal",
+    amount_mxn: 20,
+    note: "Para que te alivianes",
+  }, sender.headers);
+  assert.equal(first.status, 201);
+  assert.equal(first.body.recipient_email, email);
+  assert.equal(first.body.recipient_name, "Pedro Pascal");
+  assert.equal(first.body.recipient_invited, true);
+  assert.equal(first.body.recipient_handle, undefined);
+  assert.equal(first.body.balance_mxn, "80.000000");
+
+  // Verify special DB treatment: unclaimed, registration_source = gift_voucher, no api_keys, no account_logins
+  const { rows: [acc] } = await env.store.pool.query(
+    "SELECT id, handle, display_name, email, status, registration_source, claimed_at, balance_micros FROM accounts WHERE email = $1",
+    [email],
+  );
+  assert.ok(acc);
+  assert.equal(acc.display_name, "Pedro Pascal");
+  assert.equal(acc.status, "unclaimed");
+  assert.equal(acc.registration_source, "gift_voucher");
+  assert.equal(acc.claimed_at, null);
+  assert.equal(String(acc.balance_micros), "20000000");
+  assert.equal((await env.store.pool.query("SELECT 1 FROM api_keys WHERE account_id = $1", [acc.id])).rowCount, 0);
+  assert.equal((await env.store.pool.query("SELECT 1 FROM account_logins WHERE account_id = $1", [acc.id])).rowCount, 0);
+  assert.equal((await env.store.pool.query("SELECT 1 FROM gift_recipient_invites WHERE account_id = $1 AND claimed_at IS NULL", [acc.id])).rowCount, 1);
+
+  // Unclaimed account handle is NOT exposed on public /v1/public/fund/:handle
+  const fundLookup = await fetch(env.url + "/v1/public/fund/" + encodeURIComponent(acc.handle));
+  assert.equal(fundLookup.status, 404);
+
+  // Second gift to the same unregistered email stacks on the same unclaimed account
+  const second = await postJson("/v1/gifts", {
+    recipient_email: email.toUpperCase(),
+    recipient_name: "Pedro Pascal",
+    amount_mxn: 10,
+  }, sender.headers);
+  assert.equal(second.status, 201);
+  assert.equal(second.body.recipient_invited, true);
+  assert.equal(second.body.balance_mxn, "70.000000");
+  const { rows: [accAfterSecond] } = await env.store.pool.query(
+    "SELECT count(*)::int AS n, max(balance_micros) AS bal FROM accounts WHERE email = $1",
+    [email],
+  );
+  assert.equal(accAfterSecond.n, 1);
+  assert.equal(String(accAfterSecond.bal), "30000000");
+
+  // Recipient signs in with email -> claims the unclaimed account and keeps the $30 MXN balance
+  const ip = newIp();
+  const req = await postJson("/v1/auth/email/request-code", { email }, { "X-Forwarded-For": ip });
+  assert.equal(req.status, 202);
+  const code = env.loginCodes.at(-1)!.code;
+  const verify = await postJson("/v1/auth/email/verify-code", { email, code }, { "X-Forwarded-For": ip });
+  assert.equal(verify.status, 201);
+  assert.equal(verify.body.created, true);
+  assert.equal(verify.body.handle, acc.handle);
+  assert.equal(verify.body.balance_mxn, "30.000000");
+
+  // DB state after claim: status = active, registration_source still gift_voucher, claimed_at set, account_logins populated
+  const { rows: [claimed] } = await env.store.pool.query(
+    "SELECT status, registration_source, claimed_at FROM accounts WHERE id = $1",
+    [acc.id],
+  );
+  assert.equal(claimed.status, "active");
+  assert.equal(claimed.registration_source, "gift_voucher");
+  assert.ok(claimed.claimed_at);
+  assert.equal((await env.store.pool.query("SELECT 1 FROM account_logins WHERE account_id = $1", [acc.id])).rowCount, 1);
+  assert.equal((await env.store.pool.query("SELECT 1 FROM gift_recipient_invites WHERE account_id = $1 AND claimed_at IS NOT NULL", [acc.id])).rowCount, 1);
+
+  // Another gift after claim goes straight to the active account (recipient_invited: false)
+  const third = await postJson("/v1/gifts", {
+    recipient_email: email,
+    recipient_name: "Pedro Pascal",
+    amount_mxn: 10,
+  }, sender.headers);
+  assert.equal(third.status, 201);
+  assert.equal(third.body.recipient_invited, false);
+  assert.equal(third.body.recipient_handle, acc.handle);
+
+  const balanceRes = await fetch(env.url + "/v1/account/balance", {
+    headers: { Authorization: "Bearer " + verify.body.api_key },
+  });
+  assert.equal(balanceRes.status, 200);
+  const snapshot = await balanceRes.json() as { balance_mxn: string };
+  assert.equal(snapshot.balance_mxn, "40.000000");
+});
+
+test("standard email signup is unaffected and keeps registration_source = standard", {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async () => {
+  const email = newEmail();
+  const ip = newIp();
+  const req = await postJson("/v1/auth/email/request-code", { email }, { "X-Forwarded-For": ip });
+  assert.equal(req.status, 202);
+  const code = env.loginCodes.at(-1)!.code;
+  const verify = await postJson("/v1/auth/email/verify-code", { email, code }, { "X-Forwarded-For": ip });
+  assert.equal(verify.status, 201);
+  const { rows: [acc] } = await env.store.pool.query(
+    "SELECT status, registration_source, claimed_at, balance_micros FROM accounts WHERE email = $1",
+    [email],
+  );
+  assert.equal(acc.status, "active");
+  assert.equal(acc.registration_source, "standard");
+  assert.equal(acc.claimed_at, null);
+  assert.equal(String(acc.balance_micros), "0");
+});

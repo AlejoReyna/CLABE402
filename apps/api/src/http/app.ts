@@ -129,7 +129,8 @@ export function createApp({
   earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost, emailLogin,
 }: Deps) {
   const app = new Hono();
-  const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
+  const emailDigest = (email: string) => charges.recipientKey("login-email:" + email.trim().toLowerCase());
+  const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin, emailDigest);
   const giftVoucherService = giftVouchers ?? new GiftVouchers(store, undefined, publicOrigin);
   const chargeInput = createChargeInput(allowTestCent);
   const chatInput = createChatInput(maxCompletionTokens);
