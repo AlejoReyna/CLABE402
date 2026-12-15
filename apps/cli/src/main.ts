@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { ApiError, Gateway, type Account } from "./api.js";
-import { chooseAccess, ensureSession, linkDevice, redeemVoucher, useApiKey } from "./auth.js";
+import { chooseAccess, emailLogin, ensureSession, linkDevice, redeemVoucher, useApiKey } from "./auth.js";
 import { agents, findAgent, type AgentAdapter } from "./agents/index.js";
 import { ConfigFileError } from "./agents/config-error.js";
 import { claude as claudeAdapter } from "./agents/claude.js";
@@ -15,7 +15,9 @@ import { explainError, topup, waitForGpu } from "./flows.js";
 import { readIfExists } from "./fsutil.js";
 import { run, which } from "./launch.js";
 import {
-  Exit, bold, confirm, dim, fail, gold, green, interactive, money, readSecret, red, say, select, warn,
+  Exit, amber, ask, bold, breadcrumb, confirm, dim, emerald, fail, gold, green, interactive, mist, money,
+  padVis, readSecret, red, renderHeaderMinimal, rule, say, select, selectCodiCharge, setTerminalTitle,
+  silver, slate, surfaceRow, termCols, truncVis, tty, warn,
 } from "./ui.js";
 import { VERSION } from "./version.js";
 import { parseArgs, splitAgentArgs } from "./args.js";
@@ -64,10 +66,15 @@ function installHelp(adapter: AgentAdapter) {
 }
 
 async function catalogModel(settings: Settings, adapter: AgentAdapter | undefined, requested?: string): Promise<ModelInfo> {
-  const list = await new Gateway(settings).models();
+  const gateway = new Gateway(settings);
+  const [list, chat] = await Promise.all([
+    gateway.models(),
+    !requested && !settings.model ? gateway.chatModels() : Promise.resolve(undefined),
+  ]);
+  const preferred = requested ?? settings.model ?? (chat?.default && list.data.some((m) => m.id === chat.default) ? chat.default : undefined);
   try {
     return pickModel(list.data, {
-      requested: requested ?? settings.model,
+      requested: preferred,
       fallbackContext: settings.context_window,
       ...(adapter ? { interface: adapter.interface } : {}),
     });
@@ -94,13 +101,18 @@ async function ensureBalance(gateway: Gateway, account: Account, settings: Setti
   return gateway.balance();
 }
 
-/** Real GPU state before starting. Waking it is fine here: the user is about to use the model. */
-async function ensureModelReady(gateway: Gateway, model: ModelInfo) {
-  if (model.alwaysOn) return;
+/** Real GPU state before starting. Only probes/wakes the primary EC2 GPU; Cloud Run / managed models run on demand. */
+async function ensureModelReady(gateway: Gateway, model: ModelInfo, agentName?: string, balanceMxn?: string) {
+  if (model.alwaysOn || model.servedOn) return;
   const status = await gateway.gpuStatus().catch(() => undefined);
   if (status?.state === "ready") return;
-  say(dim(`El modelo corre en una GPU dedicada${status ? ` (estado: ${status.state})` : ""}. La preparo antes de abrir la app.`));
-  if (await waitForGpu(gateway)) return;
+  if (tty && agentName) {
+    say(breadcrumb(`Preparando entorno para ${agentName}`));
+    say();
+  } else {
+    say(dim(`El modelo corre en una GPU dedicada${status ? ` (estado: ${status.state})` : ""}. La preparo antes de abrir la app.`));
+  }
+  if (await waitForGpu(gateway, { modelLabel: model.label || model.id, ...(agentName ? { agentName } : {}), ...(balanceMxn ? { balanceMxn } : {}) })) return;
   if (!interactive() || !await confirm("¿Abrir la app de todos modos? Sus primeras respuestas pueden tardar o fallar.", false)) {
     throw new Exit("No se abrió la app. Prueba otra vez en unos minutos.", 3);
   }
@@ -123,7 +135,7 @@ async function runAgent(adapter: AgentAdapter, argv: string[]) {
   // 4. Balance and GPU.
   const account = await ensureBalance(gateway, session.account, settings);
   say(green("✓ ") + `Saldo disponible ${money(account.balance_mxn)} MXN`);
-  if (!noWait) await ensureModelReady(gateway, model);
+  if (!noWait) await ensureModelReady(gateway, model, adapter.name, account.balance_mxn);
   // 5. Config for this app and launch.
   const version = await agentVersion(bin);
   let prepared;
@@ -140,12 +152,31 @@ async function runAgent(adapter: AgentAdapter, argv: string[]) {
     say(dim(`  Configuré ${change.path}${change.backup ? ` (tu versión anterior quedó en ${change.backup})` : ""}`));
   }
   say(gold("● ") + `Iniciando ${adapter.name}... ${dim(`(${model.id})`)}`);
+  const startBalance = Number(account.balance_mxn);
+  const watchCtrl = new AbortController();
+  if (tty) {
+    setTerminalTitle(`Clabe402 · ${money(account.balance_mxn)} MXN · ${adapter.name}`);
+    void gateway.watchBalance(account.event_cursor, (bal) => {
+      setTerminalTitle(`Clabe402 · ${money(bal)} MXN · ${adapter.name}`);
+    }, watchCtrl.signal);
+  }
   try {
     return await run(prepared.launch);
   } catch (error) {
     fail(`No se pudo iniciar ${adapter.name}: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
+    watchCtrl.abort();
+    if (tty) setTerminalTitle("");
     await prepared.cleanup?.().catch(() => undefined);
+    if (tty) {
+      const after = await gateway.balance().catch(() => undefined);
+      if (after) {
+        const spent = startBalance - Number(after.balance_mxn);
+        if (spent > 0.000001) {
+          say(`  ${emerald("✓")} ${mist(`Sesión de ${adapter.name} terminada`)}  ${slate("·")}  ${amber("-" + money(spent) + " MXN")}  ${slate("·")}  ${mist("Saldo restante")} ${bold(emerald(money(after.balance_mxn) + " MXN"))}`);
+        }
+      }
+    }
   }
   return 1;
 }
@@ -161,12 +192,15 @@ async function cmdLogin(flags: Flags) {
   if (window !== undefined && !(window >= 4096)) fail("La ventana debe ser un número de tokens, por ejemplo 32768.");
   settings.key_from_env = false;
   const voucher = flags.get("voucher");
+  const correo = flags.get("correo") ?? flags.get("email");
   let session;
   if (typeof voucher === "string") {
     // Kept for older scripts; the hidden prompt (`--voucher` alone) keeps it out of the shell history.
     session = await redeemVoucher(settings, voucher);
   } else if (voucher === true) {
     session = await redeemVoucher(settings, await readSecret("Escribe tu voucher (no se muestra): "));
+  } else if (correo !== undefined) {
+    session = await emailLogin(settings, typeof correo === "string" ? correo : undefined);
   } else if (flags.has("demo")) {
     const demo = await new Gateway({ url: settings.url }).demoSession();
     await saveSettings({ url: settings.url, api_key: demo.api_key, credential_source: "demo" });
@@ -207,7 +241,7 @@ async function cmdLogout() {
       }
     }
   } else {
-    say(dim("Esta llave no se creó para esta terminal (voucher, API key o CoDi), así que no la revoqué: sigue sirviendo donde la uses."));
+    say(dim("Esta llave no se creó para esta terminal (correo, voucher, API key o CoDi), así que no la revoqué: sigue sirviendo donde la uses."));
   }
   await forgetCredentials();
   say(green("✓ ") + "Sesión cerrada en esta computadora.");
@@ -221,6 +255,73 @@ async function cmdBalance() {
   const last = account.usage_stats?.last;
   if (last) say(dim(`Último pedido: ${last.model} · ${money(last.cost_mxn)}`));
   if (account.pending_charge) say(gold("Cobro pendiente: ") + money(account.pending_charge.amount_mxn));
+}
+
+function fmtTokens(n: number) {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+async function cmdUsage() {
+  const settings = await loadSettings();
+  requireKey(settings);
+  const gateway = new Gateway(settings);
+  const [account, today] = await Promise.all([
+    gateway.balance(),
+    gateway.usageToday().catch(() => ({ total_mxn: "0.000000", models: [] })),
+  ]);
+  const totalReqs = today.models.reduce((acc, m) => acc + m.requests, 0);
+  const totalIn = today.models.reduce((acc, m) => acc + m.prompt_tokens, 0);
+  const totalOut = today.models.reduce((acc, m) => acc + m.completion_tokens, 0);
+
+  if (!tty) {
+    say(`CLABE402 | usuario=@${account.handle} | saldo=${Number(account.balance_mxn).toFixed(2)} MXN | gasto_hoy=${Number(today.total_mxn).toFixed(4)} MXN | pedidos_hoy=${totalReqs} | tokens_in=${totalIn} | tokens_out=${totalOut}`);
+    for (const m of today.models) {
+      say(`CLABE402 | modelo=${m.model} | pedidos=${m.requests} | in=${m.prompt_tokens} | out=${m.completion_tokens} | costo=${Number(m.cost_mxn).toFixed(4)} MXN`);
+    }
+    return;
+  }
+
+  say(breadcrumb("Uso y consumo de hoy"));
+  say();
+  say(`  ${bold(slate("RESUMEN"))}`);
+  say(`    ${emerald("●")} ${padVis(silver("Saldo disponible"), 20)}${bold(emerald(`${money(account.balance_mxn)} MXN`))}  ${slate(`(@${account.handle})`)}`);
+  say(`    ${amber("◈")} ${padVis(silver("Gasto hoy"), 20)}${bold(silver(`${money(today.total_mxn)} MXN`))}  ${slate(`(${totalReqs} pedidos · ${fmtTokens(totalIn)} in / ${fmtTokens(totalOut)} out)`)}`);
+  if (account.usage_stats?.avg_cost_mxn && account.usage_stats.samples > 0) {
+    say(`    ${slate("○")} ${padVis(silver("Promedio / pedido"), 20)}${mist(`${money(account.usage_stats.avg_cost_mxn)} MXN`)}  ${slate(`(${account.usage_stats.samples} muestras)`)}`);
+  }
+  if (account.usage_stats?.last) {
+    say(`    ${slate("○")} ${padVis(silver("Último pedido"), 20)}${mist(`${account.usage_stats.last.model} · ${money(account.usage_stats.last.cost_mxn)} MXN`)}`);
+  }
+  say();
+  if (today.models.length) {
+    say(`  ${bold(slate(padVis("MODELO", 26) + padVis("PEDIDOS", 10) + padVis("ENTRADA", 11) + padVis("SALIDA", 11) + "COSTO MXN"))}`);
+    say(rule());
+    for (const m of today.models) {
+      say(`  ${padVis(silver(truncVis(m.model, 24)), 26)}${padVis(mist(String(m.requests)), 10)}${padVis(mist(fmtTokens(m.prompt_tokens)), 11)}${padVis(mist(fmtTokens(m.completion_tokens)), 11)}${emerald(`${money(m.cost_mxn)} MXN`)}`);
+    }
+  } else {
+    say(`  ${slate("Todavía no hay consumo registrado hoy.")}`);
+  }
+  say();
+  say(`  ${slate("Dentro de Codex o Claude Code usa")} ${silver("!clabe402 uso")} ${slate("o")} ${silver("!clabe402 recargar")}`);
+}
+
+/** Fast 1-line output for Claude Code's native `statusLine` bar. Never fails noisily. */
+async function cmdStatusline() {
+  try {
+    const settings = await loadSettings();
+    const apiKey = process.env.ANTHROPIC_AUTH_TOKEN || settings.api_key;
+    const url = (process.env.ANTHROPIC_BASE_URL || settings.url).replace(/\/+$/, "").replace(/\/v1$/, "");
+    if (!apiKey) return;
+    const gateway = new Gateway({ url, api_key: apiKey });
+    const account = await gateway.request<Account>("/v1/account/balance", { timeoutMs: 3_000 });
+    const model = process.env.ANTHROPIC_MODEL || settings.model || "gemma-4-26b";
+    say(`Clabe402 · ${money(account.balance_mxn)} MXN · ${model}`);
+  } catch {
+    // Keep Claude Code's status bar quiet if offline.
+  }
 }
 
 async function cmdTopup(positional: string[], flags: Flags) {
@@ -333,7 +434,11 @@ async function continueClaude(settings: Settings, key: string, model: ModelInfo,
 
 async function cmdModels(flags: Flags) {
   const settings = await loadSettings();
-  const list = await new Gateway(settings).models();
+  const gateway = new Gateway(settings);
+  const [list, gpu] = await Promise.all([
+    gateway.models(),
+    tty ? gateway.gpuStatus().catch(() => undefined) : Promise.resolve(undefined),
+  ]);
   const chosen = flagString(flags, "usar");
   if (chosen) {
     if (!list.data.some((model) => model.id === chosen)) fail(`"${chosen}" no está en el catálogo.`);
@@ -347,108 +452,265 @@ async function cmdModels(flags: Flags) {
     return;
   }
   const current = settings.model ?? (list.data.find((m) => m.default) ?? list.data[0])?.id;
-  for (const model of list.data) {
-    const extras = [model.context_length ? `${model.context_length} tokens` : "", model.always_on ? "siempre encendido" : ""]
-      .filter(Boolean).join(" · ");
-    say(`${model.id === current ? gold("› ") : "  "}${model.id}  ${dim(model.label + (extras ? " · " + extras : ""))}`);
+  if (!tty) {
+    for (const model of list.data) {
+      const extras = [model.context_length ? `${model.context_length} tokens` : "", model.always_on ? "siempre encendido" : ""]
+        .filter(Boolean).join(" · ");
+      say(`${model.id === current ? "› " : "  "}${model.id}  ${model.label}${extras ? " · " + extras : ""}`);
+    }
+    return;
   }
+  say(breadcrumb("Catálogo de modelos en MXN"));
+  say();
+  say(`  ${bold(slate(padVis("MODELO", 22) + padVis("ESTADO", 13) + padVis("ENTRADA / 1M", 16) + padVis("SALIDA / 1M", 14) + "PERFIL"))}`);
+  say(rule());
+  for (const model of list.data) {
+    const active = model.id === current;
+    const isReady = model.always_on || gpu?.state === "ready";
+    const status = isReady ? emerald("● activo") : slate("○ reposo");
+    const inp = model.pricing_mxn_per_million?.input ? `${money(model.pricing_mxn_per_million.input)} MXN` : "—";
+    const out = model.pricing_mxn_per_million?.output ? `${money(model.pricing_mxn_per_million.output)} MXN` : "—";
+    const profile = model.id.includes("1.7b") || model.label.toLowerCase().includes("nano") ? "Rápido" : "Código";
+    const row = `  ${active ? bold(amber("›")) : " "} ${padVis(active ? bold(silver(truncVis(model.id, 19))) : mist(truncVis(model.id, 19)), 20)}${padVis(status, 13)}${padVis(active ? silver(inp) : mist(inp), 16)}${padVis(active ? silver(out) : mist(out), 14)}${mist(profile)}`;
+    say(active ? surfaceRow(row, termCols() + 2) : row);
+  }
+  say();
+  say(`  ${slate("Usa")} ${silver("clabe402 modelos --usar <id>")} ${slate("para cambiar el modelo por defecto.")}`);
 }
 
 /** Read-only checks. It never starts the GPU, never charges and never changes a file. */
 async function cmdDoctor() {
   const settings = await loadSettings();
-  const ok = (text: string) => say(green("✓ ") + text);
-  const bad = (text: string) => say(red("✗ ") + text);
-  const note = (text: string) => say(gold("! ") + text);
-  say(bold(`clabe402 ${VERSION}`) + dim(` · Node ${process.versions.node} · ${process.platform}`));
-  say(dim(`Configuración: ${configPath()}`));
   const gateway = new Gateway(settings);
+  const t0 = Date.now();
+  let apiOk = false;
+  let apiErr = "";
+  let apiMs = 0;
   try {
     await gateway.request("/health", { timeoutMs: 8_000 });
-    ok(`Servidor ${settings.url}`);
+    apiOk = true;
+    apiMs = Date.now() - t0;
   } catch (error) {
-    bad(`Servidor ${settings.url}: ${error instanceof Error ? error.message : String(error)}`);
+    apiErr = error instanceof Error ? error.message : String(error);
   }
-  if (!settings.api_key) note("Sin sesión. Se pedirá al abrir una app (o corre `clabe402 login`).");
-  else {
+
+  let account: Account | undefined;
+  let balanceErr = "";
+  let gpu: Awaited<ReturnType<Gateway["gpuStatus"]>> | undefined;
+  let models: Awaited<ReturnType<Gateway["models"]>> | undefined;
+  if (settings.api_key) {
     try {
-      const account = await gateway.balance();
-      const how = settings.key_from_env ? "CLABE402_API_KEY" : { device: "vinculada desde el navegador", voucher: "voucher", api_key: "API key", codi: "CoDi", demo: "demo" }[settings.credential_source ?? "api_key"];
-      ok(`Sesión de @${account.handle} (${how}) · saldo ${money(account.balance_mxn)} MXN`);
+      account = await gateway.balance();
     } catch (error) {
-      bad(error instanceof ApiError && error.status === 401 ? "La sesión guardada ya no es válida." : `No pude leer el saldo: ${error instanceof Error ? error.message : String(error)}`);
+      balanceErr = error instanceof ApiError && error.status === 401
+        ? "La sesión guardada ya no es válida."
+        : `No pude leer el saldo: ${error instanceof Error ? error.message : String(error)}`;
     }
-    const gpu = await gateway.gpuStatus().catch(() => undefined);
-    if (gpu) (gpu.state === "ready" ? ok : note)(`GPU: ${gpu.state}${gpu.state === "ready" ? "" : " (se prepara al abrir una app)"}`);
-    const models = await gateway.models().catch(() => undefined);
-    if (models) ok(`Modelos: ${models.data.map((m) => m.id).join(", ") || "ninguno"}`);
+    [gpu, models] = await Promise.all([
+      gateway.gpuStatus().catch(() => undefined),
+      gateway.models().catch(() => undefined),
+    ]);
   }
-  for (const adapter of agents) {
+
+  const detected = await Promise.all(agents.map(async (adapter) => {
     const bin = await locate(adapter);
-    if (!bin) {
-      note(`${adapter.name}: no instalado (${adapter.install(process.platform)[0]})`);
-      continue;
-    }
+    if (!bin) return { adapter, bin: undefined, version: undefined, configured: [] as string[] };
     const version = await agentVersion(bin);
-    const configured = [];
-    for (const file of adapter.configFiles(process.env)) if (await readIfExists(file).catch(() => undefined) !== undefined) configured.push(file);
-    ok(`${adapter.name} ${version ?? ""}`.trim() + dim(` · ${bin}${configured.length ? ` · config: ${configured.join(", ")}` : ""}`));
+    const configured: string[] = [];
+    for (const file of adapter.configFiles(process.env)) {
+      if (await readIfExists(file).catch(() => undefined) !== undefined) configured.push(file);
+    }
+    return { adapter, bin, version, configured };
+  }));
+
+  const how = settings.key_from_env ? "CLABE402_API_KEY"
+    : { device: "vinculada desde el navegador", email: "correo", voucher: "voucher", api_key: "API key", codi: "CoDi", demo: "demo" }[settings.credential_source ?? "api_key"];
+
+  if (!tty) {
+    say(`clabe402 ${VERSION} · Node ${process.versions.node} · ${process.platform}`);
+    say(`Configuración: ${configPath()}`);
+    say(apiOk ? `✓ Servidor ${settings.url} (${apiMs} ms)` : `✗ Servidor ${settings.url}: ${apiErr}`);
+    if (!settings.api_key) say("! Sin sesión. Se pedirá al abrir una app (o corre `clabe402 login`).");
+    else if (account) say(`✓ Sesión de @${account.handle} (${how}) · saldo ${money(account.balance_mxn)} MXN`);
+    else say(`✗ ${balanceErr}`);
+    if (gpu) say(`${gpu.state === "ready" ? "✓" : "!"} GPU: ${gpu.state}${gpu.state === "ready" ? "" : " (se prepara al abrir una app)"}`);
+    if (models) say(`✓ Modelos: ${models.data.map((m) => m.id).join(", ") || "ninguno"}`);
+    for (const d of detected) {
+      if (!d.bin) say(`! ${d.adapter.name}: no instalado (${d.adapter.install(process.platform)[0]})`);
+      else say(`✓ ${d.adapter.name} ${d.version ?? ""}`.trim() + ` · ${d.bin}${d.configured.length ? ` · config: ${d.configured.join(", ")}` : ""}`);
+    }
+  } else {
+    say(breadcrumb("Diagnóstico del entorno"));
+    say();
+    say(`  ${bold(slate("INFRAESTRUCTURA"))}`);
+    say(`    ${apiOk ? emerald("✓") : red("✗")} ${padVis(silver("Servidor API"), 20)}${padVis(apiOk ? mist(truncVis(settings.url, 32)) : red(truncVis(apiErr, 32)), 34)}${apiOk ? emerald(`${apiMs} ms`) : ""}`);
+    if (!settings.api_key) {
+      say(`    ${slate("○")} ${padVis(silver("Sesión"), 20)}${amber("Sin sesión activa")} ${slate("(clabe402 login)")}`);
+    } else if (account) {
+      say(`    ${emerald("✓")} ${padVis(silver("Sesión"), 20)}${padVis(mist(`@${account.handle} (${how})`), 34)}${slate("token válido")}`);
+      say(`    ${emerald("✓")} ${padVis(silver("Saldo disponible"), 20)}${padVis(bold(emerald(`${money(account.balance_mxn)} MXN`)), 34)}${mist("CoDi activo")}`);
+    } else {
+      say(`    ${red("✗")} ${padVis(silver("Sesión"), 20)}${red(balanceErr)}`);
+    }
+    if (gpu) {
+      const ready = gpu.state === "ready";
+      say(`    ${ready ? emerald("●") : slate("○")} ${padVis(silver("GPU dedicada"), 20)}${padVis(mist(ready ? "Activa y lista" : `En reposo (${gpu.state})`), 34)}${slate("Cloud Run")}`);
+    }
+    if (models) {
+      say(`    ${emerald("✓")} ${padVis(silver("Modelos"), 20)}${mist(models.data.map((m) => m.id).join(", ") || "ninguno")}`);
+    }
+    say();
+    say(`  ${bold(slate("AGENTES DETECTADOS"))}`);
+    for (const d of detected) {
+      if (!d.bin) {
+        say(`    ${slate("○")} ${padVis(mist(d.adapter.name), 20)}${slate("no instalado")}`);
+      } else {
+        say(`    ${emerald("✓")} ${padVis(silver(d.adapter.name), 20)}${padVis(mist(d.version ? `v${d.version}` : "instalado"), 12)}${slate(truncVis(d.bin, 32))}`);
+      }
+    }
+    say();
+    say(`  ${emerald("Todo listo para trabajar.")} ${mist("Ejecuta")} ${silver("npx clabe402")} ${mist("para abrir un agente.")}`);
   }
+
   const claudeSettings = await readIfExists(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json")).catch(() => undefined);
   if (claudeSettings && /"(apiKeyHelper|ANTHROPIC_AUTH_TOKEN)"/.test(claudeSettings)) {
-    note("Tu ~/.claude/settings.json define apiKeyHelper o ANTHROPIC_AUTH_TOKEN; podría ganarle a Clabe402 en Claude Code.");
+    say(`  ${amber("!")} ${mist("Tu ~/.claude/settings.json define apiKeyHelper o ANTHROPIC_AUTH_TOKEN; podría ganarle a Clabe402 en Claude Code.")}`);
   }
 }
 
 async function interactiveMenu(): Promise<number> {
-  say(bold("Clabe402"));
-  say(dim("Inteligencia artificial en pesos mexicanos."));
-  say();
-  const choice = await select("¿Qué quieres abrir?", [
-    ...agents.map((agent) => ({ value: agent.id as string, label: agent.name })),
-    { value: "saldo", label: "Consultar saldo", gapBefore: true },
-    { value: "recargar", label: "Recargar saldo" },
-    { value: "config", label: "Configuración" },
-  ]);
-  say();
-  const agent = findAgent(choice);
-  if (agent) return runAgent(agent, []);
-  if (choice === "saldo") {
+  for (;;) {
     const settings = await loadSettings();
-    if (!settings.api_key) await ensureSession(settings, "menu");
-    await cmdBalance();
+    const gateway = new Gateway(settings);
+    // Read-only quick probe (<200ms target): never starts GPU, never fails the menu if offline.
+    const [installedBins, account, gpu] = await Promise.all([
+      Promise.all(agents.map(async (a) => Boolean(await locate(a)))),
+      settings.api_key ? gateway.balance().catch(() => undefined) : Promise.resolve(undefined),
+      settings.api_key ? gateway.gpuStatus().catch(() => undefined) : Promise.resolve(undefined),
+    ]);
+
+    const gpuLabel = gpu?.state === "ready" ? "activa" : "reposo";
+    const cwd = process.cwd().replace(homedir(), "~");
+
+    const accountItems = [
+      ...(!account ? [{
+        value: "login",
+        label: "Iniciar sesión",
+        section: "CUENTA Y SALDO",
+        right: amber("En tu navegador · código XXXX-XXXX"),
+      }] : []),
+      {
+        value: "saldo",
+        label: "Consultar saldo",
+        ...(account ? { section: "CUENTA Y SALDO" } : {}),
+        right: account
+          ? `${bold(emerald(`${money(account.balance_mxn)} MXN`))} ${mist("disponibles")}`
+          : slate("Ver balance y último uso"),
+      },
+      {
+        value: "recargar",
+        label: "Recargar con CoDi",
+        right: mist("Push al celular o QR · 0% comisión"),
+      },
+      {
+        value: "config",
+        label: "Configuración",
+        right: slate("Doctor, modelos y sesión"),
+      },
+    ];
+    const totalItems = agents.length + accountItems.length;
+
+    const choice = await select("", [
+      ...agents.map((agent, i) => ({
+        value: agent.id as string,
+        label: agent.name,
+        ...(i === 0 ? { section: "AGENTES DE CÓDIGO" } : {}),
+        right: installedBins[i]
+          ? `${padVis(emerald("● listo"), 16)}${mist("Clabe402 · MXN")}`
+          : `${padVis(slate("○ no instalado"), 16)}${slate(truncVis(agent.install(process.platform)[0] ?? "", 28))}`,
+      })),
+      ...accountItems,
+    ], {
+      headerLines: (w) => [
+        ...renderHeaderMinimal({
+          version: VERSION,
+          ...(account ? { handle: account.handle, balanceMxn: account.balance_mxn } : {}),
+          modelName: settings.model ?? "Gemma 4 26B",
+          gpuLabel,
+          cwd,
+          width: w,
+        }),
+        "",
+      ],
+      labelWidth: 19,
+      footer: `↑/↓ mover  ·  1-${totalItems} atajo  ·  Enter abrir  ·  Esc salir`,
+      footerRight: "clabe402.xyz",
+      fullScreen: true,
+    });
+
+    if (choice === "login") {
+      await linkDevice(settings, "menu");
+      continue;
+    }
+    const agent = findAgent(choice);
+    if (agent) return runAgent(agent, []);
+    if (choice === "saldo") {
+      if (!settings.api_key) await ensureSession(settings, "menu");
+      await cmdBalance();
+      return 0;
+    }
+    if (choice === "recargar") {
+      const session = await ensureSession(settings, "menu");
+      const cfg = await gateway.publicConfig();
+      say(breadcrumb("Recargar saldo con CoDi", amber("(0% comisión)")));
+      say();
+      const picked = await selectCodiCharge({
+        allowCent: cfg.allow_test_cent,
+        defaultMethod: settings.phone ? "push" : "qr",
+      });
+      let amount = picked.amount === "otro"
+        ? Number((await ask(`  ${mist("Monto en MXN (10, 20 o 50):")} `)).trim())
+        : picked.amount;
+      if (![10, 20, 50, 0.01].includes(amount)) fail("El monto debe ser 10, 20 o 50 MXN.");
+      let phone: string | undefined;
+      if (picked.method === "push") {
+        phone = settings.phone ?? (await ask(`  ${mist("Tu celular de 10 dígitos para CoDi:")} `)).replace(/\D/g, "").slice(-10);
+        if (phone.length !== 10) fail("El celular debe tener 10 dígitos.");
+        if (!settings.phone) await saveSettings({ phone });
+      }
+      const paid = await topup(new Gateway(settings), amount, phone, session.account);
+      return paid === null ? 2 : 0;
+    }
+    const action = await select("Configuración", [
+      { value: "uso", label: "Uso de hoy", hint: "Consumo en MXN y tokens del día" },
+      { value: "doctor", label: "Revisar mi instalación", hint: "Diagnóstico de API, GPU y agentes" },
+      { value: "modelos", label: "Ver modelos", hint: "Catálogo y precios en MXN" },
+      { value: "login", label: "Entrar con otra cuenta", hint: "Vincular en tu navegador" },
+      { value: "logout", label: "Cerrar sesión" },
+    ] as const, {
+      headerLines: (w) => [breadcrumb("Configuración", undefined, w), ""],
+      labelWidth: 26,
+      footer: "↑/↓ mover  ·  1-5 atajo  ·  Enter abrir  ·  Esc salir",
+      footerRight: "clabe402.xyz",
+      fullScreen: true,
+    });
+    if (action === "uso") await cmdUsage();
+    else if (action === "doctor") await cmdDoctor();
+    else if (action === "modelos") await cmdModels(new Map());
+    else if (action === "login") await cmdLogin(new Map([["vincular", true]]));
+    else await cmdLogout();
     return 0;
   }
-  if (choice === "recargar") {
-    const settings = await loadSettings();
-    const session = await ensureSession(settings, "menu");
-    const amount = await select("¿Cuánto quieres recargar?", [
-      { value: "20", label: "$20 MXN" }, { value: "10", label: "$10 MXN" }, { value: "50", label: "$50 MXN" },
-    ] as const);
-    const paid = await topup(new Gateway(settings), Number(amount), settings.phone, session.account);
-    return paid === null ? 2 : 0;
-  }
-  const action = await select("Configuración", [
-    { value: "doctor", label: "Revisar mi instalación" },
-    { value: "modelos", label: "Ver modelos" },
-    { value: "login", label: "Entrar con otra cuenta" },
-    { value: "logout", label: "Cerrar sesión" },
-  ] as const);
-  say();
-  if (action === "doctor") await cmdDoctor();
-  else if (action === "modelos") await cmdModels(new Map());
-  else if (action === "login") await cmdLogin(new Map([["vincular", true]]));
-  else await cmdLogout();
-  return 0;
 }
 
 const help = `${bold("clabe402")} · tus apps de programación con saldo en pesos (CoDi)
 
   clabe402                        menú: Codex, Claude Code, OpenCode, Grok Build, saldo y recargas
   clabe402 codex|claude|opencode|grok [--modelo ID] [--sin-esperar] [-- ARGS DE LA APP]
-  clabe402 login [--vincular | --voucher | --llave | --demo] [--phone 55XXXXXXXX] [--url URL]
+  clabe402 login [--correo [EMAIL] | --vincular | --voucher | --llave | --demo] [--phone 55XXXXXXXX] [--url URL]
   clabe402 logout                 cierra la sesión (y revoca la llave si se vinculó desde el navegador)
   clabe402 saldo
+  clabe402 uso                    consumo en MXN y tokens de hoy (alias: /uso, usage)
   clabe402 recargar [10|20|50] [--push [TEL] | --qr] [--centavo] [--esperar-gpu] [--seguir]
   clabe402 gpu                    espera a que la GPU esté lista
   clabe402 seguir [--claude] [--resumen | --resume | --nuevo] [--mensaje TEXTO] [--sin-esperar]
@@ -461,12 +723,13 @@ Dentro de Codex o Claude Code, cuando se te acabe el uso:  ${gold("!clabe402 rec
 Config: ${configPath()}`;
 
 async function main(argv: string[]): Promise<number> {
-  const [command, ...rest] = argv;
-  if (command === undefined) {
+  const [rawCommand, ...rest] = argv;
+  if (rawCommand === undefined) {
     if (interactive()) return interactiveMenu();
     say(help);
     return 0;
   }
+  const command = rawCommand.replace(/^\//, "");
   const agent = findAgent(command);
   if (agent) return runAgent(agent, rest);
   const { flags, positional } = parseArgs(rest);
@@ -474,15 +737,17 @@ async function main(argv: string[]): Promise<number> {
     case "login": await cmdLogin(flags); return 0;
     case "logout": await cmdLogout(); return 0;
     case "saldo": case "balance": await cmdBalance(); return 0;
+    case "uso": case "usage": await cmdUsage(); return 0;
+    case "statusline": await cmdStatusline(); return 0;
     case "recargar": case "topup": return await cmdTopup(positional, flags) ?? 0;
     case "gpu": await cmdGpu(); return 0;
     case "seguir": case "continue": return cmdContinue(flags);
     case "codex-setup": case "setup": await cmdSetup(flags); return 0;
     case "modelos": case "models": await cmdModels(flags); return 0;
     case "doctor": await cmdDoctor(); return 0;
-    case "help": case "--help": case "-h": say(help); return 0;
+    case "help": case "ayuda": case "--help": case "-h": say(help); return 0;
     case "version": case "--version": case "-v": say(VERSION); return 0;
-    default: fail(`No conozco el comando "${command}".\n\n` + help);
+    default: fail(`No conozco el comando "${rawCommand}".\n\n` + help);
   }
   return 1;
 }

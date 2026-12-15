@@ -19,6 +19,17 @@ export type Account = {
   usage_stats?: { samples: number; avg_cost_mxn: string; last: { model: string; cost_mxn: string } | null };
 };
 
+export type UsageToday = {
+  total_mxn: string;
+  models: {
+    model: string;
+    requests: number;
+    prompt_tokens: number;
+    completion_tokens: number;
+    cost_mxn: string;
+  }[];
+};
+
 export type Warmup = { status: "warming" | "ready"; model: string; checked_at?: string | null; needs_balance?: boolean };
 
 /** GET /v1/gpu/status: read-only, it never starts the GPU. */
@@ -35,6 +46,7 @@ export type GpuStatus = {
 export type CatalogModel = {
   id: string; label: string; context_length?: number; max_output_tokens?: number; always_on?: boolean;
   served_on?: string; interfaces?: string[]; supports_tools?: boolean; default?: boolean;
+  pricing_mxn_per_million?: { input: string; output: string };
 };
 
 export type DeviceStart = {
@@ -96,8 +108,13 @@ export class Gateway {
     return this.request<Account>("/v1/account/balance");
   }
 
+  usageToday() {
+    return this.request<UsageToday>("/v1/account/usage/today");
+  }
+
   publicConfig() {
-    return this.request<{ allow_test_cent: boolean }>("/v1/public/config").catch(() => ({ allow_test_cent: false }));
+    return this.request<{ allow_test_cent: boolean; email_login?: boolean }>("/v1/public/config")
+      .catch(() => ({ allow_test_cent: false, email_login: false }));
   }
 
   createCharge(amount: number, phone?: string) {
@@ -125,6 +142,10 @@ export class Gateway {
     return this.request<{ data: CatalogModel[] }>("/v1/models");
   }
 
+  chatModels() {
+    return this.request<{ default?: string; data: CatalogModel[] }>("/v1/public/chat-models").catch(() => undefined);
+  }
+
   gpuStatus() {
     return this.request<GpuStatus>("/v1/gpu/status");
   }
@@ -133,6 +154,19 @@ export class Gateway {
   earlyAccessCodi(method: "qr" | "push", phone: string) {
     return this.request<{ api_key: string; charge: Charge }>("/v1/early-access/codi", {
       method: "POST", body: { method, phone_mx: phone },
+    });
+  }
+
+  /** Email OTP login: sends a 6-digit code to create or access an account. */
+  requestEmailCode(email: string) {
+    return this.request<{ sent: true; email_masked: string; expires_in_minutes: number }>("/v1/auth/email/request-code", {
+      method: "POST", body: { email },
+    });
+  }
+
+  verifyEmailCode(email: string, code: string) {
+    return this.request<{ api_key: string; handle: string; balance_mxn: string; created: boolean }>("/v1/auth/email/verify-code", {
+      method: "POST", body: { email, code },
     });
   }
 
@@ -187,6 +221,36 @@ export class Gateway {
       }
     }
     return null;
+  }
+
+  /**
+   * Streams /v1/events in the background while an agent runs and invokes `onBalance` whenever any event
+   * reports a new balance_mxn. Silently stops when `signal` is aborted.
+   */
+  async watchBalance(cursor: string, onBalance: (balanceMxn: string) => void, signal: AbortSignal): Promise<void> {
+    let lastId = cursor;
+    while (!signal.aborted) {
+      try {
+        const response = await fetch(this.settings.url + "/v1/events?cursor=" + encodeURIComponent(lastId), {
+          headers: { ...this.headers(), Accept: "text/event-stream" },
+          signal,
+        });
+        if (!response.ok || !response.body) throw new Error("events " + response.status);
+        for await (const frame of readSse(response.body)) {
+          if (signal.aborted) return;
+          if (frame.id) lastId = frame.id;
+          try {
+            const event = JSON.parse(frame.data) as { balance_mxn?: unknown };
+            if (typeof event.balance_mxn === "string") onBalance(event.balance_mxn);
+          } catch {
+            // Ignore malformed SSE frames.
+          }
+        }
+      } catch {
+        if (signal.aborted) return;
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+      }
+    }
   }
 }
 

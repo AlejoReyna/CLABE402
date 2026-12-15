@@ -11,6 +11,8 @@ export type ModelInfo = {
   tools: boolean;
   /** A managed model that needs no GPU to start. */
   alwaysOn: boolean;
+  /** Where extra/secondary models run (e.g. "Google Cloud Run · ..."). Absent for the primary EC2 GPU. */
+  servedOn?: string;
 };
 
 /** When the gateway does not publish max_output_tokens. It caps answers at this many tokens itself. */
@@ -49,5 +51,6 @@ export function pickModel(catalog: CatalogModel[], options: {
     maxOutputTokens: model.max_output_tokens && model.max_output_tokens > 0 ? model.max_output_tokens : FALLBACK_OUTPUT_TOKENS,
     tools: model.supports_tools !== false,
     alwaysOn: model.always_on === true,
+    ...(model.served_on ? { servedOn: model.served_on } : {}),
   };
 }

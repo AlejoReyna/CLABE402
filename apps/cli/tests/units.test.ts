@@ -141,27 +141,56 @@ test("interactive menu: header, arrow keys and Enter open the chosen app", { ski
   const box = await sandbox();
   try {
     await saveConfig(box.env, { url: gateway.url, api_key: KEY });
-    const spec = { argv: [process.execPath, "--import", "tsx", main], steps: [["¿Qué quieres abrir?", "\\x1b[B"], ["Claude Code", "\\r"]] };
-    const run = await runAsync("python3", ["-I", terminal, JSON.stringify(spec)], { env: box.env, cwd: join(fileURLToPath(new URL(".", import.meta.url)), "..") });
-    assert.match(run.stdout, /Clabe402/);
-    assert.match(run.stdout, /Inteligencia artificial en pesos mexicanos\./);
-    for (const label of ["Codex", "Claude Code", "OpenCode", "Grok Build", "Consultar saldo", "Recargar saldo", "Configuración"]) {
+    const spec = { argv: [process.execPath, "--import", "tsx", main], steps: [["AGENTES DE CÓDIGO", "\\x1b[B"], ["Claude Code", "\\r"]] };
+    const run = await runAsync("python3", ["-I", terminal, JSON.stringify(spec)], {
+      env: { ...box.env, NO_COLOR: "", COLORTERM: "truecolor" },
+      cwd: join(fileURLToPath(new URL(".", import.meta.url)), ".."),
+    });
+    assert.match(run.stdout, /CLABE 402/);
+    assert.match(run.stdout, /Inferencia IA en MXN para tus agentes de código/);
+    assert.match(run.stdout, /\x1b\[38;2;232;236;242m/, "Truecolor silver token rendered");
+    for (const label of ["Codex", "Claude Code", "OpenCode", "Grok Build", "Consultar saldo", "Recargar con CoDi", "Configuración"]) {
       assert.ok(run.stdout.includes(label), label);
     }
     assert.match(run.stdout, /Iniciando Claude Code/);
     assert.match(run.stdout, /__EXIT__=0/);
     assert.ok((JSON.parse(await readFile(box.out, "utf8")) as { argv: string[] }).argv.includes("--settings"));
 
-    const cancel = await runAsync("python3", ["-I", terminal, JSON.stringify({ ...spec, steps: [["¿Qué quieres abrir?", "\\x03"]] })], { env: box.env });
-    assert.match(cancel.stdout, /__EXIT__=130/);
+    // NO_COLOR=1 in TTY keeps layout clean with zero color codes.
+    const noColor = await runAsync("python3", ["-I", terminal, JSON.stringify({ ...spec, steps: [["AGENTES DE CÓDIGO", "\\x03"]] })], {
+      env: { ...box.env, COLORTERM: "truecolor", NO_COLOR: "1" },
+    });
+    assert.match(noColor.stdout, /CLABE 402/);
+    assert.ok(!/\x1b\[(?:38|48);/.test(noColor.stdout), "NO_COLOR=1 emits no fg/bg color codes");
+    assert.match(noColor.stdout, /__EXIT__=130/);
 
-    // No session yet: the access menu, then Ctrl+C. No key is asked for before the app is known to be there.
+    // No session yet: main menu shows explicit "Iniciar sesión", and running an agent goes straight to browser linking.
     await saveConfig(box.env, { url: gateway.url });
-    const access = await runAsync("python3", ["-I", terminal, JSON.stringify({ argv: [process.execPath, "--import", "tsx", main, "codex"], steps: [["¿Cómo quieres acceder?", "\\x03"]] })], { env: box.env });
-    for (const label of ["Vincular con mi cuenta de Clabe402", "Canjear un voucher", "Usar mi API key", "Recargar con CoDi"]) {
-      assert.ok(access.stdout.includes(label), label);
-    }
+    const loggedOut = await runAsync("python3", ["-I", terminal, JSON.stringify({ argv: [process.execPath, "--import", "tsx", main], steps: [["Iniciar sesión", "\\x03"]] })], { env: box.env });
+    assert.ok(loggedOut.stdout.includes("Iniciar sesión"), "explicit login item when logged out");
+    assert.match(loggedOut.stdout, /__EXIT__=130/);
+
+    const access = await runAsync("python3", ["-I", terminal, JSON.stringify({ argv: [process.execPath, "--import", "tsx", main, "codex"], steps: [["BCDF-GHJK", "\\x03"]] })], { env: box.env });
+    assert.match(access.stdout, /Vincular dispositivo/);
+    assert.match(access.stdout, /BCDF-GHJK/);
     assert.match(access.stdout, /__EXIT__=130/);
+  } finally {
+    await gateway.close();
+  }
+});
+
+test("non-TTY (pipe) mode emits zero ANSI escape codes", async () => {
+  const gateway = await fakeGateway();
+  const box = await sandbox(["codex"]);
+  try {
+    await saveConfig(box.env, { url: gateway.url, api_key: KEY, credential_source: "device" });
+    for (const args of [["doctor"], ["modelos"], ["saldo"]]) {
+      const res = await runAsync(process.execPath, ["--import", "tsx", main, ...args], {
+        env: { ...box.env, COLORTERM: "truecolor" },
+      });
+      assert.equal(res.status, 0, res.stdout);
+      assert.ok(!/\x1b\[/.test(res.stdout), `pipe mode for ${args.join(" ")} must not emit ANSI`);
+    }
   } finally {
     await gateway.close();
   }
