@@ -46,6 +46,7 @@ jobs:
       # 127.0.0.1:5432 is a local Postgres, so publish 55432 and wait for that URL.
       - name: Postgres (Docker)
         run: |
+          bash scripts/ensure-docker.sh
           docker rm -f gha-postgres 2>/dev/null || true
           docker run -d --rm --name gha-postgres \
             -e POSTGRES_HOST_AUTH_METHOD=trust \
@@ -128,12 +129,5 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build
         run: |
-          # A burst of DB connections can restart Docker Desktop; _ping then returns 500.
-          for attempt in 1 2 3; do
-            if docker info >/dev/null 2>&1 && docker build --platform linux/amd64 -t refillmx:ci .; then
-              exit 0
-            fi
-            echo "docker build failed (attempt $attempt); waiting for the daemon"
-            sleep 15
-          done
-          exit 1
+          bash scripts/ensure-docker.sh
+          docker build --platform linux/amd64 -t refillmx:ci .
