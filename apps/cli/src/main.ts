@@ -134,7 +134,6 @@ async function ensureModelReady(gateway: Gateway, model: ModelInfo, agentName?: 
 
 async function runAgent(adapter: AgentAdapter, argv: string[]) {
   const { model: requested, noWait, passthrough: rawPassthrough } = splitAgentArgs(argv);
-  const passthrough = adapter.id === "codex" ? await maybeAskCodexYolo(rawPassthrough) : rawPassthrough;
   const settings = await loadSettings();
   // 1. The app must be installed before anything is configured or any credential is asked for.
   const bin = await locate(adapter);
@@ -155,6 +154,7 @@ async function runAgent(adapter: AgentAdapter, argv: string[]) {
   const account = await ensureBalance(gateway, session.account, settings);
   say(green("✓ ") + `Saldo disponible ${money(account.balance_mxn)} MXN`);
   if (!noWait) await ensureModelReady(gateway, model, adapter.name, account.balance_mxn);
+  const passthrough = adapter.id === "codex" ? await maybeAskCodexYolo(rawPassthrough) : rawPassthrough;
   // 5. Config for this app and launch.
   const version = await agentVersion(bin);
   let prepared;
