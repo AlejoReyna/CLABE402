@@ -98,7 +98,6 @@
   background: var(--ticket-paper); color: var(--ticket-ink); border: 1.5px solid currentColor; border-radius: .5rem;
   font-size: .82rem; font-weight: 700; letter-spacing: 0; text-transform: none;
 }
-.gift-checkout .gift-ticket .gift-field-note input { font-style: italic; }
 .gift-checkout .gift-ticket .gift-field input::placeholder { color: #8a7450; font-weight: 600; }
 .gift-checkout .gift-ticket #gift-certificate-note { margin: 0; color: var(--ticket-ink-soft); font-size: .66rem; }
 

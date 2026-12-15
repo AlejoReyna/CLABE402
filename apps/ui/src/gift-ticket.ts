@@ -5,6 +5,7 @@
  */
 import "@fontsource/cinzel/latin-700.css";
 import "./gift-ticket.css";
+import "./gift-dark.css";
 
 /** Kubo guiña un ojo y levanta un boleto dorado: invita a regalar. */
 export const kuboWink = `<svg class="gift-kubo gift-kubo-wink" viewBox="0 0 230 200" aria-hidden="true" focusable="false">
@@ -38,7 +39,17 @@ export const kuboCheer = `<svg class="gift-kubo gift-kubo-cheer" viewBox="0 0 23
 export const ticketIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3a2 2 0 0 0 0 4v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-3a2 2 0 0 0 0-4Z"/><path d="M14 5v2m0 4v2m0 4v2"/></svg>`;
 
 /** Talón superior del boleto: título, número y Kubo. */
-export function renderTicketStub(): string {
+export function renderTicketStub(dark = false): string {
+  if (dark) {
+    return `<div class="gift-ticket-stub gift-dark-stub">
+    <div class="gift-dark-top" aria-hidden="true">
+      <span class="gift-dark-brand"><img src="/logo.png" alt="" width="26" height="26">Clabe402</span>
+      <span>Voucher de regalo</span>
+    </div>
+    <p class="gift-dark-amount" aria-hidden="true"><span id="gift-ticket-value">$20</span><small>MXN</small></p>
+  </div>
+  <div class="gift-ticket-perforation" aria-hidden="true"></div>`;
+  }
   return `<div class="gift-ticket-stub">
     <div class="gift-ticket-title">
       <span class="gift-ticket-kicker">Kubo · Vale por <span id="gift-ticket-value">$20</span></span>
@@ -51,7 +62,17 @@ export function renderTicketStub(): string {
 }
 
 /** Talón del boleto emitido: cambia de texto y de Kubo según data-gift-status (solo CSS). */
-export function renderIssuedStub(): string {
+export function renderIssuedStub(dark = false): string {
+  if (dark) {
+    return `<div class="gift-ticket-stub gift-issued-stub gift-dark-stub">
+    <div class="gift-dark-top">
+      <span class="gift-dark-brand"><img src="/logo.png" alt="" width="26" height="26">Clabe402</span>
+      <span class="gift-ticket-name-pending">Voucher por pagar</span>
+      <span class="gift-ticket-name-paid">Voucher emitido</span>
+    </div>
+  </div>
+  <div class="gift-ticket-perforation" aria-hidden="true"></div>`;
+  }
   return `<div class="gift-ticket-stub gift-issued-stub">
     <div class="gift-ticket-title">
       <span class="gift-ticket-kicker">Kubo · Certificado de regalo</span>

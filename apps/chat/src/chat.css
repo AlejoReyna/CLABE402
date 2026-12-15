@@ -933,7 +933,7 @@ button.model-pill:hover { border-color: rgba(255, 255, 255, 0.14); background: v
 #view-gift .gift-stage-head strong { color: #ffffff; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #view-gift .gift-recipient-pill { display: inline-flex; align-items: center; gap: .32rem; min-width: 0; padding: .2rem .52rem; border-radius: 9999px; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.12); color: var(--platinum); font-size: .8rem; font-weight: 700; }
 #view-gift .gift-recipient-pill svg { width: .82rem; height: .82rem; }
-#view-gift .gift-stage-note { color: var(--text-secondary); font-size: .82rem; font-style: italic; overflow-wrap: anywhere; }
+#view-gift .gift-stage-note { color: var(--text-secondary); font-size: .82rem; overflow-wrap: anywhere; }
 #view-gift .gift-qr-wrap { display: grid; justify-items: center; text-align: center; gap: .45rem; }
 #view-gift .gift-qr-wrap img { background: #f4f4f5; padding: .4rem; border-radius: 8px; width: 176px; height: 176px; }
 #view-gift .gift-sent { display: grid; justify-items: center; text-align: center; gap: .38rem; padding: .5rem .35rem; }

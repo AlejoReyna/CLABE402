@@ -1,0 +1,82 @@
+/* «Regalar» en negro · el mismo lenguaje del voucher negro (fondo negro, tipografía clara, línea fina).
+   Solo se aplica con .gift-dark; el boleto dorado de la app web no cambia. Solo presentación. */
+
+.gift-checkout.gift-dark {
+  --ticket-ink: #ffffff;
+  --ticket-ink-soft: #8a8a8a;
+  --ticket-edge: #333333;
+  --ticket-note: #bdbdbd;
+  --ticket-to: #bdbdbd;
+}
+.gift-dark .gift-ticket {
+  background: #000; color: #fff; border: 1px solid #262626; box-shadow: none; border-radius: .9rem;
+}
+.gift-dark .gift-ticket::before, .gift-dark .gift-ticket::after { display: none; }
+.gift-dark .gift-ticket :focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+
+/* Talón: marca, tipo de voucher y monto grande */
+.gift-dark .gift-dark-stub { display: flex; flex-direction: column; align-items: stretch; gap: .35rem; padding: .85rem 1rem .6rem; }
+.gift-dark .gift-dark-top {
+  display: flex; justify-content: space-between; align-items: center; gap: .5rem;
+  font-size: .62rem; letter-spacing: .14em; text-transform: uppercase; color: #8a8a8a;
+}
+.gift-dark .gift-dark-brand { display: flex; align-items: center; gap: .45rem; color: #fff; }
+.gift-dark .gift-dark-brand img { width: auto; height: 1.4rem; }
+.gift-dark .gift-dark-amount {
+  margin: 0; font-size: 3.4rem; font-weight: 700; line-height: 1; letter-spacing: -.04em;
+  font-variant-numeric: tabular-nums; white-space: nowrap; color: #fff;
+}
+.gift-dark .gift-dark-amount small { margin-left: .5em; font-size: .24em; font-weight: 500; letter-spacing: .1em; color: #8a8a8a; }
+.gift-dark .gift-ticket-perforation { margin: 0 1rem; border-top: 1px solid #262626; }
+.gift-dark .gift-ticket-perforation::before, .gift-dark .gift-ticket-perforation::after { display: none; }
+.gift-dark .gift-ticket-body { padding: .7rem 1rem 1rem; gap: .55rem; }
+
+/* ① Monto */
+.gift-dark .gift-ticket .gift-amounts button {
+  background: #0d0d0d; border: 1px solid #333; color: #d4d4d8; font-weight: 600; box-shadow: none;
+}
+.gift-dark .gift-ticket .gift-amounts button:hover { border-color: #555; background: #151515; }
+.gift-dark .gift-ticket .gift-amounts button[aria-pressed="true"] {
+  background: #fff; border-color: #fff; color: #000; box-shadow: none;
+}
+
+/* ② Pago */
+.gift-dark .gift-ticket .gift-payment { background: #0d0d0d; border: 1px solid #262626; }
+#view-gift .gift-checkout.gift-dark .gift-ticket .gift-payment .mode-switch-btn {
+  min-width: 0; padding: .3rem .2rem; font-size: .72rem; font-weight: 600; color: #8a8a8a;
+  white-space: normal; text-align: center; line-height: 1.15; background: transparent; border: 0;
+}
+#view-gift .gift-checkout.gift-dark .gift-ticket .gift-payment .mode-switch-btn[aria-pressed="true"] { background: #fff; color: #000; border: 0; }
+
+/* ③ Para · ④ Dedicatoria */
+.gift-dark .gift-ticket .gift-field, .gift-dark .gift-ticket .gift-field-email,
+.gift-dark .gift-ticket .gift-field-recipient, .gift-dark .gift-ticket .gift-field-note { color: #8a8a8a; font-weight: 600; }
+.gift-dark .gift-ticket .gift-field input {
+  background: #0a0a0a; color: #fff; border: 1px solid #333; font-weight: 500;
+}
+.gift-dark .gift-ticket .gift-field input:focus { border-color: #fff; outline: none; }
+.gift-dark .gift-ticket .gift-field input::placeholder { color: #666; font-weight: 400; }
+.gift-dark .gift-ticket #gift-certificate-note, .gift-dark .gift-ticket #gift-voucher-hint { color: #8a8a8a; }
+.gift-dark .gift-ticket #gift-voucher-hint[data-tone="warn"] { color: #ffdc78; }
+
+/* Acción */
+.gift-dark .gift-ticket #create-gift.primary { background: #fff; color: #000; box-shadow: none; font-weight: 700; }
+.gift-dark .gift-ticket #create-gift.primary:hover { background: #e4e4e7; }
+
+/* Pago por QR / emitido */
+.gift-dark .gift-stage.gift-ticket { background: #000; border: 1px solid #262626; }
+.gift-dark .gift-stage .gift-recipient-pill { background: #0d0d0d; border: 1px solid #333; color: #fff; }
+.gift-dark .gift-stage .gift-stage-head strong { font-family: inherit; color: #fff; }
+.gift-dark .gift-stage .gift-stage-note, .gift-dark .gift-stage .gift-sent-note { color: #bdbdbd; }
+.gift-dark .gift-stage .gift-qr-wrap p, .gift-dark .gift-stage .gift-sent p { color: #8a8a8a; }
+.gift-dark .gift-stage .gift-qr-wrap img { border: 0; }
+.gift-dark .gift-stage .gift-sent-icon { background: #0d0d0d; border-color: #333; color: #a9d9a4; }
+.gift-dark .gift-stage .gift-sent strong { font-family: inherit; color: #fff; }
+.gift-dark .gift-stage .gift-stage-actions .secondary { background: #0d0d0d; border: 1px solid #333; color: #fff; }
+.gift-dark .gift-stage .gift-stage-actions .primary { background: #fff; color: #000; }
+.gift-dark .gift-dark-stub .gift-ticket-name-pending, .gift-dark .gift-dark-stub .gift-ticket-name-paid { font: inherit; color: #8a8a8a; }
+.gift-dark .gift-stage[data-gift-status="paid"] .gift-dark-stub .gift-ticket-name-paid { display: inline; color: #a9d9a4; }
+
+/* Dedicatoria a todo el ancho; sin cursivas en el formulario. */
+.gift-dark .gift-ticket .gift-field-note { grid-column: 1 / -1; }
+.gift-dark .gift-ticket .gift-field input, .gift-dark .gift-ticket .gift-field input::placeholder { font-style: normal; }

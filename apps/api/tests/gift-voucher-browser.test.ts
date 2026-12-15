@@ -76,7 +76,7 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     assert.equal(await page.getByRole("button", { name: "Con mi saldo" }).getAttribute("aria-pressed"), "false");
     assert.ok(await page.locator("#gift-recipient").isHidden());
     assert.ok(await page.locator("#gift-sender-name").isVisible());
-    assert.equal(await page.locator("#gift-sender-name").getAttribute("placeholder"), "@" + sender.handle);
+    assert.equal(await page.locator("#gift-sender-name").getAttribute("placeholder"), "Tu nombre");
     await page.getByRole("button", { name: "$50", exact: true }).click();
     const issue50 = page.getByRole("button", { name: "Emitir voucher · $50" });
     assert.ok(await issue50.isEnabled());
@@ -217,7 +217,9 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     // The other ways to gift are still there.
     await page.getByRole("button", { name: "Con CoDi QR" }).click();
     assert.ok(await page.locator("#gift-recipient").isVisible());
-    assert.ok(await page.locator("#gift-sender-name").isHidden());
+    // QR also takes the sender: it goes out as the payment's supporter name.
+    assert.ok(await page.locator("#gift-sender-name").isVisible());
+    assert.equal(await page.locator("#gift-recipient").getAttribute("placeholder"), "Ej. Ana");
     await page.getByRole("button", { name: "Generar QR de regalo · $20" }).waitFor();
     assert.deepEqual(errors, []);
   });
