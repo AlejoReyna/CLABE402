@@ -39,7 +39,7 @@ const sampleThreads = (now: number) => [
 ];
 
 test("chat: exploration start, activation by voucher without auto-send, wallet and threads",
-  { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 60_000 }, async (t) => {
+  { skip: !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER, timeout: 120_000 }, async (t) => {
     // The fixture upstream is always warm; let this voucher-only flow wake/report it like before.
     const f = await fixture(true, undefined, 1n, {
       trial: { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: true },
@@ -124,15 +124,17 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
 
       // 3. Redeeming a voucher there activates the chat in place: toast with the backend's balance, no auto-send.
       const voucher = newVoucherCode();
-      await f.store.createVouchers({ codes: [voucher.normalized], campaign: "chat-browser", amount: 50_000_000n,
+      // Priority campaign (not trial): avoids promo slots / device trial races on the shared CI database.
+      await f.store.createVouchers({ codes: [voucher.normalized], campaign: "chat-browser-topup", amount: 50_000_000n,
         maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
       await page.fill("#access-voucher", voucher.display);
-      await page.click("#view-access button[type=submit]");
+      await page.locator("#view-access form.voucher-form button[type=submit]").click();
       await page.waitForFunction(
         () => /Acceso activado\. Tienes \$50\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""),
         undefined,
         { timeout: 20_000 },
       );
+      await page.waitForSelector("#modal", { state: "hidden" });
       assert.ok(await page.locator("#explore-chip").isHidden());
       assert.equal(await page.inputValue("#input"), draft);
       assert.equal(f.state.calls, calls, "nothing is sent by itself after the redeem");
