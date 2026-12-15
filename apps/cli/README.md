@@ -1,98 +1,86 @@
-# clabe402
-
-Abre Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402 en pesos mexicanos. Sin editar JSON, TOML ni variables de entorno.
-
-```sh
-npx clabe402            # menú: elige la app con las flechas y Enter
-npx clabe402 codex      # directo a una app: codex, claude, opencode o grok
+```
+   ⣤⠤⢴⣿⣿⣿⣯
+   ⡎⠓⣺⣼⣿⣿⣿⣇      CLABE 402
+   ⢣⣾⣿⣿⣿⣿⣿⣿      Inferencia IA en MXN para tus agentes de código
+  ⣰⣿⣿⣿⣿⣿⣿⣿⠟
+ ⣰⣿⣿⣿⣿⣿⣿⡿⠁
+⠰⢿⣿⣿⣿⢿⣿⠻⣇
+⣠⣿⡿⠿⠃⠐⠚⠓⠚⠒⠂
 ```
 
-O instálalo una vez:
+Usa Codex, Claude Code, OpenCode o Grok Build con tu saldo en pesos mexicanos, desde el navegador o desde la terminal. Sin editar JSON, TOML ni variables de entorno.
 
-```sh
-npm i -g clabe402
-clabe402 claude
-```
+<table>
+  <tr>
+    <th align="center">Chat web</th>
+    <th></th>
+    <th align="center">Terminal</th>
+  </tr>
+  <tr>
+    <td valign="middle"><img src="https://cdn.jsdelivr.net/npm/clabe402@0.1.2/img/chat.jpg" alt="Chat de Clabe402 en el navegador" width="460"></td>
+    <td valign="middle" align="center"><b>ó</b></td>
+    <td valign="middle"><img src="https://cdn.jsdelivr.net/npm/clabe402@0.1.2/img/cli.png" alt="Menú de la CLI de Clabe402" width="460"></td>
+  </tr>
+  <tr>
+    <td valign="top" align="center">
+      <p>Abre <a href="https://www.clabe402.xyz/chat/">clabe402.xyz/chat</a><br>Sin instalar nada. Recarga con CoDi desde el mismo chat.</p>
+    </td>
+    <td></td>
+    <td valign="top">
+<pre>npx clabe402
+npx clabe402 codex
+npm i -g clabe402</pre>
+    </td>
+  </tr>
+</table>
 
-Necesitas Node.js 22 o más nuevo y la app que quieras abrir. Si no la tienes, `clabe402` te muestra cómo instalarla desde su sitio oficial; nunca instala programas por ti.
+Necesitas Node.js 22 o más nuevo y la app que quieras abrir. Si no la tienes, `clabe402` te muestra cómo instalarla; nunca instala programas por ti.
 
-## La primera vez
+## Primera vez
 
-`clabe402` te pregunta cómo quieres acceder:
+Al abrir una app sin sesión, la CLI abre `/vincular` en tu navegador. Comprueba que el código `XXXX-XXXX` coincida con el de la terminal y elige **Aprobar**. La terminal recibe su propia llave para tu misma cuenta y saldo.
 
-- **Vincular con mi cuenta de Clabe402:** abre `/vincular` en tu navegador con un código `XXXX-XXXX`. Revisas que coincida y eliges Aprobar. La terminal recibe su propia llave para tu misma cuenta y saldo; tu llave del navegador no sale de ahí.
-- **Canjear un voucher** o **Usar mi API key:** se escriben sin mostrarse en pantalla y nunca van como argumento.
-- **Recargar con CoDi:** crea tu acceso con un cobro CoDi que tú apruebas en tu banco.
-
-Las siguientes veces reutiliza tu sesión. `clabe402 logout` la cierra, y si vino de una vinculación revoca esa llave en el servidor.
+También puedes entrar con `clabe402 login --correo` (código de seis dígitos por correo), `--voucher` o `--llave`; el dato se pega sin mostrarse y no queda en el historial. `clabe402 logout` cierra la sesión.
 
 ## Comandos
 
 | Comando | Qué hace |
 | --- | --- |
 | `clabe402` | Menú de apps, saldo, recargas y configuración |
-| `clabe402 codex\|claude\|opencode\|grok [--modelo ID] [--sin-esperar] [-- ARGS]` | Revisa saldo y modelo, configura la app y la abre. Lo que va después de `--` llega tal cual a la app |
-| `clabe402 login [--vincular\|--voucher\|--llave]` | Inicia sesión |
-| `clabe402 logout` | Cierra la sesión en esta computadora |
-| `clabe402 saldo` | Tu saldo |
-| `clabe402 recargar [10\|20\|50] [--push TEL\|--qr]` | Cobro CoDi que apruebas tú; espera el pago |
+| `clabe402 codex\|claude\|opencode\|grok` | Revisa saldo y modelo, configura la app y la abre. Lo que va después de `--` llega tal cual a la app |
+| `clabe402 saldo` · `uso` | Tu saldo · el gasto de hoy por modelo |
+| `clabe402 recargar [10\|20\|50]` | Cobro CoDi (push al celular o QR) que apruebas tú |
 | `clabe402 modelos [--usar ID]` | Modelos del servidor y cuál usar por defecto |
-| `clabe402 gpu` | Espera a que la GPU esté lista (la puede encender si tienes saldo) |
-| `clabe402 seguir [--claude]` | Retoma tu última sesión de Codex o Claude Code de esta carpeta |
-| `clabe402 doctor` | Revisa servidor, sesión, modelos y apps. Solo lee: no enciende la GPU ni cobra |
-| `clabe402 codex-setup` | Solo escribe el perfil de Codex |
+| `clabe402 seguir [--claude]` | Retoma tu última sesión de Codex o Claude Code en esta carpeta |
+| `clabe402 doctor` | Revisa servidor, sesión, modelos y apps. Solo lee: no cobra ni enciende la GPU |
 
 Si no hay saldo, `clabe402` ofrece recargar antes de abrir la app. Nada se cobra sin que lo elijas.
 
 ## Qué toca en tu computadora
 
-| App | Archivo | Cómo se abre |
-| --- | --- | --- |
-| Codex | `$CODEX_HOME/clabe402.config.toml` (perfil aparte; tu `config.toml` no se toca) | `codex --profile clabe402` |
-| Claude Code | Nada permanente: variables solo para ese proceso y un `--settings` temporal que se borra al salir | `claude --settings … --tools …` |
-| OpenCode | Agrega solo el proveedor `clabe402` a `opencode.jsonc`/`opencode.json`, conservando comentarios y tus otros proveedores | `opencode mini --standalone --model clabe402/ID` (OpenCode 1: `opencode --model …`) |
-| Grok Build | Agrega solo `[model.clabe402]` a `$GROK_HOME/config.toml` | `grok --model clabe402` |
-
-- Antes de cambiar un archivo guarda una copia `<archivo>.clabe402-backup-AAAAMMDD-HHMMSS`. Si nada cambió, no escribe ni respalda.
-- La llave nunca se escribe en archivos de otras apps: llega a la app como `CLABE402_API_KEY` (o `ANTHROPIC_AUTH_TOKEN` para Claude Code) solo en su proceso.
-- Si un archivo no se puede leer bien (JSON o TOML roto) lo deja igual y no abre la app.
-- No modifica `.bashrc`, `.zshrc`, perfiles de PowerShell ni los permisos o aprobaciones de las apps.
-- Fuera de `clabe402`, cada app sigue con tu configuración de siempre.
-- Tu sesión de Clabe402 vive en `~/.config/clabe402/config.json` (permisos 600).
+- **Codex:** un perfil aparte, `$CODEX_HOME/clabe402.config.toml`. Tu `config.toml` no cambia.
+- **Claude Code:** nada permanente; variables solo para ese proceso y un archivo temporal que se borra al salir.
+- **OpenCode y Grok Build:** agregan solo el proveedor `clabe402` a su configuración.
+- Antes de cambiar un archivo guarda una copia `.clabe402-backup-AAAAMMDD-HHMMSS`; si está roto, lo deja igual y no abre la app.
+- La llave llega a la app solo en su proceso y nunca se escribe en sus archivos. No toca `.bashrc`, `.zshrc` ni los permisos de las apps.
+- Tu sesión vive en `~/.config/clabe402/config.json` (permisos 600).
 
 ## Variables
 
-| Variable | Para qué |
-| --- | --- |
-| `CLABE402_URL` | Otro servidor (por defecto el de producción) |
-| `CLABE402_API_KEY` | Usa esta llave sin guardarla |
-| `CLABE402_MODEL` | Modelo por defecto |
-| `CLABE402_PHONE` | Celular para cobros CoDi push |
-| `CLABE402_CONTEXT` | Ventana de contexto si el catálogo no la dice |
-| `CLABE402_CONFIG_DIR` | Carpeta de la sesión |
-| `CLABE402_CODEX_BIN`, `CLABE402_CLAUDE_BIN`, `CLABE402_OPENCODE_BIN`, `CLABE402_GROK_BIN` | Ruta de cada app si no está en tu PATH |
-| `CODEX_HOME`, `GROK_HOME`, `OPENCODE_CONFIG_DIR` | Se respetan igual que en cada app |
-| `CLABE402_NO_OPEN` | No abrir el navegador (solo muestra la dirección) |
-| `CLABE402_NO_TTY` | Comportarse como sin terminal (para scripts) |
-| `CLABE402_GPU_WAIT_MS`, `CLABE402_GPU_POLL_MS` | Cuánto esperar a la GPU y cada cuánto revisar |
-| `NO_COLOR` | Sin colores |
+`CLABE402_URL` (otro servidor) · `CLABE402_API_KEY` (usa esta llave sin guardarla) · `CLABE402_MODEL` (modelo por defecto) · `CLABE402_PHONE` (celular para CoDi push) · `CLABE402_CONFIG_DIR` · `CLABE402_NO_OPEN` (no abrir el navegador) · `NO_COLOR`.
 
-Sin terminal interactiva, `clabe402` no espera respuestas: si falta algo sale con un mensaje claro (código 2).
+Sin terminal interactiva `clabe402` no espera respuestas: si falta algo, sale con un mensaje claro.
 
-## Códigos de salida
+Códigos de salida: `0` bien · `1` error · `2` falta sesión, saldo o terminal · `3` la GPU no respondió · `4` la app no está instalada · `130` Ctrl+C. Si la app corre, devuelve el código de la app.
 
-`0` bien · `1` error · `2` falta sesión, saldo o una terminal · `3` la GPU no respondió a tiempo · `4` la app no está instalada · `130` cancelado con Ctrl+C. Si la app corre, `clabe402` devuelve el código de la app.
-
-## Desarrollo (monorepo)
+## Desarrollo
 
 ```sh
 pnpm install
 pnpm --filter clabe402 build
-pnpm --filter clabe402 test     # usa apps falsas y un servidor falso en carpetas temporales
+pnpm --filter clabe402 test
 node apps/cli/dist/main.js --help
 ```
-
-El catálogo de modelos viene de `GET /v1/models`. Cada modelo puede traer `context_length`, `max_output_tokens`, `always_on`, `default` e `interfaces` (`chat_completions`, `responses`, `messages`); la CLI no tiene modelos escritos en el código. La vinculación usa `POST /v1/device/authorize`, `/v1/device/token` y `/v1/device/cancel` (ver `docs/cli-universal.md`).
 
 ## Licencia
 
