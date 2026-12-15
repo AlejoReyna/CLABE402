@@ -124,3 +124,48 @@ test("LambdaGiftEmailAdapter sends an async Event invocation with JSON payload",
   assert.equal(decoded.recipient_email, "dev@example.com");
   assert.equal(decoded.amount_mxn, "50");
 });
+
+test("GiftCertificates accepts a human recipient_name with spaces and forwards emailDigest", async () => {
+  const sent: GiftEmailPayload[] = [];
+  let seenDigest: string | undefined;
+  let seenName: string | undefined;
+  const ledger: GiftLedger = {
+    async issueGiftFromBalance(_account, input) {
+      seenDigest = input.recipientEmailDigest;
+      seenName = input.recipientName;
+      return {
+        ok: true,
+        senderHandle: "alexis-dev",
+        balance: 30_000_000n,
+        recipientName: input.recipientName,
+        recipientInvited: true,
+      };
+    },
+  };
+  const notifier: GiftEmailNotifier = {
+    async sendGiftCertificate(payload) {
+      sent.push(payload);
+      return true;
+    },
+  };
+
+  const gifts = new GiftCertificates(ledger, notifier, "https://clabe402.xyz", (email) => "digest:" + email);
+  const outcome = await gifts.sendFromBalance("acc-1", {
+    recipient_email: "  Pedro@Example.com ",
+    recipient_name: "Pedro Pascal",
+    amount_mxn: 20,
+    note: "Para que te alivianes",
+  });
+
+  assert.equal(outcome.ok, true);
+  assert.equal(seenDigest, "digest:pedro@example.com");
+  assert.equal(seenName, "Pedro Pascal");
+  if (outcome.ok) {
+    assert.equal(outcome.value.recipient_email, "pedro@example.com");
+    assert.equal(outcome.value.recipient_name, "Pedro Pascal");
+    assert.equal(outcome.value.recipient_invited, true);
+    assert.equal(outcome.value.recipient_handle, undefined);
+  }
+  assert.equal(sent[0]?.recipient_name, "Pedro Pascal");
+  assert.equal(sent[0]?.recipient_invited, true);
+});

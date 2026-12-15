@@ -73,7 +73,9 @@ export interface GiftEmailPayload {
   gift_id: string;
   sender_handle: string;
   recipient_email: string;
+  recipient_name?: string;
   recipient_handle?: string;
+  recipient_invited?: boolean;
   amount_mxn: string;
   note?: string;
   redeem_url?: string;
@@ -99,7 +101,7 @@ export interface LoginCodeNotifier {
 }
 
 export type GiftIssueResult =
-  | { ok: true; senderHandle: string; balance: bigint; recipientHandle?: string }
+  | { ok: true; senderHandle: string; balance: bigint; recipientHandle?: string; recipientName?: string; recipientInvited?: boolean }
   | { ok: false; reason: "insufficient_balance"; balance: bigint }
   | { ok: false; reason: "handle_not_found" }
   | { ok: false; reason: "self_gift" };
@@ -121,6 +123,8 @@ export interface GiftLedger {
     giftId: string;
     amount: bigint;
     recipientEmail: string;
+    recipientEmailDigest?: string;
+    recipientName?: string;
     recipientHandle?: string;
     note?: string;
   }): Promise<GiftIssueResult>;
