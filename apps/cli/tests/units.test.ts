@@ -9,6 +9,7 @@ import { findAgent, agents } from "../src/agents/index.js";
 import { modelTable, upsertModel } from "../src/agents/grok.js";
 import { providerEntry, upsertProvider } from "../src/agents/opencode.js";
 import { splitAgentArgs } from "../src/args.js";
+import { passthroughHasYolo } from "../src/agents/codex.js";
 import { ModelError, pickModel } from "../src/catalog.js";
 import { updateFile } from "../src/fsutil.js";
 import { which } from "../src/launch.js";
