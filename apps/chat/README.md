@@ -11,6 +11,9 @@ Chat para gente no técnica y devs, en celular y escritorio. Página estática: 
 - **Cuenta:** el chat ya no crea cuentas anónimas. Se entra con un voucher (en el chat o en la portada) o con el
   pago de $0.01 de la portada; la llave queda en el navegador (`rfl.k`) y el gateway la valida en cada visita.
   «Guarda tu saldo con tu correo» llama a `POST /v1/account/email`, que hoy responde 501 (enlace mágico pendiente).
+- **Artefactos HTML:** si el asistente envía un bloque marcado como `html` (\`\`\`html … \`\`\`), el chat lo
+  muestra en vista previa dentro de un `iframe` con `sandbox` (sin `allow-same-origin`), con alternancia a código
+  fuente, descarga y abrir en pestaña nueva.
 - **Modelos:** los que publica `GET /v1/public/chat-models` (catálogo del gateway filtrado por
   `CHAT_VISIBLE_MODELS`). Con `CHAT_VISIBLE_MODELS=gemma-4-26b` solo aparece «Gemma 4 · 26B · A4B» y cada mensaje va
   a ese modelo, sin respaldo silencioso a otro.
