@@ -206,6 +206,24 @@ $("#nav-install").addEventListener("click", (event) => {
   switchView("landing", "#como-instalar");
 });
 
+/* ---------- Vista 1B: chat web o terminal ---------- */
+const chooseSection = $("#elige-como");
+$$<HTMLButtonElement>("[data-choose-copy]", chooseSection).forEach((button) => {
+  button.addEventListener("click", () => {
+    void copyText(button.dataset.chooseCopy ?? "", "Comando copiado.");
+  });
+});
+$<HTMLAnchorElement>("[data-choose-install]", chooseSection).addEventListener("click", (event) => {
+  event.preventDefault();
+  switchView("landing", "#como-instalar");
+});
+
+/** Muestra `npx clabe402` solo cuando el gateway lo habilita (CLI_NPX_ENABLED); si no, los comandos manuales. */
+function setChooseNpx(enabled: boolean) {
+  $$("[data-choose-npx]", chooseSection).forEach((el) => (el.hidden = !enabled));
+  $$("[data-choose-manual]", chooseSection).forEach((el) => (el.hidden = enabled));
+}
+
 $("#cta-copy-npx").addEventListener("click", () => {
   void copyText("npx clabe402", "Comando npx clabe402 copiado.");
 });
@@ -386,6 +404,7 @@ mountInstallSection({
   section: $("#como-instalar"),
   storedKey,
   copyText,
+  onConfig: setChooseNpx,
   onCatalog(models) {
     pesosView.updateCatalog(models);
     if (models[0]?.id) docsController.setModelId(models[0].id);
