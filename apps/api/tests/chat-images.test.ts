@@ -79,3 +79,26 @@ test("fitHistory keeps the newest messages within the character budget and start
   // The newest message always goes, even alone over the budget.
   assert.deepEqual(fitHistory(msgs, 1).map((m) => m.text[0]), ["e"]);
 });
+
+test("account sync: the newer copy of each thread wins, local images survive, and only what the account lacks uploads", async () => {
+  const { mergeThreads, toStored } = await import("../../chat/src/threads.js");
+  const msg = (id: string, text: string, images?: string[]) => ({ id, role: "user" as const, text, at: 1, ...(images ? { images } : {}) });
+  const local = [
+    { id: "a", title: "A local", updatedAt: 10, messages: [msg("a1", "hola", ["data:image/png;base64,AA"])] },
+    { id: "b", title: "B local", updatedAt: 50, messages: [msg("b1", "nuevo")] },
+    { id: "c", title: "Solo aquí", updatedAt: 5, messages: [msg("c1", "c")] },
+  ];
+  const remote = [
+    { id: "a", title: "A remoto", updatedAt: 20, messages: [msg("a1", "hola"), msg("a2", "otra")] },
+    { id: "b", title: "B remoto", updatedAt: 40, messages: [msg("b1", "viejo")] },
+    { id: "d", title: "Solo en la cuenta", updatedAt: 30, messages: [msg("d1", "d")] },
+  ];
+  const { threads, upload } = mergeThreads(local, remote);
+  assert.deepEqual(threads.map((t) => t.title), ["B local", "Solo en la cuenta", "A remoto", "Solo aquí"]);
+  assert.deepEqual(threads.find((t) => t.id === "a")!.messages[0]!.images, ["data:image/png;base64,AA"]);
+  assert.deepEqual(upload.map((t) => t.id), ["b", "c"]);
+  // The saved copy drops image data and keeps only how many there were.
+  const stored = toStored(local[0]!);
+  assert.equal("images" in stored.messages[0]!, false);
+  assert.equal(stored.messages[0]!.imageCount, 1);
+});
