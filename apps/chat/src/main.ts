@@ -18,13 +18,16 @@ import { renderReply, renderSources } from "./render";
 import { LiveActivity, renderActivity, splitThinking } from "./activity";
 import type { Activity } from "./activity";
 import {
-  cleanGeneratedTitle, clearThreads, estimateContextTokens, fallbackTitle, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when,
+  cleanGeneratedTitle, clearThreads, estimateContextTokens, fallbackTitle, fitHistory, loadThreads, saveThreads, titleFrom, trimOldImages, uid, when,
 } from "./threads";
 import type { Message, Thread } from "./threads";
 
+const HISTORY_TURNS = 20;
 const SYSTEM_PROMPT = "Eres un asistente útil y amable. Respondes en español de México, salvo que te escriban en otro " +
-  "idioma. Eres claro y breve; usas listas cortas y bloques de código solo cuando ayudan. Si no sabes algo, lo dices.";
-const HISTORY_TURNS = 12;
+  "idioma. Eres claro y breve; usas listas cortas y bloques de código solo cuando ayudan. Si no sabes algo, lo dices. " +
+  `Esto es un hilo del chat de Clabe402: con cada mensaje recibes los anteriores de este mismo hilo (hasta los últimos ${HISTORY_TURNS}) ` +
+  "y son tu memoria de la conversación. Si te preguntan qué se dijo antes en el hilo, responde a partir de ellos. " +
+  "No ves otros hilos del usuario ni lo que pasó fuera de este.";
 const PRO_STORE = "rfl.chat.pro";
 const DEPTH_STORE = "rfl.chat.depth";
 const WEB_STORE = "rfl.chat.web";
@@ -762,7 +765,7 @@ async function respond() {
     head.querySelector(".stream-model")!.textContent = model.id;
     // Images ride on every user turn in the window; if that body would pass the server's size
     // limit, trimOldImages replaces the oldest ones with a placeholder (never the current turn's).
-    const rawHistory: ChatMessage[] = thread.messages.slice(-HISTORY_TURNS).map((m) => {
+    const rawHistory: ChatMessage[] = fitHistory(thread.messages.slice(-HISTORY_TURNS)).map((m) => {
       if (m.role === "user" && m.images?.length) {
         const parts: ContentPart[] = [
           ...(m.text ? [{ type: "text" as const, text: m.text }] : []),

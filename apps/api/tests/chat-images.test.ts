@@ -61,3 +61,21 @@ test("T10 una sola imagen vieja enorme: la reemplaza y conserva su texto", () =>
   assert.equal(trimmed, 1);
   assert.equal(messages[0]!.content, "mira esto\n" + IMAGE_TRIM_PLACEHOLDER);
 });
+
+test("fitHistory keeps the newest messages within the character budget and starts on a user turn", async () => {
+  const { fitHistory } = await import("../../chat/src/threads.js");
+  const msgs = [
+    { role: "user", text: "a".repeat(10) },
+    { role: "assistant", text: "b".repeat(50) },
+    { role: "user", text: "c".repeat(10) },
+    { role: "assistant", text: "d".repeat(30) },
+    { role: "user", text: "e".repeat(10) },
+  ];
+  assert.deepEqual(fitHistory(msgs, 1000).map((m) => m.text[0]), ["a", "b", "c", "d", "e"]);
+  // 10 + 30 + 10 = 50 fits; adding the 50-char reply would pass 60, so the window starts at "c".
+  assert.deepEqual(fitHistory(msgs, 60).map((m) => m.text[0]), ["c", "d", "e"]);
+  // Budget fits "d" + "e" only: a reply must not lead, so it is dropped too.
+  assert.deepEqual(fitHistory(msgs, 45).map((m) => m.text[0]), ["e"]);
+  // The newest message always goes, even alone over the budget.
+  assert.deepEqual(fitHistory(msgs, 1).map((m) => m.text[0]), ["e"]);
+});
