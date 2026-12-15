@@ -1,8 +1,8 @@
 import { parseActivity } from "./activity-data.js";
 import type { Activity } from "./activity-data.js";
 
-/* Conversation history lives only in this browser (localStorage). Nothing here is sent anywhere except the
- * recent turns of the open thread, which go to the model with each new message. */
+/* Conversation history lives in this browser (localStorage). The recent turns of the open thread go to the model
+ * with each new message (bounded by HISTORY_TURNS and fitHistory). */
 export type Message = {
   id: string; role: "user" | "assistant"; text: string; model?: string; at: number;
   /** Assistant only: the user prompt that produced this reply, plus real usage for the receipt / API view. */
@@ -118,6 +118,27 @@ export function trimOldImages<T extends HistoryMessage>(input: readonly T[]): { 
     trimmed++;
   }
   return { messages, trimmed };
+}
+
+/* ─── History budget ──────────────────────────────────────────────────────────
+ * Every turn resends the recent history, and it is billed as input tokens each time. Long replies (code, documents)
+ * could make 20 messages cost and weigh far more than the question: keep the newest messages whose text fits in
+ * HISTORY_CHAR_BUDGET (~8k tokens at 4 chars/token, which also leaves room in Nano's 16k context). The newest
+ * message always goes, even alone over the budget. Images are bounded separately by trimOldImages. */
+export const HISTORY_CHAR_BUDGET = 32_000;
+
+export function fitHistory<T extends { text: string }>(messages: readonly T[], budget = HISTORY_CHAR_BUDGET): T[] {
+  const kept: T[] = [];
+  let used = 0;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const size = messages[i]!.text.length;
+    if (kept.length && used + size > budget) break;
+    kept.unshift(messages[i]!);
+    used += size;
+  }
+  // A reply must not lead the window: start on a user turn when there is one, as chat templates expect.
+  while (kept.length > 1 && (kept[0] as { role?: string }).role === "assistant") kept.shift();
+  return kept;
 }
 
 /** Context-meter estimate (T11): real prompt tokens of the last reply + the new message
