@@ -152,6 +152,13 @@ jobs:
           PRIORITY_RATE_PER_MINUTE: ${{ vars.PRIORITY_RATE_PER_MINUTE }}
           PUBLIC_GPU_MAX_INFLIGHT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT }}
           PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT }}
+          # Tope de personas activas en la GPU (vacío = 5; 0 = apagado), con lugares para jueces y para el dueño.
+          GPU_ACTIVE_USERS_MAX: ${{ vars.GPU_ACTIVE_USERS_MAX }}
+          GPU_ACTIVE_USERS_JUDGE_SEATS: ${{ vars.GPU_ACTIVE_USERS_JUDGE_SEATS }}
+          GPU_ACTIVE_USERS_OWNER_SEATS: ${{ vars.GPU_ACTIVE_USERS_OWNER_SEATS }}
+          GPU_ACTIVE_USERS_IDLE_SECONDS: ${{ vars.GPU_ACTIVE_USERS_IDLE_SECONDS }}
+          GPU_OWNER_ACCOUNT_IDS: ${{ vars.GPU_OWNER_ACCOUNT_IDS }}
+          GPU_ACTIVE_USERS_MODELS: ${{ vars.GPU_ACTIVE_USERS_MODELS }}
           # Acceso anticipado (portada /): sin variable se usan los valores por defecto del gateway (config.ts).
           VOUCHER_ACCESS_HOURS: ${{ vars.VOUCHER_ACCESS_HOURS }}
           PROMO_BUDGET_MXN_DAY: ${{ vars.PROMO_BUDGET_MXN_DAY }}
