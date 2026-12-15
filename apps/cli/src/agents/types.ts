@@ -2,7 +2,7 @@ import type { AgentInterface, ModelInfo } from "../catalog.js";
 import type { FileChange } from "../fsutil.js";
 import type { Launch } from "../launch.js";
 
-export type AgentId = "codex" | "claude" | "opencode" | "grok";
+export type AgentId = "codex" | "claude" | "opencode" | "grok" | "antigravity";
 
 export type AgentContext = {
   /** Gateway origin, without /v1. */
@@ -42,4 +42,9 @@ export interface AgentAdapter {
   /** Config files this adapter may touch, for `clabe402 doctor`. */
   configFiles(env: NodeJS.ProcessEnv): string[];
   prepare(context: AgentContext, binPath: string): Promise<Prepared>;
+  /**
+   * Set when the app cannot talk to the gateway yet. The CLI shows these lines instead of configuring or
+   * starting it: no session, no balance check, no GPU and no file is touched.
+   */
+  unsupported?: string[];
 }

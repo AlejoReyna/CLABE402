@@ -303,10 +303,13 @@ ${table(
     ["<code>modelos</code>", badge("Solo lectura", "ok"), "Lista <code>GET /v1/models</code>. Con <code>--usar ID</code> o <code>--usar-predeterminado</code> solo actualiza tu configuración local."],
     ["<code>logout</code>", badge("Sin GPU ni cobro", "ok"), "Borra las credenciales locales en <code>config.json</code>. <strong>Solo revoca en el servidor</strong> la llave si fue emitida por vinculación de terminal (<code>device</code>); no revoca llaves de voucher, llave manual ni <code>CLABE402_API_KEY</code>."],
     ["<code>codex</code>, <code>claude</code>, <code>opencode</code>, <code>grok</code>", badge("Puede despertar GPU", "warn"), "Verifica saldo (si es $0 ofrece recargar en modo interactivo), puede llamar <code>POST /v1/warmup</code> si el modelo no es <code>always_on</code> (usa <code>--sin-esperar</code> para omitir la espera) y abre tu app."],
-    ["<code>seguir</code> / <code>seguir --claude</code>", badge("Puede despertar GPU", "warn"), "Retoma el último hilo local de Codex o Claude Code en la carpeta actual (con <code>fork</code>/<code>resume</code> o resumen si el contexto ya supera el 80%)."],
+    ["<code>seguir</code> / <code>seguir --claude</code>", badge("Puede despertar GPU", "warn"), "Retoma el último hilo local de Codex o Claude Code en la carpeta actual (con <code>fork</code>/<code>resume</code> o resumen si el contexto ya supera el 80%). Con <code>--modelo ID</code> eliges el modelo; uno siempre encendido no despierta la GPU. En el menú es la fila <em>Retomar tarea</em>."],
+    ["<code>antigravity</code>", badge("Sin GPU ni cobro", "ok"), "Explica por qué Antigravity todavía no se conecta: su CLI (<code>agy</code>) solo habla la API de Gemini. No cambia ningún archivo."],
     ["<code>recargar</code>", badge("Crea cobro CoDi real", "no"), "Crea un cobro en <code>POST /v1/charges/codi</code> (por defecto $20 MXN) y espera confirmación SSE. Con <code>--esperar-gpu</code> o <code>--seguir</code> también despierta GPU."],
   ]
 )}
+
+<p>En el menú de <code>npx clabe402</code> la tecla <kbd>m</kbd> cambia el modelo (lo mismo que <code>modelos --usar</code>), <kbd>?</kbd> muestra todos los comandos y la última línea enseña el comando equivalente de la fila marcada.</p>
 
 ${heading("cli", "matriz-apps", "4. Qué archivo modifica cada app y cómo volver a tu proveedor habitual")}
 ${table(
@@ -480,6 +483,7 @@ ${table(
     ["<strong>Claude Code</strong>", "Messages (<code>/v1/messages</code>)", badge("CLI + prueba local", "ok"), "<code>npx clabe402 claude</code> o variables de proceso con <code>ANTHROPIC_BASE_URL</code> sin <code>/v1</code>."],
     ["<strong>OpenCode</strong>", "Chat Completions", badge("CLI + pruebas gateway", "ok"), "<code>npx clabe402 opencode</code> o bloque <code>providers.clabe402</code> en <code>opencode.json</code> (v2)."],
     ["<strong>Grok Build</strong>", "Chat Completions", badge("CLI + pruebas gateway", "ok"), "<code>npx clabe402 grok</code> o sección <code>[model.clabe402]</code> en <code>~/.grok/config.toml</code>."],
+    ["<strong>Antigravity</strong>", "API de Gemini", badge("Todavía no compatible", "no"), "Su CLI (<code>agy</code>) solo acepta tu cuenta de Google o <code>\"modelProvider\": \"gemini\"</code> con <code>GOOGLE_GEMINI_BASE_URL</code>; no tiene proveedor compatible con OpenAI y el gateway no sirve la API de Gemini. <code>npx clabe402 antigravity</code> lo explica sin tocar nada."],
     ["<strong>Kimi Code</strong>", "Chat Completions", badge("Manual · probado local", "ok"), "Proveedor <code>openai</code> en <code>~/.kimi-code/config.toml</code> (verificado con v2.9 contra gateway local)."],
     ["<strong>Continue</strong>", "Chat Completions", badge("CLI local · IDE sin verificar", "warn"), "<code>~/.continue/config.yaml</code> + <code>~/.continue/.env</code> (probado en CLI <code>cn</code> 1.5; extensión IDE solo documentada)."],
     ["<strong>Cursor, Cline y Zed</strong>", "Chat Completions", badge("Manual OpenAI compatible", "default"), "No cuentan con prueba end-to-end automatizada en esta revisión. Usa URL base <code>https://www.clabe402.xyz/v1</code>, tu llave y <code>max_tokens</code> menor o igual a <code>max_output_tokens</code>."],

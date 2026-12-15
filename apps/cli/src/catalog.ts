@@ -1,6 +1,7 @@
 import type { CatalogModel } from "./api.js";
 
-export type AgentInterface = "responses" | "messages" | "chat_completions";
+/** "gemini" is the Gemini API (generateContent); the gateway does not serve it yet. */
+export type AgentInterface = "responses" | "messages" | "chat_completions" | "gemini";
 
 /** What an adapter needs to know about the model it starts with. Comes from GET /v1/models, never hardcoded. */
 export type ModelInfo = {
