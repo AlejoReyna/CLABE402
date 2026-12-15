@@ -1,5 +1,7 @@
 # CI en runner self-hosted macOS (`clabe402`)
 
+> **Por defecto el CI corre en `ubuntu-latest`.** Para usar la Mac, crea la variable de repositorio `CI_RUNNER` con `["self-hosted","macOS","clabe402"]`; bórrala para volver a GitHub. No uses el runner propio mientras el repositorio sea público.
+
 Los workflows `ci.yml` y `deploy-api.yml` usan un runner propio en macOS con etiquetas **`self-hosted`**, **`macOS`** y **`clabe402`**. Registra el runner **antes de fusionar** el PR que activa esos workflows; si no hay runner en línea, los jobs quedan en cola.
 
 `release-desktop.yml` sigue en runners hospedados por GitHub (matriz multiplataforma).
