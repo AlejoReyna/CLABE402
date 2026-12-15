@@ -131,6 +131,37 @@ test("F5 prefetch sin texto útil tras limpiar: no busca ni cobra", async () => 
   assert.equal(settled[0]!.web, undefined);
 });
 
+test("T7 loop: prefetch con herramientas web declaradas, sin clabe402_web", async () => {
+  const searches: string[] = [];
+  const { gateway, seen, settled } = harness([finalReply], searches);
+  const response = await gateway.run("acct", withMode("loop"), {
+    model: base.public.id,
+    messages: [{ role: "user", content: "¿Cómo están los Tigres UANL en 2026?" }],
+    tools: serverToolDefinitions,
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(searches, ["¿Cómo están los Tigres UANL en 2026?"]);
+  assert.equal(seen.length, 1, "prefetch antepone resultados en la primera ronda");
+  const upstream = seen[0]!;
+  assert.ok(!JSON.stringify(upstream).includes("clabe402_web"));
+  const prefetch = upstream.messages.find((m) => String(m.content).includes("Resultados de búsqueda web"));
+  assert.ok(prefetch);
+  assert.equal(settled[0]!.web?.webToolCalls, 1);
+});
+
+test("T7 loop sin herramientas web: no prefetch implícito", async () => {
+  const searches: string[] = [];
+  const { gateway, seen, settled } = harness([finalReply], searches);
+  const response = await gateway.run("acct", withMode("loop"), {
+    model: base.public.id,
+    messages: [{ role: "user", content: "¿clima en CDMX hoy?" }],
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(searches, []);
+  assert.ok(seen[0]!.messages.every((m) => !String(m.content).includes("Resultados de búsqueda")));
+  assert.equal(settled[0]!.web, undefined);
+});
+
 test("T7 prefetch sin toggle: no busca y responde directo", async () => {
   const searches: string[] = [];
   const { gateway, seen, settled } = harness([finalReply], searches);
