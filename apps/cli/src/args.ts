@@ -1,5 +1,5 @@
 /** Command-line parsing, kept apart from main.ts so tests can import it without running the CLI. */
-const valueFlags = new Set(["url", "voucher", "phone", "push", "modelo", "model", "ventana", "mensaje", "usar"]);
+const valueFlags = new Set(["url", "voucher", "correo", "email", "phone", "push", "modelo", "model", "ventana", "mensaje", "usar"]);
 
 export function parseArgs(argv: string[]) {
   const flags = new Map<string, string | true>();

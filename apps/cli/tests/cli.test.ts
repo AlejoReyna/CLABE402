@@ -347,3 +347,33 @@ test("an unknown model is refused with the catalog's list", async (t) => {
   assert.equal(run.code, 1);
   assert.match(run.out, /no está en el catálogo\. Disponibles: modelo-a, modelo-b/);
 });
+
+test("clabe402 login --correo requests a 6-digit code, retries invalid code, and saves email session", async (t) => {
+  const { gateway, box } = await setup();
+  t.after(gateway.close);
+  const run = cli(["login", "--correo", "juez@hackaton.mx"], box.env, "000000\n123456\n");
+  const res = await run.done;
+  assert.equal(res.code, 0, res.out);
+  assert.match(res.out, /j\*\*\*@hackaton\.mx/);
+  assert.match(res.out, /Cuenta creada: @juez/);
+  const saved = JSON.parse(await readFile(join(box.env.CLABE402_CONFIG_DIR!, "config.json"), "utf8")) as {
+    api_key?: string; credential_source?: string;
+  };
+  assert.equal(saved.credential_source, "email");
+  assert.match(saved.api_key ?? "", /^sk-refill-e{43}$/);
+});
+
+test("clabe402 uso, /uso slash alias, and statusline work cleanly", async (t) => {
+  const { gateway, box } = await setup();
+  t.after(gateway.close);
+  await saveConfig(box.env, { url: gateway.url, api_key: KEY });
+
+  const uso = await cli(["/uso"], box.env).done;
+  assert.equal(uso.code, 0, uso.out);
+  assert.match(uso.out, /CLABE402 \| usuario=@ana \| saldo=20\.00 MXN \| gasto_hoy=0\.1250 MXN \| pedidos_hoy=3/);
+  assert.match(uso.out, /modelo=gemma-4-26b \| pedidos=3/);
+
+  const sl = await cli(["statusline"], { ...box.env, ANTHROPIC_MODEL: "gemma-4-26b" }).done;
+  assert.equal(sl.code, 0, sl.out);
+  assert.equal(sl.out.trim(), "Clabe402 · $20.00 MXN · gemma-4-26b");
+});
