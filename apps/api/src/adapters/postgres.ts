@@ -790,6 +790,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       if (BigInt(charge.amount_micros) !== payment.amount) return "mismatch";
       if (payment.method === "push" && charge.concept !== payment.concept && payment.concept !== undefined) return "mismatch";
       if (charge.kind === "FUND_MY_TOKENS" && charge.status === "PAID") return "duplicate";
+      // A promo top-up credits its full amount once: a second CoDi payment for the same charge would otherwise hit the
+      // bonus entry's idempotency key and fail the webhook on every retry.
+      if (charge.credit_micros && charge.status === "PAID") return "duplicate";
       if (charge.kind === "VOUCHER_FUND") {
         // Pays for a batch of vouchers: nothing is credited to the payer. The vouchers become redeemable
         // because their charge is PAID. The row lock above makes a replayed webhook a no-op.

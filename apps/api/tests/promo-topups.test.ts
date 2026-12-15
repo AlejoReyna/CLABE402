@@ -200,7 +200,7 @@ test("judges pay $0.01 for $10, $20, and $50 and have no daily top-up limit", as
 
   // Judge tops up $50 twice ($100 > $50/day), paying $0.01 each time!
   for (let i = 0; i < 2; i++) {
-    const res = await fetch(env.url + "/v1/charges/codi", {
+    const res: Response = await fetch(env.url + "/v1/charges/codi", {
       method: "POST", headers: bearer(redeemed.api_key), body: JSON.stringify({ method: "qr", amount_mxn: 50 }),
     });
     assert.equal(res.status, 201);
@@ -252,4 +252,20 @@ test("non-judge voucher accounts follow regular promo pricing ($0.01/$0.02/$0.05
     method: "POST", headers: bearer(redeemed.api_key), body: JSON.stringify({ method: "qr", amount_mxn: 10 }),
   });
   assert.equal(next.status, 429);
+});
+
+test("a second CoDi payment for a paid promo top-up credits nothing more and does not fail the webhook", { skip: !process.env.TEST_DATABASE_URL }, async () => {
+  const person = await env!.session();
+  const response: Response = await fetch(env!.url + "/v1/charges/codi", {
+    method: "POST", headers: { ...person.headers, "Content-Type": "application/json" },
+    body: JSON.stringify({ method: "qr", amount_mxn: 10 }),
+  });
+  assert.equal(response.status, 201);
+  const charge = await response.json() as { id: string; amount_mxn: string; credit_mxn: string; method: "qr" };
+  assert.equal((await pay(charge)).status, 200);
+  // makeCharge draws a new transaction id: CoDi reporting another payment for the same charge.
+  assert.equal((await pay(charge)).status, 200);
+  const { rows: [row] } = await env!.store.pool.query<{ balance: string }>(
+    "SELECT balance_micros::text AS balance FROM accounts WHERE id = $1", [person.id]);
+  assert.equal(row!.balance, "10000000");
 });
