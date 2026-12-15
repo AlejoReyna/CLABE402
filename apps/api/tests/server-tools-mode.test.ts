@@ -131,7 +131,7 @@ test("F5 prefetch sin texto útil tras limpiar: no busca ni cobra", async () => 
   assert.equal(settled[0]!.web, undefined);
 });
 
-test("T7 loop: prefetch con herramientas web declaradas, sin clabe402_web", async () => {
+test("T7 loop: sin prefetch implícito si el modelo responde sin señalar vacío", async () => {
   const searches: string[] = [];
   const { gateway, seen, settled } = harness([finalReply], searches);
   const response = await gateway.run("acct", withMode("loop"), {
@@ -140,12 +140,59 @@ test("T7 loop: prefetch con herramientas web declaradas, sin clabe402_web", asyn
     tools: serverToolDefinitions,
   });
   assert.equal(response.status, 200);
+  assert.deepEqual(searches, []);
+  assert.equal(seen.length, 1, "una sola llamada sin búsqueda anticipada");
+  assert.ok(seen[0]!.messages.every((m) => !String(m.content).includes("Resultados de búsqueda")));
+  assert.equal(settled[0]!.web, undefined);
+});
+
+test("T7 loop: búsqueda implícita cuando el razonamiento señala vacío y no hubo web_search", async () => {
+  const gapReply = {
+    choices: [{
+      index: 0, finish_reason: "stop",
+      message: {
+        role: "assistant",
+        content: "No tengo datos actualizados del torneo.",
+        reasoning_content: "La temporada 2026 es posterior a mi entrenamiento; no dispongo de resultados.",
+      },
+    }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  };
+  const searches: string[] = [];
+  const { gateway, seen, settled } = harness([gapReply, finalReply], searches);
+  const response = await gateway.run("acct", withMode("loop"), {
+    model: base.public.id,
+    messages: [{ role: "user", content: "¿Cómo están los Tigres UANL en 2026?" }],
+    tools: serverToolDefinitions,
+  });
+  assert.equal(response.status, 200);
   assert.deepEqual(searches, ["¿Cómo están los Tigres UANL en 2026?"]);
-  assert.equal(seen.length, 1, "prefetch antepone resultados en la primera ronda");
-  const upstream = seen[0]!;
-  assert.ok(!JSON.stringify(upstream).includes("clabe402_web"));
-  const prefetch = upstream.messages.find((m) => String(m.content).includes("Resultados de búsqueda web"));
-  assert.ok(prefetch);
+  assert.equal(seen.length, 2, "segunda ronda tras inyectar resultados");
+  assert.match(String(seen[1]!.messages[0]!.content), /Resultados de búsqueda web/);
+  assert.equal(settled[0]!.web?.webToolCalls, 1);
+});
+
+test("T7 loop: sin búsqueda implícita si el modelo ya llamó web_search", async () => {
+  const toolReply = {
+    choices: [{
+      index: 0, finish_reason: "tool_calls",
+      message: {
+        role: "assistant", content: null,
+        tool_calls: [{ id: "c1", type: "function", function: { name: "web_search", arguments: JSON.stringify({ query: "Tigres UANL 2026" }) } }],
+      },
+    }],
+    usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+  };
+  const searches: string[] = [];
+  const { gateway, seen, settled } = harness([toolReply, finalReply], searches);
+  await gateway.run("acct", withMode("loop"), {
+    model: base.public.id,
+    messages: [{ role: "user", content: "¿Cómo están los Tigres UANL en 2026?" }],
+    tools: serverToolDefinitions,
+  });
+  assert.deepEqual(searches, ["Tigres UANL 2026"]);
+  assert.equal(seen.length, 2);
+  assert.ok(!String(seen[0]!.messages[0]!.content).includes("Resultados de búsqueda web obtenidos por el gateway"));
   assert.equal(settled[0]!.web?.webToolCalls, 1);
 });
 
