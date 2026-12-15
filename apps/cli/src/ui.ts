@@ -140,14 +140,32 @@ export function renderHeaderMinimal(opts: {
   balanceMxn?: string;
   modelName?: string;
   gpuLabel?: string;
+  /** Key that opens the model picker, shown next to the model ("m para cambiar"). */
+  modelKey?: string;
+  /** One line under the status, e.g. what the last action did. */
+  notice?: string;
+  /** Short terminals: no emblem, just the title, status and model lines. */
+  compact?: boolean;
   cwd?: string;
   width?: number;
 }): string[] {
   const w = opts.width ?? termCols();
   const statusBody = opts.handle
     ? `${mist("@" + opts.handle)}  ${slate("·")}  ${mist("Saldo")} ${bold(emerald(money(opts.balanceMxn ?? "0") + " MXN"))}`
-      + (opts.modelName ? `  ${slate("·")}  ${silver(opts.modelName)}${opts.gpuLabel ? " " + slate(`(${opts.gpuLabel})`) : ""}` : "")
     : `${slate("○")} ${mist("Sin sesión activa")}  ${slate("·")}  ${amber("Inicia sesión en tu navegador")}`;
+  const modelLine = opts.modelName
+    ? `${mist("Modelo")} ${bold(silver(opts.modelName))}${opts.gpuLabel ? " " + slate(`(${opts.gpuLabel})`) : ""}`
+      + (opts.modelKey ? `  ${slate("·")}  ${amber(opts.modelKey)} ${mist("para cambiar")}` : "")
+    : "";
+
+  if (opts.compact) {
+    return [
+      `  ${amber("◈")} ${bold(silver("CLABE 402"))}  ${slate("v" + opts.version)}  ${slate("·")}  ${statusBody}`,
+      ...(modelLine ? [`  ${modelLine}`] : []),
+      ...(opts.notice ? [`  ${opts.notice}`] : []),
+      rule(w),
+    ];
+  }
 
   const rightLines: string[] = [
     "",
@@ -155,8 +173,8 @@ export function renderHeaderMinimal(opts: {
     mist("Inferencia IA en MXN para tus agentes de código"),
     "",
     statusBody,
+    modelLine,
     opts.cwd ? slate(truncVis(opts.cwd, Math.max(20, w - 20))) : "",
-    "",
   ];
 
   const headerRows = EAGLE_LOGO.map((art, i) => {
@@ -164,7 +182,7 @@ export function renderHeaderMinimal(opts: {
     return right ? `  ${silver(art)}  ${right}` : `  ${silver(art)}`;
   });
 
-  return [...headerRows, "", rule(w)];
+  return [...headerRows, ...(opts.notice ? ["", `  ${opts.notice}`] : []), "", rule(w)];
 }
 
 /** Rounded Unicode box (`╭─ title ──╮` ... `╰──╯`), 72 cols total (70 inner). */
@@ -301,6 +319,7 @@ export function menuKey(key: string, index: number, count: number): number | "en
   if (key === "\x1b[A" || key === "k") return (index - 1 + count) % count;
   if (key === "\x1b[B" || key === "j") return (index + 1) % count;
   if (/^[1-9]$/.test(key) && Number(key) <= count) return Number(key) - 1;
+  if (key === "0" && count >= 10) return 9;
   return index;
 }
 
@@ -313,7 +332,15 @@ export type Choice<T extends string> = {
   gapBefore?: boolean;
 };
 
-export type SelectOptions = {
+export type SelectOptions<T extends string = string, K extends string = never> = {
+  /** Row highlighted when the menu opens. */
+  initial?: number;
+  /** Shared with the caller: where the highlight starts and where it was left (to reopen the menu there). */
+  cursor?: { index: number };
+  /** Extra keys (e.g. "m", "?") that close the menu and return their value instead of a row's. */
+  keys?: Record<string, K>;
+  /** The command that does what the highlighted row does, shown above the footer. */
+  command?: (value: T) => string | undefined;
   /** Number each row (1..N) and align labels to this column width. */
   labelWidth?: number;
   numbered?: boolean;
@@ -324,19 +351,21 @@ export type SelectOptions = {
   /** Render in full-screen alternate buffer (`\x1b[?1049h`) with bottom-pinned footer and resize support. */
   fullScreen?: boolean;
   /** Optional header lines (or dynamic builder receiving current width). */
-  headerLines?: string[] | ((width: number) => string[]);
+  headerLines?: string[] | ((width: number, height: number) => string[]);
 };
 
 /**
  * Arrow keys (or j/k or 1-9) + Enter. Ctrl+C or Esc cancels.
  * In `fullScreen` mode, uses the alternate screen buffer and restores the native terminal cleanly on exit.
  */
-export async function select<T extends string>(title: string, choices: Choice<T>[], opts: SelectOptions = {}): Promise<T> {
+export async function select<T extends string, K extends string = never>(
+  title: string, choices: Choice<T>[], opts: SelectOptions<T, K> = {},
+): Promise<T | K> {
   if (!interactive()) {
     fail(`${title.replace(/[¿?]/g, "")}: hace falta una terminal interactiva. ${nonInteractiveHint}`, 2);
   }
   const input = process.stdin;
-  let index = 0;
+  let index = Math.min(Math.max(0, opts.cursor?.index ?? opts.initial ?? 0), choices.length - 1);
   const labelWidth = opts.labelWidth ?? Math.max(...choices.map((c) => visLen(c.label))) + 2;
   const numbered = opts.numbered ?? true;
   const full = Boolean(opts.fullScreen);
@@ -362,11 +391,14 @@ export async function select<T extends string>(title: string, choices: Choice<T>
   };
 
   const buildFooter = (w: number) => {
-    if (!opts.footer) return [];
+    const command = opts.command?.(choices[index]!.value);
+    const commandLine = opts.command ? [command ? `  ${slate("$")} ${silver(truncVis(command, w - 2))}` : ""] : [];
+    if (!opts.footer) return commandLine.length ? [rule(w), ...commandLine] : [];
     const left = slate(opts.footer);
-    const right = opts.footerRight ? slate(opts.footerRight) : "";
+    // The brand on the right goes first when the line does not fit.
+    const right = opts.footerRight && visLen(left) + visLen(opts.footerRight) + 2 <= w ? slate(opts.footerRight) : "";
     const gap = right ? Math.max(2, w - visLen(left) - visLen(right)) : 0;
-    return [rule(w), right ? `  ${left}${" ".repeat(gap)}${right}` : `  ${left}`];
+    return [...commandLine, rule(w), right ? `  ${left}${" ".repeat(gap)}${right}` : `  ${left}`];
   };
 
   let drawn = 0;
@@ -375,7 +407,7 @@ export async function select<T extends string>(title: string, choices: Choice<T>
   const drawFull = () => {
     const w = termCols();
     const h = termRows();
-    const hdr = typeof opts.headerLines === "function" ? opts.headerLines(w) : (opts.headerLines ?? []);
+    const hdr = typeof opts.headerLines === "function" ? opts.headerLines(w, h) : (opts.headerLines ?? []);
     const top: string[] = ["", ...hdr];
     if (title) top.push(`  ${bold(silver(title))}`, "");
     const body = buildRows(w);
@@ -402,21 +434,26 @@ export async function select<T extends string>(title: string, choices: Choice<T>
   input.resume();
   let onSigint = () => {};
   try {
-    const picked = await new Promise<T>((resolve, reject) => {
+    const picked = await new Promise<T | K>((resolve, reject) => {
       let settled = false;
-      const finish = (action: "cancel" | "enter") => {
+      const finish = (action: "cancel" | "enter" | { key: K }) => {
         if (settled) return;
         settled = true;
         input.off("data", onData);
         process.off("SIGINT", onSigint);
         if (action === "cancel") reject(new Exit("Cancelado.", 130));
-        else resolve(choices[index]!.value);
+        else if (action === "enter") resolve(choices[index]!.value);
+        else resolve(action.key);
       };
       const onData = (data: Buffer) => {
-        const action = menuKey(data.toString("utf8"), index, choices.length);
+        const text = data.toString("utf8");
+        const extra = opts.keys && Object.hasOwn(opts.keys, text) ? opts.keys[text] : undefined;
+        if (extra !== undefined) return finish({ key: extra });
+        const action = menuKey(text, index, choices.length);
         if (action === "cancel" || action === "enter") finish(action);
         else if (action !== index) {
           index = action;
+          if (opts.cursor) opts.cursor.index = index;
           if (full) drawFull(); else drawInline();
         }
       };
@@ -427,7 +464,7 @@ export async function select<T extends string>(title: string, choices: Choice<T>
         process.stdout.write("\x1b[?1049h\x1b[?25l");
         drawFull();
       } else {
-        const hdr = typeof opts.headerLines === "function" ? opts.headerLines(WIDTH) : (opts.headerLines ?? []);
+        const hdr = typeof opts.headerLines === "function" ? opts.headerLines(WIDTH, termRows()) : (opts.headerLines ?? []);
         headerCount = hdr.length + (title ? 2 : 0);
         for (const line of hdr) say(line);
         if (title) {
@@ -446,6 +483,69 @@ export async function select<T extends string>(title: string, choices: Choice<T>
     input.setRawMode(wasRaw);
     input.pause();
     process.stdout.write(full ? "\x1b[?25h\x1b[?1049l" : "\x1b[?25h");
+  }
+}
+
+/** What a key does on a text screen: scroll by some lines, or close it. Pure, for tests. */
+export function screenKey(key: string, page: number): number | "close" | "cancel" {
+  if (key === "\x03") return "cancel";
+  if (key === "\x1b[A" || key === "k") return -1;
+  if (key === "\x1b[B" || key === "j") return 1;
+  if (key === "\x1b[5~") return -page;
+  if (key === "\x1b[6~" || key === " ") return page;
+  return "close";
+}
+
+/**
+ * A full screen of text (e.g. every command): ↑/↓ scroll when it is taller than the terminal, any other key
+ * closes it, Ctrl+C cancels. Without a terminal it just prints the lines.
+ */
+export async function showScreen(lines: string[], footer = "Cualquier tecla para volver") {
+  const all = lines.flatMap((line) => line.split("\n"));
+  if (!interactive()) {
+    for (const line of all) say(stripAnsi(line));
+    return;
+  }
+  const input = process.stdin;
+  let top = 0;
+  const view = () => Math.max(4, termRows() - 4);
+  const draw = () => {
+    const w = termCols();
+    const height = view();
+    top = Math.max(0, Math.min(top, all.length - height));
+    const more = all.length > height;
+    const body = ["", ...all.slice(top, top + height).map((line) => truncVis(line, w + 2))];
+    const hint = more ? `↑/↓ desplazar (${top + 1}-${Math.min(all.length, top + height)} de ${all.length})  ·  ${footer}` : footer;
+    const foot = [rule(w), `  ${slate(hint)}`];
+    const spacer = Math.max(0, termRows() - body.length - foot.length - 1);
+    process.stdout.write("\x1b[H\x1b[2J" + [...body, ...Array<string>(spacer).fill(""), ...foot].join("\n"));
+  };
+  const wasRaw = Boolean(input.isRaw);
+  process.stdout.on("resize", draw);
+  input.setRawMode(true);
+  input.resume();
+  process.stdout.write("\x1b[?1049h\x1b[?25l");
+  draw();
+  let onData = (_data: Buffer) => {};
+  try {
+    await new Promise<void>((resolve, reject) => {
+      onData = (data: Buffer) => {
+        const action = screenKey(data.toString("utf8"), view() - 1);
+        if (action === "cancel") reject(new Exit("Cancelado.", 130));
+        else if (action === "close") resolve();
+        else {
+          top += action;
+          draw();
+        }
+      };
+      input.on("data", onData);
+    });
+  } finally {
+    input.off("data", onData);
+    process.stdout.off("resize", draw);
+    input.setRawMode(wasRaw);
+    input.pause();
+    process.stdout.write("\x1b[?25h\x1b[?1049l");
   }
 }
 

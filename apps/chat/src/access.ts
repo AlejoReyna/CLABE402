@@ -11,6 +11,13 @@
  */
 export type AccessState = "EXPLORATION" | "ACTIVATING" | "ACTIVE" | "INSUFFICIENT_BALANCE" | "EXPIRED" | "UNAVAILABLE";
 
+export type TopupPricingInfo = {
+  promo_enabled: boolean;
+  tiers: { credit_mxn: number; charge_mxn: number }[];
+  daily_limit_mxn: number | null;
+  credited_today_mxn: string;
+};
+
 /** GET /v1/account/access. */
 export type ServerAccess = {
   state: "active" | "insufficient_balance" | "expired" | "pending" | "not_granted";
@@ -18,15 +25,19 @@ export type ServerAccess = {
   trial: { method: "voucher" | "qr" | "push" | null; expires_at: string | null } | null;
   can_chat: boolean;
   can_topup: boolean;
+  topup_pricing?: TopupPricingInfo;
 };
 
 export function parseServerAccess(value: unknown): ServerAccess | null {
   const v = value as Partial<ServerAccess> | null;
   const states = ["active", "insufficient_balance", "expired", "pending", "not_granted"];
   if (!v || typeof v !== "object" || !states.includes(String(v.state)) || typeof v.balance_mxn !== "string") return null;
+  const pricing = v.topup_pricing && typeof v.topup_pricing === "object" && Array.isArray(v.topup_pricing.tiers)
+    ? v.topup_pricing : undefined;
   return {
     state: v.state as ServerAccess["state"], balance_mxn: v.balance_mxn, trial: v.trial ?? null,
     can_chat: v.can_chat === true, can_topup: v.can_topup === true,
+    ...(pricing ? { topup_pricing: pricing } : {}),
   };
 }
 

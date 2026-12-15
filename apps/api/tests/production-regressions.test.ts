@@ -151,7 +151,10 @@ test("a 0.01 MXN CoDi top-up is accepted, credited and pays for one short answer
   const f = await fixture(false, undefined, 10_000n);
   t.after(f.close);
   const user = await f.session();
-  assert.deepEqual(await (await fetch(f.url + "/v1/public/config")).json(), { allow_test_cent: true, cli_npx: false, email_login: false });
+  assert.deepEqual(await (await fetch(f.url + "/v1/public/config")).json(), {
+    allow_test_cent: true, cli_npx: false, email_login: false,
+    promo_topup_pricing: false, topup_daily_limit_mxn: null, welcome_mxn: 0,
+  });
   const response = await fetch(f.url + "/v1/charges/codi", {
     method: "POST", headers: { ...user.headers, "Content-Type": "application/json" },
     body: JSON.stringify({ method: "qr", amount_mxn: 0.01 }),
@@ -180,7 +183,10 @@ test("0.01 MXN top-ups are rejected unless ALLOW_TEST_CENT is on", integration, 
   const f = await fixture();
   t.after(f.close);
   const user = await f.session();
-  assert.deepEqual(await (await fetch(f.url + "/v1/public/config")).json(), { allow_test_cent: false, cli_npx: false, email_login: false });
+  assert.deepEqual(await (await fetch(f.url + "/v1/public/config")).json(), {
+    allow_test_cent: false, cli_npx: false, email_login: false,
+    promo_topup_pricing: false, topup_daily_limit_mxn: null, welcome_mxn: 0,
+  });
   const response = await fetch(f.url + "/v1/charges/codi", {
     method: "POST", headers: { ...user.headers, "Content-Type": "application/json" },
     body: JSON.stringify({ method: "qr", amount_mxn: 0.01 }),

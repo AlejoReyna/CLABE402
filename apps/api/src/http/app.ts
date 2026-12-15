@@ -35,7 +35,8 @@ import { decimal } from "../domain/money.js";
 import { ActiveSeats, InflightGate, releaseWhenDone } from "../domain/capacity.js";
 import type { SeatPolicy, SeatRefusal } from "../domain/capacity.js";
 import type { catalog } from "../domain/catalog.js";
-import type { TrialInfo } from "../domain/promo.js";
+import { defaultTopupPricingPolicy, pesosToMicros, resolveTopupPricing, topupTiersFor } from "../domain/promo.js";
+import type { TopupPricingPolicy, TrialInfo } from "../domain/promo.js";
 import { chatCatalog, chatVisible } from "../domain/chat-catalog.js";
 import type { ChatModelPolicy } from "../domain/chat-catalog.js";
 
@@ -110,7 +111,14 @@ type Deps = {
    * Registro y entrada a la plataforma con correo y código (EMAIL_LOGIN_ENABLED). Cuenta con saldo 0 y llave de la
    * plataforma; nunca una sesión del panel admin. Sin esto, /v1/auth/email/* responde 404.
    */
-  emailLogin?: { enabled: boolean; notifier?: import("../ports/services.js").LoginCodeNotifier; signupsPerIpDaily?: number };
+  emailLogin?: {
+    enabled: boolean;
+    notifier?: import("../ports/services.js").LoginCodeNotifier;
+    signupsPerIpDaily?: number;
+    welcomeMxn?: number;
+  };
+  /** Precios promocionales de recarga ($0.01/$0.02/$0.05; $0.01 para jueces) y límite diario por cuenta. */
+  topupPricing?: TopupPricingPolicy;
 };
 
 const defaultTrial = { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: false };
@@ -134,6 +142,7 @@ export function createApp({
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
   priorityCampaigns = [], publicGpuInflight, activeSeats, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
   earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost, emailLogin,
+  topupPricing = defaultTopupPricingPolicy,
 }: Deps) {
   const app = new Hono();
   // Cap on people active on the GPU at once, with seats kept for judges and for the owner (GPU_ACTIVE_USERS_*).
@@ -238,7 +247,15 @@ export function createApp({
     return c.json({ ...await gpuStatus(), ...seatInfo });
   });
   const emailLoginEnabled = Boolean(emailLogin?.enabled);
-  app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled, email_login: emailLoginEnabled }));
+  const welcomeMxn = emailLogin?.welcomeMxn ?? 0;
+  app.get("/v1/public/config", (c) => c.json({
+    allow_test_cent: allowTestCent,
+    cli_npx: cliNpxEnabled,
+    email_login: emailLoginEnabled,
+    welcome_mxn: welcomeMxn,
+    promo_topup_pricing: topupPricing.promoPricingEnabled,
+    topup_daily_limit_mxn: topupPricing.dailyLimitMicros > 0n ? Number(money(topupPricing.dailyLimitMicros)) : null,
+  }));
   // max_output_tokens tells coding clients the largest max_tokens this gateway accepts, so their config can match it.
   const maxOutputTokens = maxCompletionTokens ?? defaultMaxCompletionTokens;
   // The chat's model list, public so a visitor can read it before getting access. Built from this gateway's own
@@ -482,6 +499,7 @@ export function createApp({
     store, digest: (value) => charges.recipientKey(value), enabled: emailLoginEnabled,
     ...(emailLogin?.notifier ? { notifier: emailLogin.notifier } : {}),
     signupsPerIpDaily: emailLogin?.signupsPerIpDaily ?? 20,
+    welcomeMicros: pesosToMicros(welcomeMxn),
     onSession: (c, apiKey) => {
       if (inviteRequired) setCookie(c, gateCookie, apiKey, { httpOnly: true, secure: true, sameSite: "Lax", path: "/", maxAge: 30 * 86_400 });
     },
@@ -545,8 +563,31 @@ export function createApp({
       !await store.rate("push:global", 12) || !await store.rate("push:" + account, 2, 360) ||
       !await store.rate("push:recipient:" + charges.recipientKey(input.phone_mx), 2, 600)
     )) return limit();
+    const priority = await isPriority(account);
+    const pricing = resolveTopupPricing(input.amount_mxn, {
+      promoPricingEnabled: topupPricing.promoPricingEnabled,
+      isPriority: priority,
+    });
+    if (!priority && topupPricing.dailyLimitMicros > 0n) {
+      const creditedToday = await store.topupCreditedTodayMicros(account);
+      if (creditedToday + pricing.creditMicros > topupPricing.dailyLimitMicros) {
+        const limitPesos = Number(money(topupPricing.dailyLimitMicros));
+        const remaining = topupPricing.dailyLimitMicros - creditedToday;
+        const message = remaining > 0n
+          ? `Con esta recarga superarías tu límite diario de $${limitPesos} MXN (te quedan $${Number(money(remaining)).toFixed(2)} MXN hoy).`
+          : `Ya alcanzaste el límite de recarga de $${limitPesos} MXN por día. Intenta mañana.`;
+        return apiError(429, "daily_topup_limit", message, {
+          daily_limit_mxn: money(topupPricing.dailyLimitMicros),
+          credited_today_mxn: money(creditedToday),
+        });
+      }
+    }
     try {
-      const charge = await charges.create(account, input, fund);
+      const charge = await charges.create(account, {
+        ...input,
+        amount_mxn: pricing.chargeMxn,
+        ...(pricing.creditMicros !== pricing.chargeMicros ? { credit_mxn: input.amount_mxn } : {}),
+      }, fund);
       return Response.json(charge, { status: charge.status === "CREATING" ? 202 : 201 });
     } catch {
       return apiError(502, "pey_unavailable", "No se pudo crear el cobro. Intenta nuevamente.");
@@ -621,7 +662,10 @@ export function createApp({
     const account = c.get("account");
     if (!await store.rate("access:" + account, 60)) return limit();
     // Read fresh (and refresh the inference lane's cache): this is what the chat asks right after a payment or a redeem.
-    const [block, info, spendable] = await Promise.all([accessBlock(account), trialFor(account, true), store.spendableMicros(account)]);
+    const [block, info, spendable, priority, creditedToday] = await Promise.all([
+      accessBlock(account), trialFor(account, true), store.spendableMicros(account),
+      isPriority(account), store.topupCreditedTodayMicros(account),
+    ]);
     const expired = info?.expiresAt ? info.expiresAt.getTime() <= Date.now() : false;
     const state = block === "payment_pending" ? "pending" : block === "not_granted" ? "not_granted"
       : expired ? "expired" : spendable < minSpendToWake ? "insufficient_balance" : "active";
@@ -632,6 +676,14 @@ export function createApp({
       can_chat: state === "active",
       // An expired trial can still top up: a CoDi payment of $10 or more turns it into a normal account.
       can_topup: state === "active" || state === "insufficient_balance" || state === "expired",
+      topup_pricing: {
+        promo_enabled: topupPricing.promoPricingEnabled,
+        tiers: topupTiersFor({ promoPricingEnabled: topupPricing.promoPricingEnabled, isPriority: priority })
+          .map((t) => ({ credit_mxn: t.creditMxn, charge_mxn: t.chargeMxn })),
+        daily_limit_mxn: !priority && topupPricing.dailyLimitMicros > 0n
+          ? Number(money(topupPricing.dailyLimitMicros)) : null,
+        credited_today_mxn: money(creditedToday),
+      },
     });
   });
   authenticated.get("/account/usage/today", async (c) => {
@@ -911,7 +963,17 @@ export function createApp({
         if (!await store.rate("automatic:" + targetAccount, 6) || !await store.rate("automatic:global", 60)) {
           return null;
         }
-        return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
+        const targetPriority = await isPriority(targetAccount);
+        const requested = allowTestCent ? 0.01 : 20;
+        const pricing = resolveTopupPricing(requested, { promoPricingEnabled: topupPricing.promoPricingEnabled, isPriority: targetPriority });
+        if (!targetPriority && topupPricing.dailyLimitMicros > 0n) {
+          const creditedToday = await store.topupCreditedTodayMicros(targetAccount);
+          if (creditedToday + pricing.creditMicros > topupPricing.dailyLimitMicros) return null;
+        }
+        return charges.create(targetAccount, {
+          method: "link", amount_mxn: pricing.chargeMxn,
+          ...(pricing.creditMicros !== pricing.chargeMicros ? { credit_mxn: requested } : {}),
+        });
       } : undefined,
     }))));
   });
@@ -949,7 +1011,17 @@ export function createApp({
         if (!await store.rate("automatic:" + targetAccount, 6) || !await store.rate("automatic:global", 60)) {
           return null;
         }
-        return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
+        const targetPriority = await isPriority(targetAccount);
+        const requested = allowTestCent ? 0.01 : 20;
+        const pricing = resolveTopupPricing(requested, { promoPricingEnabled: topupPricing.promoPricingEnabled, isPriority: targetPriority });
+        if (!targetPriority && topupPricing.dailyLimitMicros > 0n) {
+          const creditedToday = await store.topupCreditedTodayMicros(targetAccount);
+          if (creditedToday + pricing.creditMicros > topupPricing.dailyLimitMicros) return null;
+        }
+        return charges.create(targetAccount, {
+          method: "link", amount_mxn: pricing.chargeMxn,
+          ...(pricing.creditMicros !== pricing.chargeMicros ? { credit_mxn: requested } : {}),
+        });
       } : undefined,
     }))));
     return response.ok ? response : toAnthropicError(response);

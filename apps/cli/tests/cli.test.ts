@@ -24,10 +24,41 @@ test("--version, --help and no arguments without a terminal print and exit 0", a
   assert.match(version.out.trim(), /^\d+\.\d+\.\d+$/);
   const help = await cli(["--help"], box.env).done;
   assert.match(help.out, /clabe402 codex\|claude\|opencode\|grok/);
+  assert.match(help.out, /clabe402 antigravity/);
+  assert.match(help.out, /clabe402 seguir \[--claude\]/);
   const bare = await cli([], box.env).done;
   assert.equal(bare.code, 0);
   assert.match(bare.out, /clabe402 logout/);
   assert.equal(gateway.state.requests.length, 0, "help talks to nobody");
+});
+
+test("clabe402 antigravity explains why it cannot connect yet and touches nothing", async (t) => {
+  for (const installed of [false, true]) {
+    const { gateway, box } = await setup(installed ? ["agy"] : []);
+    t.after(gateway.close);
+    await saveConfig(box.env, { url: gateway.url, api_key: KEY });
+    const run = await cli(["antigravity"], box.env).done;
+    assert.equal(run.code, 1, run.out);
+    assert.match(run.out, /Antigravity todavía no se puede conectar a Clabe402/);
+    assert.match(run.out, /API\s+de Gemini/);
+    assert.match(run.out, /antigravity\.google/);
+    assert.equal(/No lo encontré instalado/.test(run.out), !installed);
+    assert.equal(await exists(box.out), false, "agy never starts");
+    assert.equal(gateway.state.requests.length, 0, "no balance, catalog or GPU call");
+    assert.equal(await exists(join(box.home, ".gemini")), false, "its settings are not touched");
+  }
+});
+
+test("clabe402 seguir --modelo: uses that model, and one that runs elsewhere does not wake the GPU", async (t) => {
+  const { gateway, box } = await setup(["codex"]);
+  t.after(gateway.close);
+  await saveConfig(box.env, { url: gateway.url, api_key: KEY });
+  gateway.state.gpu = "stopped";
+  const run = await cli(["seguir", "--modelo", "modelo-b"], box.env).done;
+  assert.equal(run.code, 0, run.out);
+  assert.match(run.out, /Abriendo Codex con el perfil clabe402/);
+  assert.match(await readFile(join(box.env.CODEX_HOME!, "clabe402.config.toml"), "utf8"), /model = "modelo-b"/);
+  assert.equal(gateway.state.warmups, 0);
 });
 
 test("a missing app shows official install steps before any config or credential is touched", async (t) => {

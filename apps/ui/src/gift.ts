@@ -372,7 +372,9 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     stage.hidden = false;
     stage.dataset.giftStatus = charge.status.toLowerCase();
 
-    const amountLabel = deps.peso(charge.amount_mxn) + " MXN";
+    const amountLabel = charge.credit_mxn && charge.credit_mxn !== charge.amount_mxn
+      ? `${deps.peso(charge.credit_mxn)} MXN (pagas ${deps.peso(charge.amount_mxn)})`
+      : deps.peso(charge.amount_mxn) + " MXN";
     say("gift-stage-recipient", "Para @" + recipient);
     say("gift-stage-amount", amountLabel);
 

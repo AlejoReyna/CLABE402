@@ -49,7 +49,13 @@ export type FixtureAppOptions = {
   extraModels?: ExtraModelOption[];
   chatModels?: { visible: string[]; default?: string };
   /** Email sign-up. With enabled and no notifier, a fake one captures the codes in env.loginCodes. */
-  emailLogin?: { enabled: boolean; notifier?: import("../src/ports/services.js").LoginCodeNotifier; signupsPerIpDaily?: number };
+  emailLogin?: {
+    enabled: boolean;
+    notifier?: import("../src/ports/services.js").LoginCodeNotifier;
+    signupsPerIpDaily?: number;
+    welcomeMxn?: number;
+  };
+  topupPricing?: import("../src/domain/promo.js").TopupPricingPolicy;
 };
 
 export async function fixture(

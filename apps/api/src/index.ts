@@ -21,7 +21,7 @@ import { GiftVouchers } from "./application/gift-vouchers.js";
 import { PaymentWebhook } from "./application/webhook.js";
 import { createApp } from "./http/app.js";
 import { mountChatSite } from "./http/chat-site.js";
-import { pesosToMicros } from "./domain/promo.js";
+import { pesosToMicros, resolveTopupPricing } from "./domain/promo.js";
 
 const settings = config(process.env);
 const store = new PostgresStore(settings.DATABASE_URL);
@@ -155,9 +155,24 @@ const runtime = {
   searchEnabled: settings.WEB_SEARCH_ENABLED && Boolean(settings.WEB_SEARCH_API_KEY),
   about: settings.PROJECT_ABOUT,
 };
+const topupPricing = {
+  promoPricingEnabled: settings.PROMO_TOPUP_PRICING_ENABLED,
+  dailyLimitMicros: pesosToMicros(settings.TOPUP_DAILY_LIMIT_MXN),
+};
 const chat = new ChatGateway(store, upstream, async (account) => {
   if (!await store.rate("automatic:" + account, 6) || !await store.rate("automatic:global", 60)) return null;
-  return charges.create(account, { method: "qr", amount_mxn: settings.ALLOW_TEST_CENT ? 0.01 : 20 });
+  const priority = settings.PRIORITY_CAMPAIGNS.length
+    ? await store.redeemedCampaign(account, settings.PRIORITY_CAMPAIGNS) : false;
+  const requested = settings.ALLOW_TEST_CENT ? 0.01 : 20;
+  const pricing = resolveTopupPricing(requested, { promoPricingEnabled: topupPricing.promoPricingEnabled, isPriority: priority });
+  if (!priority && topupPricing.dailyLimitMicros > 0n) {
+    const creditedToday = await store.topupCreditedTodayMicros(account);
+    if (creditedToday + pricing.creditMicros > topupPricing.dailyLimitMicros) return null;
+  }
+  return charges.create(account, {
+    method: "qr", amount_mxn: pricing.chargeMxn,
+    ...(pricing.creditMicros !== pricing.chargeMicros ? { credit_mxn: requested } : {}),
+  });
 }, settings.fx, settings.markup, settings.minReservation, runtime,
 settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
   ? new HttpWebSearch({ apiKey: settings.WEB_SEARCH_API_KEY }) : undefined,
@@ -217,8 +232,10 @@ const app = createApp({
   priorityCampaigns: settings.PRIORITY_CAMPAIGNS, priorityRatePerMinute: settings.PRIORITY_RATE_PER_MINUTE,
   emailLogin: {
     enabled: settings.EMAIL_LOGIN_ENABLED, signupsPerIpDaily: settings.EMAIL_LOGIN_SIGNUPS_PER_IP_DAY,
+    welcomeMxn: settings.EMAIL_LOGIN_WELCOME_MXN,
     ...(loginCodeNotifier ? { notifier: loginCodeNotifier } : {}),
   },
+  topupPricing,
   chatModels: { visible: settings.CHAT_VISIBLE_MODELS, ...(settings.CHAT_DEFAULT_MODEL ? { default: settings.CHAT_DEFAULT_MODEL } : {}) },
   trial: {
     maxInflight: settings.TRIAL_MAX_INFLIGHT, ratePerMinute: settings.TRIAL_RATE_PER_MINUTE,
