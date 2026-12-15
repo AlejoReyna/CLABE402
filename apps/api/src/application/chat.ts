@@ -570,11 +570,17 @@ export class ChatGateway {
     }
   }
 
-  /** Gateway prefetch (T7): chat toggle on + a prefetch model + Tavily configured. */
+  /**
+   * Gateway prefetch (T7): one search before the first upstream call.
+   * Prefetch models need clabe402_web; loop models prefetch when web tools are declared (chat toggle).
+   */
   private prefetchActive(model: Model, input: ChatRequest, options: ChatOptions): boolean {
-    return model.serverTools === "prefetch"
-      && (options.clabe402Web ?? input.clabe402_web) === true
-      && Boolean(this.webSearch && this.webSearch.enabled !== false && this.runtime.searchEnabled !== false);
+    if (model.serverTools === "off") return false;
+    if (!this.webSearch || this.webSearch.enabled === false || this.runtime.searchEnabled === false) return false;
+    if (model.serverTools === "prefetch") {
+      return (options.clabe402Web ?? input.clabe402_web) === true;
+    }
+    return this.wantsWebTools(input, model);
   }
 
   /**
