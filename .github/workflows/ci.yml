@@ -16,7 +16,7 @@ concurrency:
 jobs:
   api:
     name: Gateway y demo web
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, clabe402]
     timeout-minutes: 20
     services:
       postgres:
@@ -45,14 +45,22 @@ jobs:
         run: pnpm -r typecheck
       - name: Build
         run: pnpm -r build
-      - run: pnpm --filter api exec playwright install --with-deps chromium
+      - name: Playwright (Chromium)
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            pnpm --filter api exec playwright install --with-deps chromium
+          else
+            pnpm --filter api exec playwright install chromium
+          fi
       - run: DATABASE_URL="$TEST_DATABASE_URL" pnpm --filter api migrate
       - name: Tests
         run: pnpm --filter api test && pnpm --filter clabe402 test
 
   desktop:
+    # Omitido en macOS self-hosted (sin libs apt); Kubo se valida en release-desktop.yml.
     name: Kubo (Rust)
-    runs-on: ubuntu-latest
+    if: runner.os == 'Linux'
+    runs-on: [self-hosted, macOS, clabe402]
     timeout-minutes: 30
     defaults:
       run:
@@ -66,6 +74,7 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
       - name: Linux desktop libraries
+        if: runner.os == 'Linux'
         working-directory: .
         run: |
           sudo apt-get update
@@ -86,7 +95,7 @@ jobs:
 
   docker:
     name: Imagen de producción
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, clabe402]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
