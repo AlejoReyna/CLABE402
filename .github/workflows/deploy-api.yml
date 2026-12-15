@@ -152,7 +152,7 @@ jobs:
           PRIORITY_RATE_PER_MINUTE: ${{ vars.PRIORITY_RATE_PER_MINUTE }}
           PUBLIC_GPU_MAX_INFLIGHT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT }}
           PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT: ${{ vars.PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT }}
-          # Tope de personas activas en la GPU (0 o vacío = apagado), con lugares para jueces y para el dueño.
+          # Tope de personas activas en la GPU (vacío = 5; 0 = apagado), con lugares para jueces y para el dueño.
           GPU_ACTIVE_USERS_MAX: ${{ vars.GPU_ACTIVE_USERS_MAX }}
           GPU_ACTIVE_USERS_JUDGE_SEATS: ${{ vars.GPU_ACTIVE_USERS_JUDGE_SEATS }}
           GPU_ACTIVE_USERS_OWNER_SEATS: ${{ vars.GPU_ACTIVE_USERS_OWNER_SEATS }}
