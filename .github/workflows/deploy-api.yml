@@ -124,6 +124,8 @@ jobs:
           GPU_AWS_SECRET_ACCESS_KEY: ${{ secrets.GPU_AWS_SECRET_ACCESS_KEY }}
           INFERENCE_PROVIDER: ${{ vars.INFERENCE_PROVIDER }}
           GPU_MODEL: ${{ vars.GPU_MODEL }}
+          # Párrafo "Sobre Clabe402" del prompt de sistema (qué es y quién lo creó). Vacío = texto por defecto.
+          PROJECT_ABOUT: ${{ vars.PROJECT_ABOUT }}
           UPSTREAM_VISION_ENABLED: ${{ vars.UPSTREAM_VISION_ENABLED }}
           WEB_SEARCH_ENABLED: ${{ vars.WEB_SEARCH_ENABLED }}
           WEB_SEARCH_MAX_PER_REQUEST: ${{ vars.WEB_SEARCH_MAX_PER_REQUEST }}
