@@ -55,6 +55,8 @@ jobs:
 
       - name: Instalar lightsailctl
         run: |
+          # A self-hosted Mac already has it, and installing needs a sudo password there.
+          if command -v lightsailctl >/dev/null; then exit 0; fi
           case "$(uname -s)-$(uname -m)" in
             Linux-x86_64|Linux-amd64)
               url="https://s3.us-west-2.amazonaws.com/lightsailctl/latest/linux-amd64/lightsailctl"
