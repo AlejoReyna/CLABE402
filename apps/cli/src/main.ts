@@ -7,6 +7,7 @@ import { chooseAccess, emailLogin, ensureSession, linkDevice, redeemVoucher, use
 import { agents, findAgent, type AgentAdapter } from "./agents/index.js";
 import { ConfigFileError } from "./agents/config-error.js";
 import { claude as claudeAdapter } from "./agents/claude.js";
+import { maybeAskCodexYolo } from "./agents/codex.js";
 import { ModelError, pickModel, type ModelInfo } from "./catalog.js";
 import { PROFILE, fitsWindow, handoffPrompt, lastSession, writeProfile } from "./codex.js";
 import { claudeFits, lastClaudeSession } from "./claude.js";
@@ -132,7 +133,7 @@ async function ensureModelReady(gateway: Gateway, model: ModelInfo, agentName?: 
 }
 
 async function runAgent(adapter: AgentAdapter, argv: string[]) {
-  const { model: requested, noWait, passthrough } = splitAgentArgs(argv);
+  const { model: requested, noWait, passthrough: rawPassthrough } = splitAgentArgs(argv);
   const settings = await loadSettings();
   // 1. The app must be installed before anything is configured or any credential is asked for.
   const bin = await locate(adapter);
@@ -153,6 +154,7 @@ async function runAgent(adapter: AgentAdapter, argv: string[]) {
   const account = await ensureBalance(gateway, session.account, settings);
   say(green("✓ ") + `Saldo disponible ${money(account.balance_mxn)} MXN`);
   if (!noWait) await ensureModelReady(gateway, model, adapter.name, account.balance_mxn);
+  const passthrough = adapter.id === "codex" ? await maybeAskCodexYolo(rawPassthrough) : rawPassthrough;
   // 5. Config for this app and launch.
   const version = await agentVersion(bin);
   let prepared;

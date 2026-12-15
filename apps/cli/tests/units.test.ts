@@ -9,6 +9,7 @@ import { findAgent, agents } from "../src/agents/index.js";
 import { modelTable, upsertModel } from "../src/agents/grok.js";
 import { providerEntry, upsertProvider } from "../src/agents/opencode.js";
 import { splitAgentArgs } from "../src/args.js";
+import { passthroughHasYolo } from "../src/agents/codex.js";
 import { ModelError, pickModel } from "../src/catalog.js";
 import { updateFile } from "../src/fsutil.js";
 import { which } from "../src/launch.js";
@@ -91,6 +92,9 @@ test("agent names, aliases and arguments", () => {
   assert.deepEqual(splitAgentArgs(["--modelo", "x", "exec", "-m", "y", "--sin-esperar", "--", "--modelo", "z"]),
     { model: "x", noWait: true, passthrough: ["exec", "-m", "y", "--modelo", "z"] });
   assert.deepEqual(splitAgentArgs(["--model=q", "--help"]), { model: "q", noWait: false, passthrough: ["--help"] });
+  assert.equal(passthroughHasYolo(["exec", "--yolo"]), true);
+  assert.equal(passthroughHasYolo(["--yolo=false"]), true);
+  assert.equal(passthroughHasYolo(["exec"]), false);
 });
 
 test("models come from the catalog: default, requested, interface and fallbacks", () => {
