@@ -11,9 +11,10 @@ import { fixture } from "./fixture.js";
 // Drives apps/chat (build it first: pnpm --filter chat build) against the fixture gateway.
 // CHAT_SHOTS=dir also saves the screenshots used in the PR.
 const dist = fileURLToPath(new URL("../../chat/dist/", import.meta.url));
+const uiDist = fileURLToPath(new URL("../../ui/dist/", import.meta.url));
 const ORIGIN = "https://chat.example";
 const types: Record<string, string> = {
-  ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".woff2": "font/woff2", ".woff": "font/woff",
+  ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".woff2": "font/woff2", ".woff": "font/woff", ".svg": "image/svg+xml",
 };
 
 const sampleThreads = (now: number) => [
@@ -86,12 +87,14 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
           return route.fulfill({ response });
         }
         const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-        try {
-          const body = await readFile(join(dist, file));
-          return route.fulfill({ body, contentType: types[extname(file)] ?? "application/octet-stream" });
-        } catch {
-          return route.fulfill({ status: 404, body: "" });
+        // Like production, shared files (the voucher card's /kubo.svg) come from the gateway's UI build.
+        for (const root of [dist, uiDist]) {
+          try {
+            const body = await readFile(join(root, file));
+            return route.fulfill({ body, contentType: types[extname(file)] ?? "application/octet-stream" });
+          } catch { /* next */ }
         }
+        return route.fulfill({ status: 404, body: "" });
       });
       if (seed) await page.addInitScript((threads) => localStorage.setItem("rfl.chat.threads", JSON.stringify(threads)), seed(Date.now()));
       await page.goto(ORIGIN + "/");
