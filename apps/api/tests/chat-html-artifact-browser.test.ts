@@ -30,11 +30,12 @@ test("chat: assistant ```html blocks render a sandboxed preview iframe",
         id: "a",
         role: "assistant",
         at: now,
-        text: "Aquí va el artefacto:\n\n```html\n<h1 id=\"probe\">Hola artefacto</h1>\n```",
+        text: "Aquí va el artefacto:\n\n```html\n<style>#probe{color:rgb(255,0,0)}</style><h1 id=\"probe\">Hola artefacto</h1>"
+          + "<script>document.getElementById(\"probe\").dataset.ran=\"1\"</script>\n```",
       }],
     }];
 
-    const context = await browser.newContext({ viewport: { width: 900, height: 700 }, reducedMotion: "reduce" });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, reducedMotion: "reduce" });
   await context.route(/^https:\/\/fonts\.(googleapis|gstatic)\.com\//, (route) =>
     route.fulfill({ status: 200, contentType: "text/css", body: "" }));
     const page = await context.newPage();
@@ -53,7 +54,8 @@ test("chat: assistant ```html blocks render a sandboxed preview iframe",
         return route.fulfill({ status: 404, body: "" });
       }
     });
-    await page.addInitScript((stored) => localStorage.setItem("rfl.chat.threads", JSON.stringify(stored)), threads);
+    // Init scripts also run inside the sandboxed preview, where localStorage throws.
+    await page.addInitScript((stored) => { if (window.origin !== "null") localStorage.setItem("rfl.chat.threads", JSON.stringify(stored)); }, threads);
     await page.goto(ORIGIN + "/");
     await page.waitForSelector("#home:not([hidden])");
     await page.click(".thread-open");
@@ -63,12 +65,13 @@ test("chat: assistant ```html blocks render a sandboxed preview iframe",
     assert.ok(sandbox?.includes("allow-scripts"));
     assert.ok(!sandbox?.includes("allow-same-origin"));
 
-    const srcdoc = await page.getAttribute(".html-artifact iframe", "srcdoc");
-    assert.match(srcdoc ?? "", /Hola artefacto/);
+    assert.match(await page.getAttribute(".html-artifact iframe", "src") ?? "", /artifact\.html$/);
 
+    // Inline CSS and JS must run inside the preview even though the chat page's CSP forbids both.
     const frame = page.frameLocator(".html-artifact iframe");
-    await frame.locator("#probe").waitFor();
+    await frame.locator("#probe[data-ran]").waitFor();
     assert.equal(await frame.locator("#probe").textContent(), "Hola artefacto");
+    assert.equal(await frame.locator("#probe").evaluate((el) => getComputedStyle(el).color), "rgb(255, 0, 0)");
 
     await page.click('.html-artifact button:has-text("Código")');
     await page.waitForSelector(".html-artifact pre:not([hidden]) code");
