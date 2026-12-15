@@ -20,9 +20,11 @@ VLLM_IMAGE="${VLLM_IMAGE:-vllm/vllm-openai:v0.34.0}"
 KEY_SECRET="clabe402-vllm-api-key"
 
 PRO_MODEL="nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4"
+PRO_DIR="nemotron"   # carpeta dentro del bucket
 PRO_SERVICE="clabe402-pro"
 PRO_CTX="${PRO_CTX:-65536}"
 MINI_MODEL="nvidia/Gemma-4-26B-A4B-NVFP4"
+MINI_DIR="gemma"
 MINI_SERVICE="clabe402-mini"
 MINI_CTX="${MINI_CTX:-65536}"
 # "0.5" = media RTX PRO 6000 (48 GB, Preview). Si Google no la da: MINI_GPU=1.
@@ -42,6 +44,9 @@ preparar() {
     || gcloud iam service-accounts create "$SA_NAME" --display-name "vLLM Clabe402" --project "$PROJECT"
   gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAccount:$SA" \
     --role roles/storage.objectAdmin --project "$PROJECT" >/dev/null
+  # Run:ai Model Streamer llama buckets.get antes de leer: sin este rol falla al arrancar.
+  gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member "serviceAccount:$SA" \
+    --role roles/storage.legacyBucketReader --project "$PROJECT" >/dev/null
   if ! gcloud secrets describe "$KEY_SECRET" --project "$PROJECT" >/dev/null 2>&1; then
     openssl rand -hex 32 | tr -d '\n' | gcloud secrets create "$KEY_SECRET" --data-file=- --project "$PROJECT"
   fi
@@ -50,20 +55,24 @@ preparar() {
   say "Listo. Cuota de GPU de Cloud Run: revísala en IAM y administración → Cuotas (Cloud Run Admin API, $REGION)."
 }
 
-# Un Cloud Run Job (solo CPU) baja cada modelo de Hugging Face directo al bucket montado con Cloud Storage FUSE.
+# Copia pesos de Hugging Face al bucket, en streaming (curl | gcloud storage cp -), sin disco local.
+# Correr desde Cloud Shell: Hugging Face responde 429 a las IPs de Cloud Run Jobs sin token.
+# Es reanudable: salta los archivos que ya existen con tamaño > 0. Con 8 copias en paralelo
+# Cloud Shell se satura y Google lo reinicia; 3 es estable (~45 MB/s por copia).
 pesos() {
-  for pair in "pro:$PRO_MODEL" "mini:$MINI_MODEL"; do
-    name="${pair%%:*}"; model="${pair#*:}"
-    job="clabe402-pesos-$name"
-    say "Copiando $model → gs://$BUCKET/$model"
-    gcloud run jobs deploy "$job" --region "$REGION" --project "$PROJECT" \
-      --image python:3.12-slim --service-account "$SA" --cpu 8 --memory 32Gi --task-timeout 3600 --max-retries 1 \
-      --add-volume name=modelos,type=cloud-storage,bucket="$BUCKET" --add-volume-mount volume=modelos,mount-path=/modelos \
-      --set-env-vars HF_HUB_ENABLE_HF_TRANSFER=1${HF_TOKEN:+,HF_TOKEN=$HF_TOKEN} \
-      --command bash --args "-c,pip install -q 'huggingface_hub[hf_transfer]' && hf download $model --local-dir /modelos/$model --max-workers 4 && echo LISTO"
-    gcloud run jobs execute "$job" --region "$REGION" --project "$PROJECT" --async
+  local model dir lista hecho
+  for pair in "$PRO_MODEL:$PRO_DIR" "$MINI_MODEL:$MINI_DIR"; do
+    model="${pair%%:*}"; dir="${pair#*:}"
+    lista="$(mktemp)"; hecho="$(mktemp)"
+    gcloud storage ls -l "gs://$BUCKET/$dir/" 2>/dev/null | awk '$1>0{print $3}' | sed "s#gs://$BUCKET/$dir/##" > "$hecho" || true
+    curl -sf "https://huggingface.co/api/models/$model" | grep -o '"rfilename":"[^"]*"' | cut -d'"' -f4 \
+      | grep -vxFf "$hecho" > "$lista" || true
+    say "$model → gs://$BUCKET/$dir ($(wc -l < "$lista") archivos por copiar)"
+    BK="$BUCKET" REPO="$model" DEST="$dir" xargs -P 3 -I{} bash -o pipefail -c \
+      'curl -sSfL --retry 10 --retry-delay 15 "https://huggingface.co/$REPO/resolve/main/{}" | gcloud storage cp -q - "gs://$BK/$DEST/{}" && echo "OK {}"' < "$lista"
+    rm -f "$lista" "$hecho"
   done
-  say "Avance: gcloud run jobs executions list --region $REGION ; tamaño: gcloud storage du -s gs://$BUCKET/<modelo>"
+  say "Si algo falló, vuelve a correr: solo copia lo que falta."
 }
 
 desplegar() {
@@ -72,7 +81,7 @@ desplegar() {
     pro)
       service="$PRO_SERVICE"; model="$PRO_MODEL"; ctx="$PRO_CTX"; gpu=1; cpu=20; mem=80Gi
       # Agente programador: sin visión para dejar memoria al contexto; parsers de la receta oficial de vLLM.
-      args="--model=gs://$BUCKET/$model;--served-model-name=$model;--trust-remote-code;--language-model-only"
+      args="--model=gs://$BUCKET/$PRO_DIR;--served-model-name=$model;--trust-remote-code;--language-model-only"
       args+=";--max-model-len=$ctx;--max-num-seqs=8;--kv-cache-dtype=fp8;--gpu-memory-utilization=0.95"
       args+=";--max-num-batched-tokens=8192;--block-size=64;--mamba-backend=flashinfer"
       args+=";--speculative-config={\"method\":\"mtp\",\"num_speculative_tokens\":3}"
@@ -81,22 +90,25 @@ desplegar() {
     mini)
       service="$MINI_SERVICE"; model="$MINI_MODEL"; ctx="$MINI_CTX"; gpu="$MINI_GPU"
       if [ "$gpu" = "1" ]; then cpu=20; mem=80Gi; else cpu=10; mem=40Gi; fi
-      args="--model=gs://$BUCKET/$model;--served-model-name=$model;--max-model-len=$ctx;--max-num-seqs=16"
+      args="--model=gs://$BUCKET/$MINI_DIR;--served-model-name=$model;--max-model-len=$ctx;--max-num-seqs=16"
       args+=";--kv-cache-dtype=fp8;--gpu-memory-utilization=0.92;--limit-mm-per-prompt={\"image\":4}"
       args+=";--enable-auto-tool-choice;--tool-call-parser=gemma4;--reasoning-parser=gemma4"
       ;;
     *) echo "Uso: $0 desplegar pro|mini" >&2; exit 2 ;;
   esac
-  args+=";--load-format=runai_streamer;--model-loader-extra-config={\"concurrency\":32};--port=8080;--host=0.0.0.0"
+  args+=";--load-format=runai_streamer;--model-loader-extra-config={\"concurrency\":16};--port=8080;--host=0.0.0.0"
+  # Sin chequeo IAM de Google (la organización bloquea allUsers): la URL es pública y vLLM exige
+  # VLLM_API_KEY, igual que la GPU de AWS. Decisión de Alexis, 11 dic 2026.
+  # Nemotron (75 GB) tarda ~20 min en cargar desde el bucket; Gemma ~9 min en total.
   local gc=(gcloud)
   [ "$gpu" != "1" ] && gc=(gcloud beta)
   say "Desplegando $service ($model, contexto $ctx, GPU $gpu)"
   "${gc[@]}" run deploy "$service" --region "$REGION" --project "$PROJECT" --image "$VLLM_IMAGE" \
     --service-account "$SA" --gpu "$gpu" --gpu-type nvidia-rtx-pro-6000 --no-gpu-zonal-redundancy \
     --cpu "$cpu" --memory "$mem" --no-cpu-throttling --min-instances 0 --max-instances 1 --concurrency 16 \
-    --timeout 3600 --port 8080 --allow-unauthenticated --execution-environment gen2 \
+    --timeout 3600 --port 8080 --no-invoker-iam-check --execution-environment gen2 \
     --set-secrets "VLLM_API_KEY=$KEY_SECRET:latest" \
-    --startup-probe "httpGet.path=/health,httpGet.port=8080,initialDelaySeconds=30,periodSeconds=10,timeoutSeconds=5,failureThreshold=48" \
+    --startup-probe "httpGet.path=/health,httpGet.port=8080,initialDelaySeconds=30,periodSeconds=10,timeoutSeconds=5,failureThreshold=200" \
     --args "^;^$args"
   say "URL: $(url "$service")/v1"
 }
