@@ -45,6 +45,8 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       trial: { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: true },
       priorityCampaigns: ["chat-browser-topup"],
     });
+    // redeemVoucher reads priority campaigns from store.promo, not only from createApp.
+    f.store.promo = { ...f.store.promo, priorityCampaigns: ["chat-browser-topup"] };
     t.after(f.close);
     const shots = process.env.CHAT_SHOTS;
     if (shots) await mkdir(shots, { recursive: true });
@@ -182,8 +184,11 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
         maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
       await page.fill("#wallet-voucher", topUp.display);
       await page.click("#view-voucher button[type=submit]");
-      await page.waitForFunction(() => /Voucher canjeado/.test(document.getElementById("toasts")?.textContent ?? ""),
-        { timeout: 15_000 });
+      await page.waitForFunction(
+        () => /Voucher canjeado/.test(document.getElementById("toasts")?.textContent ?? ""),
+        undefined,
+        { timeout: 20_000 },
+      );
       await page.click("#modal-close");
       assert.deepEqual(errors, []);
       await close();
