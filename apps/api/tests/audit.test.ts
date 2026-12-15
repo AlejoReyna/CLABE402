@@ -71,9 +71,12 @@ async function snapshot(cutoff: Date) {
   const counts: Record<string, string> = {};
   for (const table of STATE_TABLES) {
     const recent = table === "reservations" ? "" : "WHERE t.created_at < $1";
+    // A voucher another file made a moment before the cutoff may be redeemed mid-walk (its redemptions count goes
+    // up), so vouchers are compared from 30 s earlier.
+    const since = table === "vouchers" ? new Date(cutoff.getTime() - 30_000) : cutoff;
     const { rows: [row] } = await env.store.pool.query<{ n: string; h: string }>(
       `SELECT count(*)::text AS n, md5(COALESCE(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM ${table} t ${recent}`,
-      recent ? [cutoff] : []);
+      recent ? [since] : []);
     counts[table] = row!.n + ":" + row!.h;
   }
   return counts;
