@@ -287,6 +287,8 @@ export async function toAnthropicError(response: Response) {
   }, {
     status,
     headers: warming ? { "retry-after": "20", "x-should-retry": "true" }
-      : body.error?.code === "gpu_busy" ? { "retry-after": "10", "x-should-retry": "true" } : {},
+      : body.error?.code === "gpu_busy" ? { "retry-after": "10", "x-should-retry": "true" }
+      // Every seat is held: the client may wait it out, the gateway says how long.
+      : body.error?.code === "gpu_full" ? { "retry-after": String(Number(body.error.retry_after_seconds) || 60) } : {},
   });
 }

@@ -948,7 +948,7 @@ async function respond() {
     } else if ((error as { code?: string }).code === "gpu_warming_up" && activeId === thread.id) {
       li.remove();
       showGpuWait();
-    } else if ((error as { code?: string }).code === "gpu_busy" && activeId === thread.id) {
+    } else if (["gpu_busy", "gpu_full"].includes((error as { code?: string }).code ?? "") && activeId === thread.id) {
       li.remove();
       const notice = retryNode();
       notice.querySelector("span")!.textContent = (error as Error).message;

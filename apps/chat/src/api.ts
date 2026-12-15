@@ -65,13 +65,15 @@ export function apiError(status: number, data: any): ApiError {
 /** HTTP status equivalent for an error code that arrives inside the live SSE (F1). */
 export function statusForStreamCode(code?: string): number {
   if (code === "gpu_warming_up" || code === "upstream_unavailable" || code === "upstream_timeout") return 503;
-  if (code === "gpu_busy") return 429;
+  if (code === "gpu_busy" || code === "gpu_full") return 429;
   if (code === "payment_required") return 402;
   return 502;
 }
 
 function friendly(status: number, code?: string, message?: string) {
   if (code === "gpu_busy") return "La GPU está atendiendo a mucha gente en este momento. Reintenta en un momento.";
+  // The gateway's own words: they say how many people are on and when a seat should open.
+  if (code === "gpu_full") return message || "Clabe402 está lleno en este momento. Intenta de nuevo en unos minutos.";
   if (status === 429) return "Vas muy rápido. Espera un momento y vuelve a intentar.";
   if (status === 401) return "No reconocimos tu cuenta en este navegador.";
   if (status >= 500 && !message) return "El servicio no respondió. Intenta en un momento.";
