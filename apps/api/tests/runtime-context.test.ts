@@ -5,7 +5,7 @@ import { ChatGateway } from "../src/application/chat.js";
 import { HttpWebSearch } from "../src/adapters/web-search.js";
 import { createChatInput } from "../src/domain/chat.js";
 import { catalog } from "../src/domain/catalog.js";
-import { RUNTIME_CONTEXT_MARKER, runtimeSystemPrompt } from "../src/domain/identity.js";
+import { RUNTIME_CONTEXT_MARKER, runtimeSystemPrompt, withRuntimeContext } from "../src/domain/identity.js";
 import { createMessagesInput, messagesToChat } from "../src/domain/messages.js";
 import { createResponsesInput, toChatRequest } from "../src/domain/responses.js";
 import { serverToolDefinitions } from "../src/domain/web-tools.js";
@@ -209,7 +209,7 @@ test("client tools pass through untouched: no server loop, one upstream call", a
   const body = await response.json() as { choices: Array<{ message: { tool_calls?: Array<{ function: { name: string } }> } }> };
   assert.equal(body.choices[0]!.message.tool_calls?.[0]?.function.name, "shell");
   assert.equal(seen.length, 1);
-  assert.match(seen[0]!.messages[0]!.content as string, /NO tienes acceso a internet/);
+  assert.match(seen[0]!.messages[0]!.content as string, /trae sus propias herramientas/);
 });
 
 test("chat schema accepts data/https images and rejects http or non-image data URLs", () => {
@@ -298,4 +298,16 @@ test("with web tools the prompt asks to search time-sensitive facts before answe
   assert.match(prompt, /antes de contestar, invoca web_search/);
   assert.match(prompt, /aunque creas saberlo/);
   assert.match(prompt, /2026-12-14T12:00:00\.000Z/);
+});
+
+test("an agent with its own tools is not told it has no internet", () => {
+  const model = { public: { id: "gemma-4-26b" }, upstream: "nvidia/Gemma-4-26B-A4B-NVFP4" };
+  const ask = (name: string) => withRuntimeContext(
+    { model: "gemma-4-26b", messages: [{ role: "user" as const, content: "hola" }],
+      tools: [{ type: "function" as const, function: { name, parameters: {} } }] },
+    model, { searchEnabled: true },
+  ).messages[0]!.content as string;
+  assert.match(ask("WebSearch"), /trae sus propias herramientas/);
+  assert.doesNotMatch(ask("WebSearch"), /NO tienes acceso a internet/);
+  assert.match(ask("calculate"), /NO tienes acceso a internet/);
 });
