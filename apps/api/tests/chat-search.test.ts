@@ -105,7 +105,9 @@ test("chat: la búsqueda en vivo muestra fuentes como chips y persisten al recar
     // The model is told the earlier turns are its memory, and gets them with the next message.
     await page.fill("#input", "¿Qué te pregunté antes?");
     await page.click("#send");
-    await page.waitForFunction(() => document.querySelectorAll(".msg.assistant .bubble").length >= 2, undefined, { timeout: 15_000 });
+    // Wait for the second reply to finish (the typing bubble appears first, before the upstream call).
+    await page.waitForFunction(() => [...document.querySelectorAll(".msg.assistant .bubble")]
+      .filter((el) => el.textContent?.includes("Soleado según la fuente")).length >= 2, undefined, { timeout: 15_000 });
     assert.ok(lastMessages.some((m) => m.role === "system" && /son tu memoria de la conversación/.test(String(m.content))));
     assert.ok(lastMessages.some((m) => m.role === "system" && /SÍ ves los mensajes anteriores/.test(String(m.content))));
     assert.ok(lastMessages.some((m) => m.role === "user" && String(m.content).includes("clima hoy en CDMX")));
