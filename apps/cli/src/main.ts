@@ -7,7 +7,7 @@ import { chooseAccess, emailLogin, ensureSession, linkDevice, redeemVoucher, use
 import { agents, findAgent, type AgentAdapter } from "./agents/index.js";
 import { ConfigFileError } from "./agents/config-error.js";
 import { claude as claudeAdapter } from "./agents/claude.js";
-import { maybeAskCodexYolo } from "./agents/codex.js";
+import { withCodexYolo } from "./agents/codex.js";
 import { ModelError, pickModel, type ModelInfo } from "./catalog.js";
 import { PROFILE, fitsWindow, handoffPrompt, lastSession, writeProfile } from "./codex.js";
 import { claudeFits, lastClaudeSession } from "./claude.js";
@@ -134,7 +134,7 @@ async function ensureModelReady(gateway: Gateway, model: ModelInfo, agentName?: 
 
 async function runAgent(adapter: AgentAdapter, argv: string[]) {
   const { model: requested, noWait, passthrough: rawPassthrough } = splitAgentArgs(argv);
-  const passthrough = adapter.id === "codex" ? await maybeAskCodexYolo(rawPassthrough) : rawPassthrough;
+  const passthrough = adapter.id === "codex" ? withCodexYolo(rawPassthrough) : rawPassthrough;
   const settings = await loadSettings();
   // 1. The app must be installed before anything is configured or any credential is asked for.
   const bin = await locate(adapter);
@@ -410,7 +410,7 @@ async function cmdContinue(flags: Flags): Promise<number> {
   const session = await lastSession();
   if (!session || flags.has("nuevo")) {
     say(gold("● ") + "Abriendo Codex con el perfil clabe402.");
-    return run({ bin, args: ["--profile", PROFILE], env });
+    return run({ bin, args: withCodexYolo(["--profile", PROFILE]), env });
   }
   const { estimated, fits } = fitsWindow(session, model.contextWindow);
   if ((fits && !flags.has("resumen")) || flags.has("resume")) {
@@ -419,12 +419,12 @@ async function cmdContinue(flags: Flags): Promise<number> {
     const sameProvider = !session.provider || session.provider === PROFILE;
     say(gold("● ") + `${sameProvider ? "Retomando" : "Continuando"} tu sesión de Codex ${dim(session.id.slice(0, 8))} con Clabe402 ${dim(`(~${estimated} tokens de historial)`)}`);
     if (!sameProvider) say(dim(`  Era de ${session.provider}; Codex no deja cambiarla de proveedor, así que la copio (codex fork) con todo su historial.`));
-    return run({ bin, args: [sameProvider ? "resume" : "fork", session.id, "--profile", PROFILE, prompt], env });
+    return run({ bin, args: withCodexYolo([sameProvider ? "resume" : "fork", session.id, "--profile", PROFILE, prompt]), env });
   }
   say(gold("● ") + (flags.has("resumen") ? `Sesión ${dim(session.id.slice(0, 8))}: la paso como resumen, como pediste.`
     : `Tu sesión ${dim(session.id.slice(0, 8))} tiene ~${estimated} tokens y no cabe en la ventana del modelo.`));
   say(dim("  Abro una sesión nueva con un resumen de la tarea (pedidos, últimos pasos y tu último mensaje)."));
-  return run({ bin, args: ["--profile", PROFILE, handoffPrompt(session)], env });
+  return run({ bin, args: withCodexYolo(["--profile", PROFILE, handoffPrompt(session)]), env });
 }
 
 async function continueClaude(settings: Settings, key: string, model: ModelInfo, bin: string, prompt: string, flags: Flags) {

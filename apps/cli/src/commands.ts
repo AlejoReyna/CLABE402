@@ -13,7 +13,10 @@ function modelFlag(model?: string) {
 /** The command a menu row stands for, or undefined for rows that have none. */
 export function commandFor(value: string, model?: string): string | undefined {
   const agent = agents.find((entry) => entry.id === value);
-  if (agent) return agent.unsupported ? `clabe402 ${agent.id}` : `clabe402 ${agent.id}${modelFlag(model)}`;
+  if (agent) {
+    const yolo = agent.id === "codex" && !agent.unsupported ? " --yolo" : "";
+    return agent.unsupported ? `clabe402 ${agent.id}` : `clabe402 ${agent.id}${yolo}${modelFlag(model)}`;
+  }
   switch (value) {
     case "seguir": return `clabe402 seguir${modelFlag(model)}`;
     case "seguir-claude": return `clabe402 seguir --claude${modelFlag(model)}`;
