@@ -24,6 +24,8 @@ jobs:
       TEST_BROWSER: chromium
     steps:
       - uses: actions/checkout@v4
+      - name: Docker Desktop (leave it running)
+        run: bash scripts/ensure-docker.sh
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -127,6 +129,8 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Docker Desktop (leave it running)
+        run: bash scripts/ensure-docker.sh
       - name: Build
         run: |
           bash scripts/ensure-docker.sh
