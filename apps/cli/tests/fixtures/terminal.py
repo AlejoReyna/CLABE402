@@ -18,6 +18,9 @@ while time.time() < deadline:
         except OSError:
             chunk = b""
         if not chunk:
+            done, code = os.waitpid(pid, os.WNOHANG)
+            if done:
+                status = code
             break
         out += chunk
     while steps and steps[0][0].encode() in out:
