@@ -1,6 +1,6 @@
 {
   "name": "clabe402",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Abre Codex, Claude Code, OpenCode o Grok Build con tu saldo de Clabe402 en pesos mexicanos.",
   "type": "module",
   "bin": {

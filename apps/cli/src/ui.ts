@@ -1,21 +1,99 @@
 import { createInterface } from "node:readline";
 
 /**
- * Terminal helpers with no dependencies: colors that respect NO_COLOR and pipes, a hidden prompt for secrets
- * and an arrow-key menu that falls back to numbered choices when the terminal is not interactive.
+ * Terminal UI primitives ("Obsidiana y Plata Acuñada") with zero external dependencies.
+ * - Truecolor (COLORTERM=truecolor|24bit) with automatic 256-color fallback.
+ * - Strict NO_COLOR and non-TTY / pipe degradation (zero ANSI escape codes).
+ * - Fixed 72-column layout (fits 74-80 col terminals) without alternate screen buffer.
  */
+export const WIDTH = 72;
+export const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const;
+
 export const tty = Boolean(process.stdout.isTTY);
 export const interactive = () => Boolean(process.stdin.isTTY && process.stdout.isTTY) && !process.env.CLABE402_NO_TTY;
-const colors = () => tty && !process.env.NO_COLOR && process.env.TERM !== "dumb";
-const paint = (code: string) => (text: string) => colors() ? `\x1b[${code}m${text}\x1b[0m` : text;
-export const gold = paint("33");
-export const green = paint("32");
-export const dim = paint("2");
-export const red = paint("31");
-export const bold = paint("1");
+
+/** Dynamic usable width (columns - 4 margin) for full-screen responsive layout. */
+export const termCols = () => Math.max(60, (process.stdout.columns || 80) - 4);
+export const termRows = () => Math.max(16, process.stdout.rows || 24);
+
+export type ColorMode = "truecolor" | "256" | "none";
+export function colorMode(): ColorMode {
+  if (!tty || process.env.NO_COLOR || process.env.TERM === "dumb") return "none";
+  const ct = process.env.COLORTERM ?? "";
+  return /^(truecolor|24bit)$/i.test(ct) ? "truecolor" : "256";
+}
+
+function fg(r: number, g: number, b: number, c256: number) {
+  return (text: string) => {
+    const m = colorMode();
+    if (m === "none") return text;
+    if (m === "truecolor") return `\x1b[38;2;${r};${g};${b}m${text}\x1b[0m`;
+    return `\x1b[38;5;${c256}m${text}\x1b[0m`;
+  };
+}
+
+function bg(r: number, g: number, b: number, c256: number) {
+  return (text: string) => {
+    const m = colorMode();
+    if (m === "none") return text;
+    if (m === "truecolor") return `\x1b[48;2;${r};${g};${b}m${text}\x1b[0m`;
+    return `\x1b[48;5;${c256}m${text}\x1b[0m`;
+  };
+}
+
+function style(code: string) {
+  return (text: string) => colorMode() === "none" ? text : `\x1b[${code}m${text}\x1b[0m`;
+}
+
+// Obsidiana y Plata Acuñada palette
+export const silver = fg(232, 236, 242, 254);
+export const mist = fg(168, 176, 189, 248);
+export const slate = fg(98, 106, 120, 242);
+export const amber = fg(217, 169, 78, 179);
+export const emerald = fg(74, 210, 149, 78);
+export const crimson = fg(224, 96, 104, 167);
+function bgCode(r: number, g: number, b: number, c256: number) {
+  const m = colorMode();
+  if (m === "none") return "";
+  return m === "truecolor" ? `\x1b[48;2;${r};${g};${b}m` : `\x1b[48;5;${c256}m`;
+}
+
+/** Paints a full row with the `surface` background, re-applying bg after inner ANSI resets. */
+export function surfaceRow(text: string, width = termCols() + 2) {
+  const padded = padVis(text, width);
+  const code = bgCode(30, 34, 42, 235);
+  if (!code) return padded;
+  return code + padded.replace(/\x1b\[0m/g, `\x1b[0m${code}`) + "\x1b[0m";
+}
+export const surface = bg(30, 34, 42, 235);
+export const bold = style("1");
+export const underline = style("4");
+
+// Backwards-compatible aliases used across existing modules
+export const gold = amber;
+export const green = emerald;
+export const dim = slate;
+export const red = crimson;
+
+// Strip ANSI escape codes for exact visible column alignment
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+export const stripAnsi = (text: string) => text.replace(ANSI_RE, "");
+export const visLen = (text: string) => [...stripAnsi(text)].length;
+export const padVis = (text: string, width: number) => text + " ".repeat(Math.max(0, width - visLen(text)));
+export const truncVis = (text: string, max: number) => {
+  const plain = stripAnsi(text);
+  const chars = [...plain];
+  return chars.length <= max ? text : chars.slice(0, Math.max(0, max - 1)).join("") + "…";
+};
 
 export const say = (line = "") => process.stdout.write(line + "\n");
 export const warn = (line: string) => process.stderr.write(line + "\n");
+
+/** Updates the terminal window/tab title via OSC 0 (no-op when piped). */
+export function setTerminalTitle(title: string) {
+  if (!tty) return;
+  process.stdout.write(`\x1b]0;${title.replace(/[\x00-\x1f\x7f]/g, "")}\x07`);
+}
 
 /** Thrown to stop the program with a message and an exit code, so callers can clean up first. */
 export class Exit extends Error {
@@ -29,9 +107,130 @@ export const fail = (message: string, code = 1): never => {
 
 export const mmss = (ms: number) => {
   const s = Math.max(0, Math.round(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
-export const money = (value: string) => "$" + Number(value).toFixed(2);
+export const money = (value: string | number) => "$" + Number(value).toFixed(2);
+
+/** Horizontal slate divider aligned with 2-space left margin. */
+export const rule = (width = termCols()) => `  ${slate("─".repeat(width))}`;
+
+/** Subscreen breadcrumb: `◈ CLABE 402  ›  <section>` + divider. */
+export function breadcrumb(section: string, extra?: string, width = termCols()) {
+  return [
+    `  ${amber("◈")} ${bold(silver("CLABE 402"))}  ${slate("›")}  ${mist(section)}${extra ? " " + extra : ""}`,
+    rule(width),
+  ].join("\n");
+}
+
+/** Compact 7-row Plata Acuñada eagle emblem scaled from ultra-hd-aguila.txt. */
+const EAGLE_LOGO = [
+  "   ⣤⠤⢴⣿⣿⣿⣯     ",
+  "   ⡎⠓⣺⣼⣿⣿⣿⣇    ",
+  "   ⢣⣾⣿⣿⣿⣿⣿⣿    ",
+  "  ⣰⣿⣿⣿⣿⣿⣿⣿⠟   ",
+  " ⣰⣿⣿⣿⣿⣿⣿⡿⠁    ",
+  "⠰⢿⣿⣿⣿⢿⣿⠻⣇     ",
+  "⣠⣿⡿⠿⠃⠐⠚⠓⠚⠒⠂  ",
+] as const;
+
+/** Variación A · Minimal full-width header with Plata Acuñada Braille eagle emblem. */
+export function renderHeaderMinimal(opts: {
+  version: string;
+  handle?: string;
+  balanceMxn?: string;
+  modelName?: string;
+  gpuLabel?: string;
+  cwd?: string;
+  width?: number;
+}): string[] {
+  const w = opts.width ?? termCols();
+  const statusBody = opts.handle
+    ? `${mist("@" + opts.handle)}  ${slate("·")}  ${mist("Saldo")} ${bold(emerald(money(opts.balanceMxn ?? "0") + " MXN"))}`
+      + (opts.modelName ? `  ${slate("·")}  ${silver(opts.modelName)}${opts.gpuLabel ? " " + slate(`(${opts.gpuLabel})`) : ""}` : "")
+    : `${slate("○")} ${mist("Sin sesión activa")}  ${slate("·")}  ${amber("Inicia sesión en tu navegador")}`;
+
+  const rightLines: string[] = [
+    "",
+    `${bold(silver("CLABE 402"))}  ${slate("v" + opts.version)}`,
+    mist("Inferencia IA en MXN para tus agentes de código"),
+    "",
+    statusBody,
+    opts.cwd ? slate(truncVis(opts.cwd, Math.max(20, w - 20))) : "",
+    "",
+  ];
+
+  const headerRows = EAGLE_LOGO.map((art, i) => {
+    const right = rightLines[i] ?? "";
+    return right ? `  ${silver(art)}  ${right}` : `  ${silver(art)}`;
+  });
+
+  return [...headerRows, "", rule(w)];
+}
+
+/** Rounded Unicode box (`╭─ title ──╮` ... `╰──╯`), 72 cols total (70 inner). */
+export function box(title: string, bodyLines: string[], innerWidth = WIDTH - 2): string[] {
+  const topTitle = title ? `─ ${bold(silver(title))} ` : "─";
+  const topFill = Math.max(1, innerWidth - visLen(topTitle));
+  const top = `  ${slate("╭")}${slate("─")}${title ? ` ${bold(silver(title))} ` : ""}${slate("─".repeat(topFill) + "╮")}`;
+  const rows = bodyLines.map((line) => `  ${slate("│")}${padVis(line, innerWidth)}${slate("│")}`);
+  const bottom = `  ${slate("╰" + "─".repeat(innerWidth) + "╯")}`;
+  return [top, ...rows, bottom];
+}
+
+/** 24-block progress bar in amber / slate. */
+export function progressBar(pct: number, width = 24) {
+  const clamped = Math.max(0, Math.min(100, pct));
+  const filled = Math.round((clamped / 100) * width);
+  return amber("█".repeat(filled)) + slate("░".repeat(width - filled));
+}
+
+/** Clears `count` previously printed terminal lines relative to the cursor (no alternate screen buffer). */
+export function clearLines(count: number) {
+  if (!tty || count <= 0) return;
+  process.stdout.write(`\x1b[${count}A`);
+  for (let i = 0; i < count; i++) process.stdout.write("\r\x1b[2K\n");
+  process.stdout.write(`\x1b[${count}A`);
+}
+
+/** Multi-line live block that redraws in-place in TTY and prints sparse plain lines when piped. */
+export function liveBlock() {
+  let drawn = 0;
+  let lastPlain = "";
+  let lastPrinted = 0;
+  return {
+    update(lines: string[], pipeLine?: string) {
+      if (tty) {
+        const flat = lines.flatMap((l) => l.split("\n"));
+        if (drawn) process.stdout.write(`\x1b[${drawn}A`);
+        for (const line of flat) process.stdout.write("\r\x1b[2K" + line + "\n");
+        if (drawn > flat.length) {
+          for (let i = flat.length; i < drawn; i++) process.stdout.write("\r\x1b[2K\n");
+          process.stdout.write(`\x1b[${drawn - flat.length}A`);
+        }
+        drawn = flat.length;
+      } else if (pipeLine) {
+        const key = pipeLine.replace(/\d+:\d\d/g, "");
+        if (key !== lastPlain || Date.now() - lastPrinted > 20_000) {
+          say(pipeLine);
+          lastPlain = key;
+          lastPrinted = Date.now();
+        }
+      }
+    },
+    clear() {
+      clearLines(drawn);
+      drawn = 0;
+    },
+    done(finalLines: string | string[]) {
+      const list = Array.isArray(finalLines) ? finalLines : [finalLines];
+      if (tty) {
+        clearLines(drawn);
+        drawn = 0;
+      }
+      for (const line of list) say(line);
+    },
+  };
+}
 
 /** One status line that redraws in a terminal and prints sparse lines when piped (e.g. inside Codex `!`). */
 export function ticker() {
@@ -42,14 +241,14 @@ export function ticker() {
       if (tty) {
         process.stdout.write("\r\x1b[2K" + text);
       } else if (text.replace(/\d+:\d\d/g, "") !== lastText.replace(/\d+:\d\d/g, "") || Date.now() - lastPrinted > 20_000) {
-        say(text);
+        say(stripAnsi(text));
         lastPrinted = Date.now();
       }
       lastText = text;
     },
     done(text: string) {
       if (tty) process.stdout.write("\r\x1b[2K");
-      say(text);
+      say(tty ? text : stripAnsi(text));
     },
   };
 }
@@ -80,7 +279,7 @@ export async function readSecret(prompt: string) {
   }
 }
 
-/** Reads a visible answer (a phone number, a model id). */
+/** Reads a visible answer (a phone number, a model id, an email or OTP). */
 export async function ask(prompt: string) {
   if (!process.stdin.isTTY) return pipedLine();
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
@@ -105,37 +304,118 @@ export function menuKey(key: string, index: number, count: number): number | "en
   return index;
 }
 
-export type Choice<T extends string> = { value: T; label: string; hint?: string; gapBefore?: boolean };
+export type Choice<T extends string> = {
+  value: T;
+  label: string;
+  hint?: string;
+  right?: string;
+  section?: string;
+  gapBefore?: boolean;
+};
+
+export type SelectOptions = {
+  /** Number each row (1..N) and align labels to this column width. */
+  labelWidth?: number;
+  numbered?: boolean;
+  footer?: string;
+  footerRight?: string;
+  /** Clear the entire rendered block (including `headerLines`) on selection before handing off TTY. */
+  clearOnSelect?: boolean;
+  /** Render in full-screen alternate buffer (`\x1b[?1049h`) with bottom-pinned footer and resize support. */
+  fullScreen?: boolean;
+  /** Optional header lines (or dynamic builder receiving current width). */
+  headerLines?: string[] | ((width: number) => string[]);
+};
 
 /**
- * Arrow keys (or a number) + Enter. Ctrl+C or Esc cancels. Without a terminal it stops with a hint instead.
- * Draws only the list: no banners, no full-screen redraws.
+ * Arrow keys (or j/k or 1-9) + Enter. Ctrl+C or Esc cancels.
+ * In `fullScreen` mode, uses the alternate screen buffer and restores the native terminal cleanly on exit.
  */
-export async function select<T extends string>(title: string, choices: Choice<T>[]): Promise<T> {
+export async function select<T extends string>(title: string, choices: Choice<T>[], opts: SelectOptions = {}): Promise<T> {
   if (!interactive()) {
     fail(`${title.replace(/[¿?]/g, "")}: hace falta una terminal interactiva. ${nonInteractiveHint}`, 2);
   }
   const input = process.stdin;
   let index = 0;
-  const lines = () => choices.flatMap((choice, i) => [
-    ...(choice.gapBefore ? [""] : []),
-    (i === index ? gold("› ") + bold(choice.label) : "  " + choice.label) + (choice.hint ? dim("  " + choice.hint) : ""),
-  ]);
+  const labelWidth = opts.labelWidth ?? Math.max(...choices.map((c) => visLen(c.label))) + 2;
+  const numbered = opts.numbered ?? true;
+  const full = Boolean(opts.fullScreen);
+
+  const buildRows = (w: number) => {
+    const out: string[] = [];
+    choices.forEach((choice, i) => {
+      if (choice.section) {
+        if (i > 0) out.push("");
+        out.push(`  ${bold(slate(choice.section))}`);
+      } else if (choice.gapBefore) {
+        out.push("");
+      }
+      const active = i === index;
+      const cursor = active ? bold(amber("›")) : " ";
+      const num = numbered ? (active ? bold(silver(String(i + 1))) : slate(String(i + 1))) + "  " : "";
+      const name = active ? bold(silver(padVis(choice.label, labelWidth))) : mist(padVis(choice.label, labelWidth));
+      const tail = choice.right ?? (choice.hint ? slate(choice.hint) : "");
+      const row = `  ${cursor} ${num}${name}${tail}`;
+      out.push(active ? surfaceRow(row, w + 2) : row);
+    });
+    return out;
+  };
+
+  const buildFooter = (w: number) => {
+    if (!opts.footer) return [];
+    const left = slate(opts.footer);
+    const right = opts.footerRight ? slate(opts.footerRight) : "";
+    const gap = right ? Math.max(2, w - visLen(left) - visLen(right)) : 0;
+    return [rule(w), right ? `  ${left}${" ".repeat(gap)}${right}` : `  ${left}`];
+  };
+
   let drawn = 0;
-  const draw = () => {
+  let headerCount = 0;
+
+  const drawFull = () => {
+    const w = termCols();
+    const h = termRows();
+    const hdr = typeof opts.headerLines === "function" ? opts.headerLines(w) : (opts.headerLines ?? []);
+    const top: string[] = ["", ...hdr];
+    if (title) top.push(`  ${bold(silver(title))}`, "");
+    const body = buildRows(w);
+    const foot = buildFooter(w);
+    const content = [...top, ...body];
+    const spacerCount = Math.max(1, h - content.length - foot.length - 1);
+    const frame = [...content, ...Array<string>(spacerCount).fill(""), ...foot];
+    process.stdout.write("\x1b[H\x1b[2J" + frame.join("\n"));
+  };
+
+  const drawInline = () => {
+    const w = WIDTH;
+    const out = [...buildRows(w), ...(opts.footer ? ["", ...buildFooter(w)] : [])];
     if (drawn) process.stdout.write(`\x1b[${drawn}A`);
-    const out = lines();
     for (const line of out) process.stdout.write("\r\x1b[2K" + line + "\n");
     drawn = out.length;
   };
-  say(title);
-  process.stdout.write("\x1b[?25l");
-  draw();
+
+  if (full) {
+    process.stdout.write("\x1b[?1049h\x1b[?25l");
+    drawFull();
+  } else {
+    const hdr = typeof opts.headerLines === "function" ? opts.headerLines(WIDTH) : (opts.headerLines ?? []);
+    headerCount = hdr.length + (title ? 2 : 0);
+    for (const line of hdr) say(line);
+    if (title) {
+      say(`  ${bold(silver(title))}`);
+      say();
+    }
+    process.stdout.write("\x1b[?25l");
+    drawInline();
+  }
+
+  const onResize = () => { if (full) drawFull(); };
+  process.stdout.on("resize", onResize);
   const wasRaw = input.isRaw;
   input.setRawMode(true);
   input.resume();
   try {
-    return await new Promise<T>((resolve, reject) => {
+    const picked = await new Promise<T>((resolve, reject) => {
       const onData = (data: Buffer) => {
         const action = menuKey(data.toString("utf8"), index, choices.length);
         if (action === "cancel" || action === "enter") {
@@ -144,8 +424,94 @@ export async function select<T extends string>(title: string, choices: Choice<T>
           else resolve(choices[index]!.value);
         } else if (action !== index) {
           index = action;
-          draw();
+          if (full) drawFull(); else drawInline();
         }
+      };
+      input.on("data", onData);
+    });
+    if (!full && opts.clearOnSelect) clearLines(drawn + headerCount);
+    return picked;
+  } finally {
+    process.stdout.off("resize", onResize);
+    input.setRawMode(wasRaw);
+    input.pause();
+    process.stdout.write(full ? "\x1b[?25h\x1b[?1049l" : "\x1b[?25h");
+  }
+}
+
+/**
+ * Interactive CoDi top-up selector: ←/→ (or h/l) picks amount chip ($10 / $20 / $50 / Otro),
+ * ↑/↓ (or j/k or 1/2) picks Push vs QR, Enter confirms, Esc/Ctrl+C cancels.
+ */
+export async function selectCodiCharge(opts: {
+  allowCent?: boolean;
+  defaultAmount?: number;
+  defaultMethod?: "push" | "qr";
+} = {}): Promise<{ amount: number | "otro"; method: "push" | "qr" }> {
+  if (!interactive()) fail("Recargar saldo: hace falta una terminal interactiva.", 2);
+  const amounts: (number | "otro")[] = opts.allowCent ? [10, 20, 50, 0.01, "otro"] : [10, 20, 50, "otro"];
+  let amtIdx = Math.max(0, amounts.indexOf(opts.defaultAmount ?? 20));
+  let method: "push" | "qr" = opts.defaultMethod ?? "push";
+
+  const lines = () => {
+    const chips = amounts.map((v, i) => {
+      const active = i === amtIdx;
+      const text = v === "otro" ? "[ Otro ]" : v === 0.01 ? "[ $0.01 ]" : active ? `[ $${v} MXN ]` : `[ $${v} ]`;
+      return active ? `${bold(amber("›"))} ${bold(silver(text))}` : `  ${slate(text)}`;
+    }).join("   ");
+
+    const m1 = method === "push";
+    const row1 = `  ${m1 ? bold(amber("›")) : " "} ${m1 ? bold(silver("1")) : slate("1")}  ${m1 ? bold(silver(padVis("Notificación push al celular", 32))) : mist(padVis("Notificación push al celular", 32))}${slate("Llega directo a tu app bancaria")}`;
+    const row2 = `  ${!m1 ? bold(amber("›")) : " "} ${!m1 ? bold(silver("2")) : slate("2")}  ${!m1 ? bold(silver(padVis("Código QR en terminal", 32))) : mist(padVis("Código QR en terminal", 32))}${slate("Escanea desde cualquier banco MX")}`;
+    return [
+      `  ${bold(silver("Elige un monto en MXN:"))}`,
+      `    ${chips}`,
+      "",
+      `  ${bold(silver("Método de pago CoDi:"))}`,
+      m1 ? surfaceRow(row1, termCols() + 2) : row1,
+      !m1 ? surfaceRow(row2, termCols() + 2) : row2,
+      "",
+      rule(),
+      `  ${slate("←/→ monto  ·  ↑/↓ método  ·  Enter generar cobro  ·  Esc volver")}`,
+    ];
+  };
+
+  const input = process.stdin;
+  let drawn = 0;
+  const draw = () => {
+    if (drawn) process.stdout.write(`\x1b[${drawn}A`);
+    const out = lines();
+    for (const line of out) process.stdout.write("\r\x1b[2K" + line + "\n");
+    drawn = out.length;
+  };
+
+  process.stdout.write("\x1b[?25l");
+  draw();
+  const wasRaw = input.isRaw;
+  input.setRawMode(true);
+  input.resume();
+  try {
+    return await new Promise((resolve, reject) => {
+      const onData = (data: Buffer) => {
+        const key = data.toString("utf8");
+        if (key === "\x03" || key === "\x1b") {
+          input.off("data", onData);
+          reject(new Exit("Cancelado.", 130));
+          return;
+        }
+        if (key === "\r" || key === "\n") {
+          input.off("data", onData);
+          clearLines(drawn);
+          resolve({ amount: amounts[amtIdx]!, method });
+          return;
+        }
+        if (key === "\x1b[C" || key === "l") amtIdx = (amtIdx + 1) % amounts.length;
+        else if (key === "\x1b[D" || key === "h") amtIdx = (amtIdx - 1 + amounts.length) % amounts.length;
+        else if (key === "\x1b[A" || key === "\x1b[B" || key === "j" || key === "k") method = method === "push" ? "qr" : "push";
+        else if (key === "1") method = "push";
+        else if (key === "2") method = "qr";
+        else return;
+        draw();
       };
       input.on("data", onData);
     });
@@ -159,7 +525,7 @@ export async function select<T extends string>(title: string, choices: Choice<T>
 /** Yes/no question; without a terminal it never waits and takes the default. */
 export async function confirm(question: string, fallback = true) {
   if (!interactive()) return fallback;
-  const answer = (await ask(`${question} ${fallback ? "[S/n]" : "[s/N]"} `)).toLowerCase();
+  const answer = (await ask(`  ${mist(question)} ${slate(fallback ? "[S/n]" : "[s/N]")} `)).toLowerCase();
   if (!answer) return fallback;
   return ["s", "si", "sí", "y", "yes"].includes(answer);
 }
