@@ -31,7 +31,7 @@
           <p id="thread-empty" class="panel-note">Aquí aparecerán tus conversaciones.</p>
         </div>
         <div class="panel-foot">
-          <p class="panel-note"><span data-icon="lock"></span><span>Tus hilos viven solo en este navegador. No guardamos prompts en servidor.</span></p>
+          <p class="panel-note"><span data-icon="lock"></span><span>Tus hilos se guardan en tu cuenta para que los veas en cualquier equipo. Bórralos cuando quieras.</span></p>
           <p class="panel-links"><button id="open-apps" class="link-btn" type="button" title="Usar Clabe402 en Codex, Claude Code, OpenCode o Grok">Otra app ↗</button><button id="open-privacy" class="link-btn" type="button">Privacidad</button><button id="clear-threads" class="link-btn" type="button">Borrar todos</button></p>
         </div>
       </div>
@@ -137,21 +137,22 @@
           <p class="muted">En corto y sin letra chica. La versión completa vive en <a href="./privacidad.html">Privacidad</a>.</p>
           <h3>Lo que NO guardamos</h3>
           <ul class="prose-list">
-            <li><strong>Lo que escribes ni lo que responde el modelo.</strong> Tu mensaje pasa por nuestro servidor hacia el modelo y la respuesta regresa a ti, pero no guardamos el texto.</li>
-            <li><strong>Tus conversaciones.</strong> La lista de hilos vive solo en este navegador.</li>
+            <li><strong>Lo que mandas por la API ni lo que responde el modelo.</strong> Tu mensaje pasa por nuestro servidor hacia el modelo y la respuesta regresa a ti, sin guardar el texto. Los hilos de este chat son la excepción (abajo).</li>
+            <li><strong>Tus imágenes.</strong> Las que adjuntas en el chat se quedan en este navegador.</li>
             <li>Tu nombre, correo o teléfono. Usar el chat no los pide.</li>
             <li>Cookies, analítica ni rastreadores en esta página.</li>
           </ul>
           <h3>Lo que SÍ guardamos</h3>
           <ul class="prose-list">
             <li><strong>Una cuenta anónima</strong> con saldo. Su clave se queda en este navegador.</li>
+            <li><strong>Tus hilos de este chat</strong> (texto, sin imágenes), en tu cuenta, para que tu historial te siga a otro equipo. Solo tu clave los lee; al borrar un hilo o todos, se borran también de ahí.</li>
             <li><strong>Cada uso:</strong> modelo, tokens de entrada/salida, costo y hora — lo necesario para cobrarte exacto.</li>
             <li><strong>Si pagas con CoDi:</strong> monto, estado del cobro y referencia. Tus datos bancarios los ven tu banco y el procesador, no nosotros.</li>
             <li><strong>Errores del servicio:</strong> qué ruta falló, el código de error y la hora, para arreglarlo. Sin tu texto ni tu cuenta.</li>
           </ul>
         </section>
         <section id="view-clear" class="modal-view" hidden>
-          <p class="muted">Se borran todos los hilos guardados en este navegador. Tu saldo y tu cuenta no se tocan.</p>
+          <p class="muted">Se borran todos tus hilos, en este navegador y en tu cuenta. Tu saldo no se toca.</p>
           <div class="modal-actions">
             <button type="button" class="btn-ghost md-ripple" data-modal-close>Cancelar</button>
             <button type="button" class="btn-platinum md-ripple-dark" id="confirm-clear">Borrar todos los hilos</button>

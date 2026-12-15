@@ -311,3 +311,14 @@ test("an agent with its own tools is not told it has no internet", () => {
   assert.doesNotMatch(ask("WebSearch"), /NO tienes acceso a internet/);
   assert.match(ask("calculate"), /NO tienes acceso a internet/);
 });
+
+test("the runtime prompt tells every model it sees the earlier messages of the thread, and nothing beyond them", () => {
+  for (const model of [
+    { public: { id: "gemma-4-26b" }, upstream: "nvidia/Gemma-4-26B-A4B-NVFP4" },
+    { public: { id: "qwen3-1.7b" }, upstream: "Qwen/Qwen3-1.7B" },
+  ]) {
+    const prompt = runtimeSystemPrompt(model, {}, false);
+    assert.match(prompt, /SÍ ves los mensajes anteriores que vienen en esta solicitud/);
+    assert.match(prompt, /no ves otros hilos ni sesiones anteriores/);
+  }
+});

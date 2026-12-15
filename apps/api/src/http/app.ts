@@ -29,6 +29,7 @@ import { docsHostSite } from "./docs-site.js";
 import { createAdminRouter } from "./admin.js";
 import { createAuditRouter } from "./audit.js";
 import { createEmailLoginRouter } from "./email-login.js";
+import { ChatThreadStore, threadBody } from "../adapters/chat-threads.js";
 import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
 import { ActiveSeats, InflightGate, releaseWhenDone } from "../domain/capacity.js";
@@ -179,7 +180,7 @@ export function createApp({
     origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin,
       ...terminalOrigins].includes(origin) ? origin : undefined,
     allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session", "X-Clabe402-Events"],
-    allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     maxAge: 600,
   }));
   if (inviteRequired) {
@@ -199,9 +200,14 @@ export function createApp({
     maxSize: 3 * 1024 * 1024,
     onError: () => apiError(413, "payload_too_large", "La solicitud supera el tamaño permitido."),
   });
+  // A saved chat thread is text only, but 200 long replies can pass the small limit.
+  const threadBodyLimit = bodyLimit({
+    maxSize: 1536 * 1024,
+    onError: () => apiError(413, "payload_too_large", "La solicitud supera el tamaño permitido."),
+  });
   app.use("*", async (c, next) =>
     (c.req.path.endsWith("/chat/completions") || c.req.path.endsWith("/responses") || c.req.path.endsWith("/messages")
-      ? chatBody : smallBody)(c, next));
+      ? chatBody : c.req.path.startsWith("/v1/chat/threads/") ? threadBodyLimit : smallBody)(c, next));
   app.onError((_error, c) => {
     console.error("Error interno", c.req.method, c.req.routePath);
     return apiError(500, "internal_error", "El servicio no pudo completar la solicitud.");
@@ -993,6 +999,35 @@ export function createApp({
       });
     }
     return c.json(outcome.value, 201);
+  });
+  // Chat web threads saved per account (017_chat_threads), so the history follows the account across devices.
+  const chatThreads = new ChatThreadStore(store.pool);
+  const threadId = z.string().uuid();
+  authenticated.get("/chat/threads", async (c) => {
+    if (!await store.rate("threads:read:" + c.get("account"), 60)) return limit();
+    return c.json({ data: await chatThreads.list(c.get("account")) });
+  });
+  authenticated.put("/chat/threads/:id", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("threads:write:" + account, 120)) return limit();
+    const id = threadId.safeParse(c.req.param("id"));
+    const input = threadBody.safeParse(await c.req.json().catch(() => null));
+    if (!id.success || !input.success) return apiError(400, "invalid_thread", "Revisa el hilo que intentas guardar.");
+    return c.json(await chatThreads.put(account, id.data, input.data));
+  });
+  authenticated.delete("/chat/threads/:id", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("threads:write:" + account, 120)) return limit();
+    const id = threadId.safeParse(c.req.param("id"));
+    if (!id.success) return apiError(400, "invalid_thread", "Revisa el hilo que intentas borrar.");
+    await chatThreads.remove(account, id.data);
+    return c.json({ ok: true });
+  });
+  authenticated.delete("/chat/threads", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("threads:write:" + account, 120)) return limit();
+    await chatThreads.clear(account);
+    return c.json({ ok: true });
   });
   authenticated.post("/threads/notify", async (c) => {
     const account = c.get("account");
