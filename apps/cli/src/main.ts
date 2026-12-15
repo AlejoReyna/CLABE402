@@ -7,6 +7,7 @@ import { chooseAccess, emailLogin, ensureSession, linkDevice, redeemVoucher, use
 import { agents, findAgent, type AgentAdapter } from "./agents/index.js";
 import { ConfigFileError } from "./agents/config-error.js";
 import { claude as claudeAdapter } from "./agents/claude.js";
+import { maybeAskCodexYolo } from "./agents/codex.js";
 import { ModelError, pickModel, type ModelInfo } from "./catalog.js";
 import { PROFILE, fitsWindow, handoffPrompt, lastSession, writeProfile } from "./codex.js";
 import { claudeFits, lastClaudeSession } from "./claude.js";
@@ -132,7 +133,8 @@ async function ensureModelReady(gateway: Gateway, model: ModelInfo, agentName?: 
 }
 
 async function runAgent(adapter: AgentAdapter, argv: string[]) {
-  const { model: requested, noWait, passthrough } = splitAgentArgs(argv);
+  const { model: requested, noWait, passthrough: rawPassthrough } = splitAgentArgs(argv);
+  const passthrough = adapter.id === "codex" ? await maybeAskCodexYolo(rawPassthrough) : rawPassthrough;
   const settings = await loadSettings();
   // 1. The app must be installed before anything is configured or any credential is asked for.
   const bin = await locate(adapter);
