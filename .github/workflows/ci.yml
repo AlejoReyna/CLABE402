@@ -19,7 +19,8 @@ jobs:
     runs-on: [self-hosted, macOS, clabe402]
     timeout-minutes: 20
     env:
-      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
+      # 55432, not 5432: the Mac runner already has Postgres on 5432 (no role "postgres").
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
       TEST_BROWSER: chromium
     steps:
       - uses: actions/checkout@v4
@@ -41,20 +42,38 @@ jobs:
             pnpm --filter api exec playwright install chromium
           fi
       # Service containers are Linux self-hosted only; on macOS use Docker on the runner.
+      # docker exec pg_isready does not prove the host port is this container. On this Mac,
+      # 127.0.0.1:5432 is a local Postgres, so publish 55432 and wait for that URL.
       - name: Postgres (Docker)
         run: |
           docker rm -f gha-postgres 2>/dev/null || true
           docker run -d --rm --name gha-postgres \
             -e POSTGRES_HOST_AUTH_METHOD=trust \
-            -p 5432:5432 \
+            -e POSTGRES_USER=postgres \
+            -p 127.0.0.1:55432:5432 \
             postgres:16
+          cat > apps/api/.ci-pg-ready.mjs <<'EOF'
+          import pg from "pg";
+          const client = new pg.Client({ connectionString: process.env.TEST_DATABASE_URL });
+          await client.connect();
+          const { rows } = await client.query("select current_user as u");
+          await client.end();
+          if (rows[0].u !== "postgres") {
+            console.error(`connected as ${rows[0].u}, expected postgres`);
+            process.exit(1);
+          }
+          EOF
+          err=""
           for i in $(seq 1 60); do
             if docker exec gha-postgres pg_isready -U postgres >/dev/null 2>&1; then
-              exit 0
+              if err=$(node apps/api/.ci-pg-ready.mjs 2>&1); then
+                exit 0
+              fi
             fi
             sleep 1
           done
-          echo "Postgres did not become ready in time"
+          echo "Postgres at $TEST_DATABASE_URL did not accept role postgres"
+          echo "$err"
           docker logs gha-postgres || true
           exit 1
       - run: DATABASE_URL="$TEST_DATABASE_URL" pnpm --filter api migrate
