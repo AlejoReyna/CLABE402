@@ -189,7 +189,7 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
         undefined,
         { timeout: 20_000 },
       );
-      await page.click("#modal-close");
+      // Success calls closeModal() in the chat; no second dismiss needed.
       assert.deepEqual(errors, []);
       await close();
 
