@@ -29,9 +29,11 @@ import { docsHostSite } from "./docs-site.js";
 import { createAdminRouter } from "./admin.js";
 import { createAuditRouter } from "./audit.js";
 import { createEmailLoginRouter } from "./email-login.js";
+import { ChatThreadStore, threadBody } from "../adapters/chat-threads.js";
 import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
-import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
+import { ActiveSeats, InflightGate, releaseWhenDone } from "../domain/capacity.js";
+import type { SeatPolicy, SeatRefusal } from "../domain/capacity.js";
 import type { catalog } from "../domain/catalog.js";
 import type { TrialInfo } from "../domain/promo.js";
 import { chatCatalog, chatVisible } from "../domain/chat-catalog.js";
@@ -81,6 +83,11 @@ type Deps = {
   priorityCampaigns?: string[];
   /** Public in-flight requests on the GPU model, in total and per account. Undefined = no cap. */
   publicGpuInflight?: { total: number; perAccount: number };
+  /**
+   * Cap on people using the GPU at once (GPU_ACTIVE_USERS_*). One seat pool is reserved for judges
+   * (PRIORITY_CAMPAIGNS) and one for the owner's accounts. `models` limits it to those public ids; empty = every model.
+   */
+  activeSeats?: { policy: SeatPolicy; ownerAccounts: string[]; models: string[] };
   /** Requests per minute for one priority account. */
   priorityRatePerMinute?: number;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
@@ -125,10 +132,13 @@ function clientIp(c: Context) {
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
-  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
+  priorityCampaigns = [], publicGpuInflight, activeSeats, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
   earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost, emailLogin,
 }: Deps) {
   const app = new Hono();
+  // Cap on people active on the GPU at once, with seats kept for judges and for the owner (GPU_ACTIVE_USERS_*).
+  const seats = activeSeats ? new ActiveSeats(activeSeats.policy) : undefined;
+  const ownerAccounts = new Set(activeSeats?.ownerAccounts ?? []);
   const emailDigest = (email: string) => charges.recipientKey("login-email:" + email.trim().toLowerCase());
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin, emailDigest);
   const giftVoucherService = giftVouchers ?? new GiftVouchers(store, undefined, publicOrigin);
@@ -171,7 +181,7 @@ export function createApp({
     origin: (origin) => ["tauri://localhost", "http://tauri.localhost", "https://tauri.localhost", publicOrigin,
       ...terminalOrigins].includes(origin) ? origin : undefined,
     allowHeaders: ["Authorization", "Content-Type", "Last-Event-ID", "X-RefillMX-Session", "X-Clabe402-Events"],
-    allowMethods: ["GET", "POST", "PATCH", "OPTIONS"],
+    allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
     maxAge: 600,
   }));
   if (inviteRequired) {
@@ -191,9 +201,14 @@ export function createApp({
     maxSize: 3 * 1024 * 1024,
     onError: () => apiError(413, "payload_too_large", "La solicitud supera el tamaño permitido."),
   });
+  // A saved chat thread is text only, but 200 long replies can pass the small limit.
+  const threadBodyLimit = bodyLimit({
+    maxSize: 1536 * 1024,
+    onError: () => apiError(413, "payload_too_large", "La solicitud supera el tamaño permitido."),
+  });
   app.use("*", async (c, next) =>
     (c.req.path.endsWith("/chat/completions") || c.req.path.endsWith("/responses") || c.req.path.endsWith("/messages")
-      ? chatBody : smallBody)(c, next));
+      ? chatBody : c.req.path.startsWith("/v1/chat/threads/") ? threadBodyLimit : smallBody)(c, next));
   app.onError((_error, c) => {
     console.error("Error interno", c.req.method, c.req.routePath);
     return apiError(500, "internal_error", "El servicio no pudo completar la solicitud.");
@@ -211,11 +226,16 @@ export function createApp({
   app.get("/v1/gpu/status", async (c) => {
     if (!await store.rate("gpu-status:ip:" + clientIp(c), 30, 60)) return limit();
     c.header("Cache-Control", "no-store");
+    // With the cap on: how many people are active, and whether a newcomer would still get a public seat.
+    const seatsNow = seats?.snapshot();
+    const seatInfo = seatsNow ? { seats: {
+      active: seatsNow.active, total: seatsNow.total, public_free: seatsNow.capacity.public - seatsNow.used.public,
+    } } : {};
     if (!gpuStatus) {
       const now = new Date().toISOString();
-      return c.json({ state: "ready", since: null, normal_seconds: 0, checked_at: now } satisfies GpuStatus);
+      return c.json({ ...({ state: "ready", since: null, normal_seconds: 0, checked_at: now } satisfies GpuStatus), ...seatInfo });
     }
-    return c.json(await gpuStatus());
+    return c.json({ ...await gpuStatus(), ...seatInfo });
   });
   const emailLoginEnabled = Boolean(emailLogin?.enabled);
   app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled, email_login: emailLoginEnabled }));
@@ -801,6 +821,41 @@ export function createApp({
     }
   }
 
+  /** The answer for someone who arrives with every seat they may take held by someone else. Nothing is charged. */
+  function gpuFull(refusal: SeatRefusal) {
+    const minutes = Math.ceil(refusal.retryAfterSeconds / 60);
+    const when = minutes <= 1 ? "en un minuto" : `en unos ${minutes} minutos`;
+    const response = apiError(429, "gpu_full",
+      `Clabe402 está lleno: la GPU ya atiende a ${refusal.active} personas a la vez, el máximo para que todos reciban ` +
+      `respuestas rápidas. Se abre un lugar en cuanto alguien termina; intenta de nuevo ${when}. Este intento no se cobró.`,
+      { retry_after_seconds: refusal.retryAfterSeconds });
+    response.headers.set("Retry-After", String(refusal.retryAfterSeconds));
+    return response;
+  }
+  /**
+   * Seat check for one inference: the owner's accounts and judges sit in their reserved pools first, then in the
+   * public one; everyone else only in the public one. A request refused further on (no balance, GPU starting)
+   * gives a seat it had just taken straight back.
+   */
+  async function seatLane(account: string, priority: boolean, model: Model, run: () => Promise<Response>) {
+    if (!seats || (activeSeats!.models.length && !activeSeats!.models.includes(model.public.id))) return run();
+    const kind = ownerAccounts.has(account) ? "owner" : priority ? "judge" : "public";
+    const release = seats.enter(account, kind);
+    if (typeof release !== "function") return gpuFull(release);
+    let response: Response;
+    try {
+      response = await run();
+    } catch (error) {
+      release(false);
+      throw error;
+    }
+    if (!response.ok) {
+      release(false);
+      return response;
+    }
+    return releaseWhenDone(response, () => release(true));
+  }
+
   // Resumable live streams (T8): replay frames after `after` and follow the rest live.
   authenticated.post("/chat/streams/:id/cancel", async (c) => {
     return chat.cancelStream(c.req.param("id"), c.get("account"))
@@ -825,12 +880,12 @@ export function createApp({
     });
     const resolved = await prepareInference(c, account, input.data);
     if ("error" in resolved) return resolved.error;
-    return trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
+    return trialLane(c, account, resolved.model, (model) => seatLane(account, priority, model, () => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
       sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
       clabe402Events: c.req.header("X-Clabe402-Events") === "1", liveEligible: true,
       clabe402Web: input.data.clabe402_web === true,
-    })));
+    }))));
   });
 
   authenticated.post("/responses", async (c) => {
@@ -846,7 +901,7 @@ export function createApp({
     const chatRequest = toChatRequest(input.data);
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return resolved.error;
-    return trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
+    return trialLane(c, account, resolved.model, (model) => seatLane(account, priority, model, () => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
@@ -858,7 +913,7 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    })));
+    }))));
   });
   // Anthropic Messages for Claude Code (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN). Claude Code also sends
   // background requests for Claude model ids (Haiku) unless ANTHROPIC_DEFAULT_HAIKU_MODEL is set; those, and any
@@ -881,7 +936,7 @@ export function createApp({
     if ("error" in resolved) return toAnthropicError(resolved.error!);
     const nativeMaxUses = nativeMaxUsesOf(input.data);
     const shortcutQuery = webSearchShortcutQuery(input.data);
-    const response = await trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
+    const response = await trialLane(c, account, resolved.model, (model) => seatLane(account, priority, model, () => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
@@ -896,7 +951,7 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    })));
+    }))));
     return response.ok ? response : toAnthropicError(response);
   });
   // Optional for Claude Code (it falls back to its own estimate); a rough count is enough for /context.
@@ -945,6 +1000,35 @@ export function createApp({
       });
     }
     return c.json(outcome.value, 201);
+  });
+  // Chat web threads saved per account (017_chat_threads), so the history follows the account across devices.
+  const chatThreads = new ChatThreadStore(store.pool);
+  const threadId = z.string().uuid();
+  authenticated.get("/chat/threads", async (c) => {
+    if (!await store.rate("threads:read:" + c.get("account"), 60)) return limit();
+    return c.json({ data: await chatThreads.list(c.get("account")) });
+  });
+  authenticated.put("/chat/threads/:id", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("threads:write:" + account, 120)) return limit();
+    const id = threadId.safeParse(c.req.param("id"));
+    const input = threadBody.safeParse(await c.req.json().catch(() => null));
+    if (!id.success || !input.success) return apiError(400, "invalid_thread", "Revisa el hilo que intentas guardar.");
+    return c.json(await chatThreads.put(account, id.data, input.data));
+  });
+  authenticated.delete("/chat/threads/:id", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("threads:write:" + account, 120)) return limit();
+    const id = threadId.safeParse(c.req.param("id"));
+    if (!id.success) return apiError(400, "invalid_thread", "Revisa el hilo que intentas borrar.");
+    await chatThreads.remove(account, id.data);
+    return c.json({ ok: true });
+  });
+  authenticated.delete("/chat/threads", async (c) => {
+    const account = c.get("account");
+    if (!await store.rate("threads:write:" + account, 120)) return limit();
+    await chatThreads.clear(account);
+    return c.json({ ok: true });
   });
   authenticated.post("/threads/notify", async (c) => {
     const account = c.get("account");

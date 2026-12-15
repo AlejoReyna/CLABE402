@@ -43,4 +43,5 @@ En revisión **aislada** se validó correr **dos** modelos vLLM en la **misma** 
 | Dual Mini+Nano (experimental) | [docs/infra-gcp-dual-mini-nano.md](docs/infra-gcp-dual-mini-nano.md) |
 | AWS / Modal | [infra/aws-gpu/README.md](infra/aws-gpu/README.md), [infra/modal/README.md](infra/modal/README.md) |
 | Catálogo y extras | `apps/api/src/domain/catalog.ts`, `UPSTREAM_EXTRA_MODELS` en [env.example](env.example) |
+| Tope de personas activas en la GPU y prueba de carga | [docs/tope-usuarios-gpu.md](docs/tope-usuarios-gpu.md), `scripts/prueba-carga-gpu.mjs` |
 | Matriz de validación | [therealmasterprompt.md](therealmasterprompt.md) §7 |

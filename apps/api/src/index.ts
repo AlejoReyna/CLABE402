@@ -223,6 +223,15 @@ const app = createApp({
     maxInflight: settings.TRIAL_MAX_INFLIGHT, ratePerMinute: settings.TRIAL_RATE_PER_MINUTE,
     maxCompletionTokens: settings.TRIAL_MAX_COMPLETION_TOKENS, wakesGpu: settings.TRIAL_WAKES_GPU,
   },
+  ...(settings.GPU_ACTIVE_USERS_MAX > 0 ? {
+    activeSeats: {
+      policy: {
+        total: settings.GPU_ACTIVE_USERS_MAX, judgeSeats: settings.GPU_ACTIVE_USERS_JUDGE_SEATS,
+        ownerSeats: settings.GPU_ACTIVE_USERS_OWNER_SEATS, idleMs: settings.GPU_ACTIVE_USERS_IDLE_SECONDS * 1000,
+      },
+      ownerAccounts: settings.GPU_OWNER_ACCOUNT_IDS, models: settings.GPU_ACTIVE_USERS_MODELS,
+    },
+  } : {}),
   ...(settings.PUBLIC_GPU_MAX_INFLIGHT > 0 ? {
     publicGpuInflight: { total: settings.PUBLIC_GPU_MAX_INFLIGHT, perAccount: settings.PUBLIC_GPU_MAX_INFLIGHT_PER_ACCOUNT },
   } : {}),
