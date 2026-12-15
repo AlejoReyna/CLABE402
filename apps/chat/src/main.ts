@@ -87,9 +87,10 @@ let cliNpx = false;
 /** EMAIL_LOGIN_ENABLED on the gateway: offers "Entra con tu correo" (email -> 6-digit code -> account). */
 let emailLogin = false;
 /* Ordinary CoDi top-ups follow the account's real access: only a valid key with can_topup gets the buttons, and
- * the gateway refuses the charge anyway for anyone else. Gifting (the old golden ticket) stays off. */
+ * the gateway refuses the charge anyway for anyone else. Gifting follows the same rule: it spends the sender's
+ * balance, so it needs a valid access, and the gateway checks the account again on /v1/gifts. */
 const rechargeEnabled = () => serverAccess?.can_topup === true && isAuthorized(access);
-const GIFT_ENABLED = false;
+const giftEnabled = () => isAuthorized(access);
 /** Downscaled image data URLs waiting in the composer (max 4 per message). */
 let pendingImages: string[] = [];
 const MAX_IMAGES = 4;
@@ -254,7 +255,7 @@ let lastFocus: HTMLElement | null = null;
 let modalCloseTimer: number | undefined;
 function openModal(view: ModalView, code = "") {
   if (view === "recharge" && !rechargeEnabled()) { setPanel("wallet", true); return; }
-  if (view === "gift" && !GIFT_ENABLED) return;
+  if (view === "gift" && !giftEnabled()) { setPanel("wallet", true); return; }
   modalView = view;
   window.clearTimeout(modalCloseTimer);
   modal.classList.remove("is-closing");
@@ -2008,7 +2009,7 @@ function renderWalletMain() {
   const giftBtn = document.createElement("button");
   giftBtn.type = "button";
   giftBtn.className = "btn-ghost md-ripple";
-  giftBtn.disabled = !GIFT_ENABLED;
+  giftBtn.disabled = !giftEnabled();
   giftBtn.innerHTML = icons.gift + "<span>Regalar</span>";
   giftBtn.addEventListener("click", () => openModal("gift"));
   actions.append(rechargeBtn, voucherBtn, giftBtn);
