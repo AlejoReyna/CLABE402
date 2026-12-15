@@ -16,7 +16,13 @@ export function chatPresentation(model: Pick<Model, "upstream"> & { public: { id
     const size = /(\d+(?:\.\d+)?B)[-_](A\d+(?:\.\d+)?B)/i.exec(model.upstream);
     return { name: "Gemma " + gemma[1], ...(size ? { detail: size[1]!.toUpperCase() + " · " + size[2]!.toUpperCase() } : {}) };
   }
-  return { name: model.public.label };
+  const qwen = /qwen[-_ ]?(\d+(?:\.\d+)?)/i.exec(model.upstream);
+  if (qwen) {
+    const size = /(\d+(?:\.\d+)?)B/i.exec(model.upstream);
+    return { name: "Qwen" + qwen[1], ...(size ? { detail: size[1]!.toUpperCase() } : {}) };
+  }
+  const label = model.public.label.replace(/^(?:Mini|Nano|Pro)\s*·\s*/i, "").trim();
+  return { name: label || model.public.id };
 }
 
 /**

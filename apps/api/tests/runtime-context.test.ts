@@ -91,6 +91,15 @@ test("runtime context: the model is told it is Qwen3.6 on the AWS GPU, with no d
   assert.equal(request.messages.length, 2);
 });
 
+test("runtime context: a Gemma extra gets a Google identity line, not the Qwen boilerplate", async () => {
+  const gemma = catalog(fx, markup, { extraModels: [{ id: "gemma-4-26b", upstream: "nvidia/Gemma-4-26B-A4B-NVFP4", label: "Mini · Gemma 4 26B" }] })[1]!;
+  const seen: ChatRequest[] = [];
+  await gateway(sequenceProvider([], seen), []).run("acct", gemma, { model: gemma.public.id, messages: [{ role: "user", content: "¿Quién eres?" }] });
+  const injected = seen[0]!.messages[0]!.content as string;
+  assert.match(injected, /modelo Gemma de pesos abiertos de Google/);
+  assert.doesNotMatch(injected, /Tongyi \(Alibaba\)/);
+});
+
 test("runtime context is not duplicated when the request already carries it", async () => {
   const seen: ChatRequest[] = [];
   const request: ChatRequest = {

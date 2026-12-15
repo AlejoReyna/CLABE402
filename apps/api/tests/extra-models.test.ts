@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { config } from "../src/config.js";
+import { chatCatalog, chatPresentation } from "../src/domain/chat-catalog.js";
+import { modelIdentityLine } from "../src/domain/identity.js";
 import { catalog } from "../src/domain/catalog.js";
 import { CONTEXT_ANSWER_RESERVE, estimatePromptTokens, fitsContext } from "../src/domain/model-routing.js";
 
@@ -54,6 +56,20 @@ test("extra models join the catalog after the primary, with their own price, con
   assert.ok(Number(models[1]!.public.pricing_mxn_per_million.output) > Number(models[0]!.public.pricing_mxn_per_million.output));
   assert.ok(Number(models[2]!.public.pricing_mxn_per_million.output) < Number(models[0]!.public.pricing_mxn_per_million.output));
   assert.equal(models[0]!.maxContext, undefined);
+});
+
+test("chat catalog and identity cover Gemma and Qwen extras without commercial tier labels on the wire", () => {
+  const models = catalog(fx, markup, { extraModels: [
+    { ...gemma, textOnly: false, runtime: { hosting: "dedicated", provider: "Google Cloud Run", region: "us-central1" } },
+    { id: "qwen3-1.7b", upstream: "Qwen/Qwen3-1.7B", label: "Nano · Qwen3 1.7B", inputUsd: "0.08", outputUsd: "0.24", maxContext: 16_384 },
+  ] });
+  const list = chatCatalog(models, { visible: ["gemma-4-26b", "qwen3-1.7b"], default: "gemma-4-26b" }, 2048);
+  assert.equal(list.default, "gemma-4-26b");
+  assert.equal(list.data.length, 2);
+  assert.equal(chatPresentation({ upstream: gemma.upstream, public: { id: gemma.id, label: gemma.label! } }).name, "Gemma 4");
+  assert.match(modelIdentityLine(models[1]!, "vLLM"), /modelo Gemma de pesos abiertos de Google/);
+  assert.match(modelIdentityLine({ public: { id: "qwen3-1.7b" }, upstream: "Qwen/Qwen3-1.7B" }, "vLLM"), /Tongyi \(Alibaba\)/);
+  assert.doesNotMatch(JSON.stringify(list.data), /Mini|Nano/);
 });
 
 test("fitsContext keeps room for the answer and counts images as 1k tokens, not their base64", () => {
