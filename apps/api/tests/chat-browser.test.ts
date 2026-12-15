@@ -129,11 +129,18 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
         maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
       await page.fill("#access-voucher", voucher.display);
       await page.locator("#view-access form.voucher-form button[type=submit]").click();
-      await page.waitForFunction(
-        () => /Acceso activado\. Tienes \$50\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""),
-        undefined,
-        { timeout: 20_000 },
-      );
+      try {
+        await page.waitForFunction(
+          () => /Acceso activado\. Tienes \$50\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""),
+          undefined,
+          { timeout: 20_000 },
+        );
+      } catch (error) {
+        const detail = (await page.locator("#view-access .error").textContent().catch(() => ""))?.trim() ?? "";
+        const field = await page.inputValue("#access-voucher").catch(() => "");
+        const reason = error instanceof Error ? error.message : String(error);
+        throw new Error(`${reason} (field=${JSON.stringify(field)} error=${JSON.stringify(detail)})`);
+      }
       await page.waitForSelector("#modal", { state: "hidden" });
       assert.ok(await page.locator("#explore-chip").isHidden());
       assert.equal(await page.inputValue("#input"), draft);
