@@ -16,7 +16,7 @@ concurrency:
 jobs:
   api:
     name: Gateway y demo web
-    runs-on: [self-hosted, macOS, clabe402]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 35
     env:
       # 55432, not 5432: the Mac runner already has Postgres on 5432 (no role "postgres").
@@ -24,6 +24,8 @@ jobs:
       TEST_BROWSER: chromium
     steps:
       - uses: actions/checkout@v4
+      - name: Docker Desktop (leave it running)
+        run: bash scripts/ensure-docker.sh
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
@@ -46,6 +48,7 @@ jobs:
       # 127.0.0.1:5432 is a local Postgres, so publish 55432 and wait for that URL.
       - name: Postgres (Docker)
         run: |
+          bash scripts/ensure-docker.sh
           docker rm -f gha-postgres 2>/dev/null || true
           docker run -d --rm --name gha-postgres \
             -e POSTGRES_HOST_AUTH_METHOD=trust \
@@ -87,7 +90,7 @@ jobs:
     # Skipped on macOS self-hosted CI; Kubo is validated in release-desktop.yml (Linux).
     name: Kubo (Rust)
     if: false
-    runs-on: [self-hosted, macOS, clabe402]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
     timeout-minutes: 30
     defaults:
       run:
@@ -122,18 +125,13 @@ jobs:
 
   docker:
     name: Imagen de producción
-    runs-on: [self-hosted, macOS, clabe402]
-    timeout-minutes: 20
+    runs-on: ${{ fromJSON(vars.CI_RUNNER || '["ubuntu-latest"]') }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - name: Docker Desktop (leave it running)
+        run: bash scripts/ensure-docker.sh
       - name: Build
         run: |
-          # A burst of DB connections can restart Docker Desktop; _ping then returns 500.
-          for attempt in 1 2 3; do
-            if docker info >/dev/null 2>&1 && docker build --platform linux/amd64 -t refillmx:ci .; then
-              exit 0
-            fi
-            echo "docker build failed (attempt $attempt); waiting for the daemon"
-            sleep 15
-          done
-          exit 1
+          bash scripts/ensure-docker.sh
+          docker build --platform linux/amd64 -t refillmx:ci .

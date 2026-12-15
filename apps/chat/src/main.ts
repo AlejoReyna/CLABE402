@@ -797,7 +797,7 @@ async function respond() {
       track.remove(); // first chunk: the indeterminate bar has done its job
       bubble.classList.remove("typing");
       bubble.innerHTML = "";
-      renderReply(bubble, partial);
+      renderReply(bubble, partial, { streaming: true });
       const outTok = Math.ceil(partial.length / 4);
       const live = costOf(model, estIn, outTok);
       counter.textContent = "~" + (estIn + outTok).toLocaleString("es-MX") + " tok · ~$" + live.toFixed(4) + " MXN";
@@ -2352,7 +2352,11 @@ async function loadRound() {
   } catch { /* the chat works without it */ }
   renderHome();
   if (!isAuthorized(access)) renderWalletMain();
-  if (modalView === "access") renderAccessView();
+  // Rebuilding the modal drops whatever was typed. Keep it, and don't rebuild while a redeem is in flight.
+  if (modalView === "access" && !redeeming) {
+    const typed = document.querySelector<HTMLInputElement>("#access-voucher")?.value ?? "";
+    renderAccessView(typed);
+  }
 }
 
 function renderEmailView() {
