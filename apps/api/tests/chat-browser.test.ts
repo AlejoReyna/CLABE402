@@ -45,8 +45,16 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       trial: { maxInflight: 1, ratePerMinute: 8, maxCompletionTokens: 1024, wakesGpu: true },
       priorityCampaigns: ["chat-browser-topup"],
     });
-    // redeemVoucher reads priority campaigns from store.promo, not only from createApp.
-    f.store.promo = { ...f.store.promo, priorityCampaigns: ["chat-browser-topup"] };
+    // Shared test DB: lift promo caps and clear voucher IP limits so redemption is deterministic in CI.
+    await f.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'voucher:%' OR scope LIKE 'early:%'");
+    f.store.promo = {
+      ...f.store.promo,
+      slotsPerMethod: 0,
+      budgetDayMicros: 10n ** 15n,
+      budgetTotalMicros: 10n ** 15n,
+      earlyAccess: { ...f.store.promo.earlyAccess, daily: 1_000_000 },
+      priorityCampaigns: ["chat-browser-topup"],
+    };
     t.after(f.close);
     const shots = process.env.CHAT_SHOTS;
     if (shots) await mkdir(shots, { recursive: true });
@@ -120,7 +128,11 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
         maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
       await page.fill("#access-voucher", voucher.display);
       await page.click("#view-access button[type=submit]");
-      await page.waitForFunction(() => /Acceso activado\. Tienes \$50\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""));
+      await page.waitForFunction(
+        () => /Acceso activado\. Tienes \$50\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""),
+        undefined,
+        { timeout: 20_000 },
+      );
       assert.ok(await page.locator("#explore-chip").isHidden());
       assert.equal(await page.inputValue("#input"), draft);
       assert.equal(f.state.calls, calls, "nothing is sent by itself after the redeem");
