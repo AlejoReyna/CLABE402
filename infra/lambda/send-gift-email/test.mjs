@@ -110,7 +110,7 @@ test("renderEmailByTemplate renders the gift voucher card with sender, note, cod
     assert.match(html, /Para que le eches ganas\./);
     assert.match(html, /Ramón Hernández/);
   }
-  assert.match(rendered.html, /VOUCHER DE REGALO/);
+  assert.match(rendered.html, /BOLETO DORADO/);
   assert.match(rendered.html, /@ramon · 9 dic 2026/);
   assert.match(rendered.html, /href="https:\/\/vitalik-satoshi\.getanepub\.com\/#CLBE-7K4M-92QX"/);
   assert.doesNotMatch(rendered.html + rendered.text, /RefillMX/);

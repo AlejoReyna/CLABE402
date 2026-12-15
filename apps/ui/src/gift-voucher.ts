@@ -1,12 +1,13 @@
 /**
- * Voucher de regalo con código: la tarjeta negra (en pantalla y como PNG 1200×1200).
+ * Boleto dorado con código: tarjeta emitida en pantalla y como PNG 1200×1200.
  * Solo presentación: el flujo de emisión vive en gift.ts.
  * Sin estilos inline (CSP style-src 'self'): todo el estilo está en gift-voucher.css.
  */
+import "@fontsource/cinzel/latin-700.css";
 import "./gift-voucher.css";
 
 const zone = "America/Mexico_City";
-const logoSrc = "/logo.png";
+const kuboSrc = "/kubo.svg";
 const fontStack = '"Geist", "Avenir Next", "Helvetica Neue", system-ui, sans-serif';
 const monoStack = 'ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace';
 
@@ -47,13 +48,16 @@ export function senderLines(card: VoucherCard): { name: string; meta: string } {
 /** Esqueleto de la vista emitida. Los textos se llenan con textContent en fillVoucher. */
 export function renderVoucherStage(): string {
   return `<section id="gift-voucher" class="gift-voucher" aria-labelledby="gift-voucher-title" hidden>
-    <h3 id="gift-voucher-title" class="visually-hidden">Voucher de regalo emitido</h3>
+    <h3 id="gift-voucher-title" class="visually-hidden">Boleto dorado con código emitido</h3>
     <p id="gift-voucher-status" class="gift-voucher-status" role="status"></p>
     <figure class="voucher-card" aria-labelledby="voucher-card-label">
       <figcaption id="voucher-card-label" class="visually-hidden"></figcaption>
       <div class="voucher-top" aria-hidden="true">
-        <span class="voucher-brand"><img src="${logoSrc}" alt="" width="26" height="26">Clabe402</span>
-        <span>Voucher de regalo</span>
+        <div class="voucher-title-block">
+          <span class="voucher-kicker">Kubo · Vale por <span id="voucher-kicker-amount">$50</span></span>
+          <span class="voucher-badge">Boleto dorado · código</span>
+        </div>
+        <img class="voucher-kubo" src="${kuboSrc}" alt="" width="62" height="57">
       </div>
       <p class="voucher-amount" aria-hidden="true"><span id="voucher-amount">$50</span><small>MXN</small></p>
       <div class="voucher-row">
@@ -86,12 +90,13 @@ export function fillVoucher(card: VoucherCard): void {
   const { name, meta } = senderLines(card);
   const amount = wholePesos(card.amount);
   setText("voucher-amount", amount);
+  setText("voucher-kicker-amount", amount);
   setText("voucher-from-name", name);
   setText("voucher-from-meta", meta);
   setText("voucher-from-note", card.note ? "«" + card.note + "»" : "");
   setText("voucher-code", card.code);
   setText("voucher-card-label", [
-    "Voucher de regalo Clabe402 por " + amount + " MXN.",
+    "Boleto dorado Clabe402 por " + amount + " MXN.",
     "De " + name + ", " + meta + ".",
     card.note ? "Dedicatoria: " + card.note + "." : "",
     "Código " + card.code + ".",
@@ -102,18 +107,28 @@ export function fillVoucher(card: VoucherCard): void {
 
 export const VOUCHER_PNG_SIZE = 1200;
 
-let logoPromise: Promise<HTMLImageElement | null> | undefined;
-const loadLogo = () => {
-  logoPromise ??= new Promise((resolve) => {
+let kuboPromise: Promise<HTMLImageElement | null> | undefined;
+const loadKubo = () => {
+  kuboPromise ??= new Promise((resolve) => {
     const image = new Image();
     image.onload = () => resolve(image);
     image.onerror = () => {
-      logoPromise = undefined;
+      kuboPromise = undefined;
       resolve(null);
     };
-    image.src = logoSrc;
+    image.src = kuboSrc;
   });
-  return logoPromise;
+  return kuboPromise;
+};
+
+const fillGoldGradient = (ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) => {
+  const grad = ctx.createLinearGradient(x, y, x + w, y + h);
+  grad.addColorStop(0, "#fbe7a0");
+  grad.addColorStop(0.38, "#f1c24c");
+  grad.addColorStop(0.55, "#fbe08a");
+  grad.addColorStop(1, "#e3a832");
+  ctx.fillStyle = grad;
+  ctx.fillRect(x, y, w, h);
 };
 
 /** Texto con tracking manual: ctx.letterSpacing no existe en todos los WebView. */
@@ -154,31 +169,44 @@ export async function drawVoucher(card: VoucherCard): Promise<HTMLCanvasElement>
   const left = inset + pad;
   const right = size - inset - pad;
   const bottom = size - inset - pad;
-  ctx.fillStyle = "#000";
-  ctx.fillRect(inset, inset, size - inset * 2, size - inset * 2);
+  const cardSize = size - inset * 2;
+  fillGoldGradient(ctx, inset, inset, cardSize, cardSize);
   ctx.textBaseline = "alphabetic";
 
-  // Arriba: águila + CLABE402 y «VOUCHER DE REGALO».
-  const logo = await loadLogo();
-  if (logo) ctx.drawImage(logo, left, 187, 52, 52);
-  ctx.fillStyle = "#fff";
-  ctx.font = `400 26px ${fontStack}`;
-  spaced(ctx, "CLABE402", left + (logo ? 72 : 0), 222, 26 * 0.14);
-  ctx.fillStyle = "#8a8a8a";
-  spaced(ctx, "VOUCHER DE REGALO", right, 213, 26 * 0.14, "right");
+  // Arriba: kicker «Kubo · Vale por $XX» y Kubo.
+  const amount = wholePesos(card.amount);
+  const kubo = await loadKubo();
+  const kuboWidth = 104;
+  const kuboHeight = 96;
+  if (kubo) ctx.drawImage(kubo, right - kuboWidth, 170, kuboWidth, kuboHeight);
+  ctx.fillStyle = "#7a4e08";
+  ctx.font = `700 22px "Cinzel", ${fontStack}`;
+  spaced(ctx, "KUBO · VALE POR " + amount, left, 200, 22 * 0.16);
+  ctx.fillStyle = "#2a1d07";
+  ctx.beginPath();
+  const badge = { x: left, y: 228, h: 42, w: 0 };
+  ctx.font = `800 18px ${fontStack}`;
+  const badgeText = "BOLETO DORADO · CÓDIGO";
+  badge.w = ctx.measureText(badgeText).width + 44;
+  const radius = 21;
+  ctx.roundRect(badge.x, badge.y, badge.w, badge.h, radius);
+  ctx.fill();
+  ctx.fillStyle = "#fbe08a";
+  spaced(ctx, badgeText, badge.x + 22, badge.y + 29, 18 * 0.06);
 
   // Monto enorme + MXN.
-  const amount = wholePesos(card.amount);
-  ctx.fillStyle = "#fff";
+  ctx.fillStyle = "#3b2604";
   ctx.font = `700 300px ${fontStack}`;
   const amountWidth = spaced(ctx, amount, left, 620, -300 * 0.04);
-  ctx.fillStyle = "#8a8a8a";
+  ctx.fillStyle = "#5c3d0a";
   ctx.font = `500 48px ${fontStack}`;
   spaced(ctx, "MXN", left + amountWidth + 29, 646, 48 * 0.1);
 
-  // Divisoria.
-  ctx.fillStyle = "#333";
-  ctx.fillRect(left, 849, right - left, 2);
+  // Divisoria punteada (simulada con segmentos).
+  ctx.fillStyle = "#7a4e08";
+  ctx.globalAlpha = 0.55;
+  for (let x = left; x < right - 12; x += 24) ctx.fillRect(x, 848, 12, 3);
+  ctx.globalAlpha = 1;
 
   // Abajo a la derecha: CÓDIGO y la caja punteada.
   ctx.font = `500 32px ${monoStack}`;
@@ -186,15 +214,17 @@ export async function drawVoucher(card: VoucherCard): Promise<HTMLCanvasElement>
   const boxWidth = codeWidth + 40;
   const boxHeight = 76;
   const boxTop = bottom - boxHeight;
-  ctx.strokeStyle = "#555";
-  ctx.lineWidth = 2;
-  ctx.setLineDash([6, 5]);
+  ctx.fillStyle = "#fff8dc8c";
+  ctx.fillRect(right - boxWidth, boxTop, boxWidth, boxHeight);
+  ctx.strokeStyle = "#7a4e08";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([8, 6]);
   ctx.strokeRect(right - boxWidth + 1, boxTop + 1, boxWidth - 2, boxHeight - 2);
   ctx.setLineDash([]);
-  ctx.fillStyle = "#fff";
+  ctx.fillStyle = "#3b2604";
   spaced(ctx, card.code, right - 20, boxTop + 49, 32 * 0.08, "right");
-  ctx.fillStyle = "#8a8a8a";
-  ctx.font = `400 20px ${fontStack}`;
+  ctx.fillStyle = "#7a4e08";
+  ctx.font = `700 20px ${fontStack}`;
   spaced(ctx, "CÓDIGO", right, boxTop - 14, 20 * 0.14, "right");
 
   // Abajo a la izquierda: De {nombre}, {@handle} · fecha, «nota».
@@ -203,16 +233,19 @@ export async function drawVoucher(card: VoucherCard): Promise<HTMLCanvasElement>
   // Tres renglones de 42 px que terminan en el borde inferior del contenido (como en el diseño).
   const [first, second, third] = card.note ? [920, 962, 1004] : [962, 1004, 0];
   ctx.font = `400 28px ${fontStack}`;
-  ctx.fillStyle = "#bdbdbd";
+  ctx.fillStyle = "#5c3d0a";
   ctx.fillText("De ", left, first);
   const deWidth = ctx.measureText("De ").width;
-  ctx.fillStyle = "#fff";
-  ctx.font = `500 28px ${fontStack}`;
+  ctx.fillStyle = "#3b2604";
+  ctx.font = `600 28px ${fontStack}`;
   ctx.fillText(fit(ctx, name, maxText - deWidth).replace(/…»$/, "…"), left + deWidth, first);
   ctx.font = `400 28px ${fontStack}`;
-  ctx.fillStyle = "#bdbdbd";
+  ctx.fillStyle = "#5c3d0a";
   ctx.fillText(meta, left, second);
-  if (card.note) ctx.fillText(fit(ctx, "«" + card.note + "»", maxText), left, third);
+  if (card.note) {
+    ctx.fillStyle = "#9e2f1b";
+    ctx.fillText(fit(ctx, "«" + card.note + "»", maxText), left, third);
+  }
   return canvas;
 }
 

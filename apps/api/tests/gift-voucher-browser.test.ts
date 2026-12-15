@@ -145,7 +145,7 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     }, png.toString("base64"));
     assert.deepEqual(decoded.size, [1200, 1200]);
     assert.deepEqual(decoded.corner, [26, 26, 26, 255]);
-    assert.deepEqual(decoded.cardPixel, [0, 0, 0, 255]);
+    assert.ok(decoded.cardPixel[0]! > 180 && decoded.cardPixel[1]! > 140, "gold card face: " + decoded.cardPixel.join(","));
     assert.ok(decoded.bright > 300, "code drawn in the dashed box: " + decoded.bright);
     await page.getByText("Tarjeta descargada como imagen PNG.").waitFor();
 
