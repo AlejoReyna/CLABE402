@@ -22,7 +22,7 @@ type AccountRow = {
   email?: string | null; trial_method?: string | null;
 };
 type ChargeRow = {
-  id: string; account_id: string; pey_charge_id: string | null; amount_micros: string;
+  id: string; account_id: string; pey_charge_id: string | null; amount_micros: string; credit_micros?: string | null;
   method: Charge["method"]; status: Charge["status"]; concept: string; reference: string;
   kind: "SELF_TOPUP" | "FUND_MY_TOKENS" | "VOUCHER_FUND" | "EARLY_ACCESS"; phone_digest: string | null; supporter_name: string | null; supporter_note: string | null;
   qr_payload: string | null; payment_url: string | null; expires_at: string | null;
@@ -53,6 +53,7 @@ function toCharge(row: ChargeRow) {
     id: row.id,
     method: row.method,
     amount_mxn: money(BigInt(row.amount_micros)),
+    ...(row.credit_micros ? { credit_mxn: money(BigInt(row.credit_micros)) } : {}),
     status: row.status === "PENDING" && row.expires_at && Date.parse(row.expires_at) <= Date.now()
       ? "EXPIRED" : row.status,
     qr_payload: row.qr_payload,
@@ -478,7 +479,7 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
    * reclama una cuenta sin reclamar creada por regalo/voucher para ese correo, o reutiliza la que ya tenía,
    * y entrega una llave nueva de la plataforma (created_via = 'email'). Una cuenta pausada no recibe llave.
    */
-  async emailLogin(emailDigest: string, email: string, ipHash: string):
+  async emailLogin(emailDigest: string, email: string, ipHash: string, welcomeMicros = 0n):
     Promise<{ ok: true; api_key: string; account: string; handle: string; created: boolean } | { ok: false; reason: "paused" }> {
     return this.db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(381498924, hashtext(${emailDigest}))`);
@@ -505,8 +506,16 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         } else {
           account = randomUUID();
           handle = "mail-" + randomBytes(8).toString("hex");
-          await tx.execute(sql`INSERT INTO accounts (id, handle, email, signup_ip_hash) VALUES (${account}, ${handle}, ${email}, ${ipHash})`);
+          const opening = welcomeMicros > 0n ? welcomeMicros : 0n;
+          await tx.execute(sql`INSERT INTO accounts (id, handle, email, signup_ip_hash, balance_micros)
+            VALUES (${account}, ${handle}, ${email}, ${ipHash}, ${opening})`);
           await tx.execute(sql`INSERT INTO account_logins (email_digest, account_id, signup_ip_hash) VALUES (${emailDigest}, ${account}, ${ipHash})`);
+          if (opening > 0n) {
+            await tx.execute(sql`INSERT INTO ledger_entries
+              (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+              VALUES (${account}, 'ADJUSTMENT', ${opening}, 'ADJUSTMENTS', ${opening}, ${"welcome:" + account},
+                ${JSON.stringify({ kind: "WELCOME_BONUS" })}::jsonb)`);
+          }
         }
       }
       const key = "sk-refill-" + randomBytes(32).toString("base64url");
@@ -514,6 +523,18 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         VALUES (${hash(key)}, ${account}, ${key.slice(0, 15)}, 'email')`);
       return { ok: true as const, api_key: key, account, handle: handle!, created };
     });
+  }
+
+  /** Saldo acreditado hoy (hora CDMX) por recargas CoDi (propias o regalos CoDi) para aplicar el límite diario. */
+  async topupCreditedTodayMicros(account: string): Promise<bigint> {
+    const { rows: [row] } = await this.db.execute<{ total: string }>(sql`
+      SELECT COALESCE(sum(COALESCE(credit_micros, amount_micros)), 0) AS total
+      FROM codi_charges
+      WHERE account_id = ${account}
+        AND status = 'PAID'
+        AND kind IN ('SELF_TOPUP', 'FUND_MY_TOKENS')
+        AND COALESCE(paid_at, created_at) >= (date_trunc('day', now() AT TIME ZONE 'America/Mexico_City') AT TIME ZONE 'America/Mexico_City')`);
+    return BigInt(row?.total ?? 0);
   }
 
   /** Balance minus live reservations, in micro-pesos. Read-only: no row lock. */
@@ -694,14 +715,18 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
   }
 
   async prepare(account: string, amount: bigint, method: Charge["method"], phoneDigest?: string, fund?: FundDetails,
-    voucherFund = false, earlyAccess = false) {
+    voucherFund = false, earlyAccess = false, creditAmount?: bigint) {
     return this.db.transaction(async (tx) => {
       await lock(tx, account);
       const kind = earlyAccess ? "EARLY_ACCESS" : voucherFund ? "VOUCHER_FUND" : fund ? "FUND_MY_TOKENS" : "SELF_TOPUP";
+      const effectiveCredit = creditAmount ?? amount;
+      const storedCredit = creditAmount !== undefined && creditAmount !== amount ? creditAmount : null;
       const existing = fund || voucherFund || earlyAccess ? undefined : (await tx.execute<ChargeRow>(sql`
         SELECT * FROM codi_charges WHERE account_id = ${account} AND method = ${method}
           AND kind = 'SELF_TOPUP'
-          AND amount_micros = ${amount} AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
+          AND amount_micros = ${amount}
+          AND COALESCE(credit_micros, amount_micros) = ${effectiveCredit}
+          AND phone_digest IS NOT DISTINCT FROM ${phoneDigest ?? null}
           AND status IN ('CREATING', 'PENDING')
           AND (expires_at > now() OR (expires_at IS NULL AND
             (status = 'PENDING' OR created_at > now() - interval '30 seconds')))
@@ -714,9 +739,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       const reference = String(randomInt(1, 10_000_000));
       const expires = new Date(Date.now() + 360_000);
       const { rows: [row] } = await tx.execute<ChargeRow>(sql`
-        INSERT INTO codi_charges (id, account_id, amount_micros, method, status, concept, reference, phone_digest, expires_at,
+        INSERT INTO codi_charges (id, account_id, amount_micros, credit_micros, method, status, concept, reference, phone_digest, expires_at,
           kind, supporter_name, supporter_note)
-        VALUES (${id}, ${account}, ${amount}, ${method}, 'CREATING', ${concept}, ${reference},
+        VALUES (${id}, ${account}, ${amount}, ${storedCredit}, ${method}, 'CREATING', ${concept}, ${reference},
           ${phoneDigest ?? null}, ${expires.toISOString()}::timestamptz,
           ${kind}, ${fund?.supporter_name || null}, ${fund?.supporter_note || null}) RETURNING *`);
       if (!row) throw new Error("Charge was not saved");
@@ -765,6 +790,9 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
       if (BigInt(charge.amount_micros) !== payment.amount) return "mismatch";
       if (payment.method === "push" && charge.concept !== payment.concept && payment.concept !== undefined) return "mismatch";
       if (charge.kind === "FUND_MY_TOKENS" && charge.status === "PAID") return "duplicate";
+      // A promo top-up credits its full amount once: a second CoDi payment for the same charge would otherwise hit the
+      // bonus entry's idempotency key and fail the webhook on every retry.
+      if (charge.credit_micros && charge.status === "PAID") return "duplicate";
       if (charge.kind === "VOUCHER_FUND") {
         // Pays for a batch of vouchers: nothing is credited to the payer. The vouchers become redeemable
         // because their charge is PAID. The row lock above makes a replayed webhook a no-op.
@@ -774,29 +802,39 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         return "credited";
       }
       if (charge.kind === "EARLY_ACCESS") return this.applyEarlyAccess(tx, account, charge, payment);
-      const balance = BigInt(account.balance_micros) + payment.amount;
+      const credit = charge.credit_micros ? BigInt(charge.credit_micros) : payment.amount;
+      const paidBalance = BigInt(account.balance_micros) + payment.amount;
       const { rowCount } = await tx.execute(sql`INSERT INTO ledger_entries
         (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
-        VALUES (${account.id}, 'TOPUP_CODI', ${payment.amount}, 'CODI_CLEARING', ${balance},
+        VALUES (${account.id}, 'TOPUP_CODI', ${payment.amount}, 'CODI_CLEARING', ${paidBalance},
           ${"pey:" + payment.transactionId},
           ${JSON.stringify({ charge_id: charge.id, delivery_id: payment.deliveryId })}::jsonb)
         ON CONFLICT (idempotency_key) DO NOTHING`);
       if (!rowCount) return "duplicate";
+      let balance = paidBalance;
+      if (credit > payment.amount) {
+        const bonus = credit - payment.amount;
+        balance = paidBalance + bonus;
+        await tx.execute(sql`INSERT INTO ledger_entries
+          (account_id, type, amount_micros, counterparty, balance_after_micros, idempotency_key, metadata_json)
+          VALUES (${account.id}, 'ADJUSTMENT', ${bonus}, 'ADJUSTMENTS', ${balance}, ${"topup-bonus:" + charge.id},
+            ${JSON.stringify({ kind: "TOPUP_PROMO_BONUS", charge_id: charge.id })}::jsonb)`);
+      }
       await tx.execute(sql`UPDATE accounts SET balance_micros = ${balance} WHERE id = ${account.id}`);
-      // A real top-up of $10 or more turns a trial account into a normal one: it no longer expires.
-      if (charge.kind === "SELF_TOPUP" && payment.amount >= UNLOCK_TOPUP_MICROS) {
+      // A real top-up of $10 or more (credited) turns a trial account into a normal one: it no longer expires.
+      if (charge.kind === "SELF_TOPUP" && credit >= UNLOCK_TOPUP_MICROS) {
         await tx.execute(sql`UPDATE accounts SET access_expires_at = NULL WHERE id = ${account.id}`);
       }
       await tx.execute(sql`UPDATE codi_charges SET status = 'PAID', paid_at = COALESCE(paid_at, ${payment.paidAt.toISOString()}::timestamptz),
         pey_charge_id = COALESCE(pey_charge_id, ${payment.providerId}) WHERE id = ${charge.id}`);
-      const credit = {
-        charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(payment.amount),
+      const creditEvent = {
+        charge_id: charge.id, balance_mxn: money(balance), amount_mxn: money(credit),
         codi: await codiTotals(tx, account.id),
       };
       await event(tx, account.id, charge.kind === "FUND_MY_TOKENS"
-        ? { type: "GIFT_RECEIVED", ...credit, supporter_name: charge.supporter_name ?? undefined,
+        ? { type: "GIFT_RECEIVED", ...creditEvent, supporter_name: charge.supporter_name ?? undefined,
           supporter_note: charge.supporter_note ?? undefined }
-        : { type: "CHARGE_PAID", ...credit });
+        : { type: "CHARGE_PAID", ...creditEvent });
       return "credited";
     });
   }

@@ -46,12 +46,13 @@ También puedes entrar con `clabe402 login --correo` (código de seis dígitos p
 
 | Comando | Qué hace |
 | --- | --- |
-| `clabe402` | Menú de apps, saldo, recargas y configuración |
+| `clabe402` | Menú de apps, saldo, recargas y configuración. `m` cambia el modelo, `?` muestra todos los comandos y la última línea enseña el comando de la fila marcada |
 | `clabe402 codex\|claude\|opencode\|grok` | Revisa saldo y modelo, configura la app y la abre. Lo que va después de `--` llega tal cual a la app |
 | `clabe402 saldo` · `uso` | Tu saldo · el gasto de hoy por modelo |
 | `clabe402 recargar [10\|20\|50]` | Cobro CoDi (push al celular o QR) que apruebas tú |
 | `clabe402 modelos [--usar ID]` | Modelos del servidor y cuál usar por defecto |
-| `clabe402 seguir [--claude]` | Retoma tu última sesión de Codex o Claude Code en esta carpeta |
+| `clabe402 seguir [--claude] [--modelo ID]` | Retoma tu última sesión de Codex o Claude Code en esta carpeta (en el menú: **Retomar tarea**) |
+| `clabe402 antigravity` | Explica por qué Antigravity todavía no se conecta (su CLI solo habla la API de Gemini). No cambia nada |
 | `clabe402 doctor` | Revisa servidor, sesión, modelos y apps. Solo lee: no cobra ni enciende la GPU |
 
 Si no hay saldo, `clabe402` ofrece recargar antes de abrir la app. Nada se cobra sin que lo elijas.

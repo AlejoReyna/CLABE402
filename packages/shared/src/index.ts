@@ -6,6 +6,7 @@ export const chargeSchema = z.object({
   id: z.string().uuid(),
   method: chargeMethod,
   amount_mxn: moneySchema,
+  credit_mxn: moneySchema.optional(),
   status: z.enum(["CREATING", "PENDING", "PAID", "FAILED", "EXPIRED"]),
   qr_payload: z.string().nullable(),
   payment_url: z.string().url().nullable(),
@@ -26,7 +27,14 @@ export function createChargeInput(allowTestCent = false) {
   return z.object({ ...chargeFields, amount_mxn: allowTestCent ? testCentAmount : fundAmount }).strict().refine(hasPushPhone);
 }
 export const chargeInput = createChargeInput(true);
-export const publicConfigSchema = z.object({ allow_test_cent: z.boolean(), cli_npx: z.boolean().optional() });
+export const publicConfigSchema = z.object({
+  allow_test_cent: z.boolean(),
+  cli_npx: z.boolean().optional(),
+  email_login: z.boolean().optional(),
+  welcome_mxn: z.number().nonnegative().optional(),
+  promo_topup_pricing: z.boolean().optional(),
+  topup_daily_limit_mxn: z.number().positive().nullable().optional(),
+});
 export const fundHandle = z.string().regex(/^@?[a-zA-Z0-9_-]{1,64}$/).transform((handle) => handle.replace(/^@/, ""));
 const supporterText = z.string().trim().max(140).optional();
 export const fundInput = z.object({

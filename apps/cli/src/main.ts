@@ -2,7 +2,7 @@
 import { execFile } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { ApiError, Gateway, type Account } from "./api.js";
+import { ApiError, Gateway, type Account, type CatalogModel } from "./api.js";
 import { chooseAccess, emailLogin, ensureSession, linkDevice, redeemVoucher, useApiKey } from "./auth.js";
 import { agents, findAgent, type AgentAdapter } from "./agents/index.js";
 import { ConfigFileError } from "./agents/config-error.js";
@@ -17,10 +17,11 @@ import { run, which } from "./launch.js";
 import {
   Exit, amber, ask, bold, breadcrumb, confirm, dim, emerald, fail, gold, green, interactive, mist, money,
   padVis, readSecret, red, renderHeaderMinimal, rule, say, select, selectCodiCharge, setTerminalTitle,
-  silver, slate, surfaceRow, termCols, truncVis, tty, warn,
+  showScreen, silver, slate, surfaceRow, termCols, truncVis, tty, warn,
 } from "./ui.js";
 import { VERSION } from "./version.js";
 import { parseArgs, splitAgentArgs } from "./args.js";
+import { COMMANDS, commandFor } from "./commands.js";
 
 type Flags = ReturnType<typeof parseArgs>["flags"];
 
@@ -63,6 +64,18 @@ function installHelp(adapter: AgentAdapter) {
   say(dim(`  Más información: ${adapter.docs}`));
   say();
   say(`Clabe402 no instala programas por ti. Cuando termines, vuelve a correr ${gold("clabe402 " + adapter.id)}.`);
+}
+
+/** An app the gateway cannot serve yet: say why and change nothing. */
+function unsupportedHelp(adapter: AgentAdapter, installed: boolean) {
+  const lines = adapter.unsupported ?? [];
+  say(gold("! ") + (lines[0] ?? `${adapter.name} todavía no se puede conectar a Clabe402.`));
+  for (const line of lines.slice(1)) say(line ? "  " + line : "");
+  if (!installed) {
+    say();
+    say(dim(`  No lo encontré instalado. Instrucciones oficiales: ${adapter.install(process.platform)[0] ?? adapter.docs}`));
+  }
+  say(dim(`  Más información: ${adapter.docs}`));
 }
 
 async function catalogModel(settings: Settings, adapter: AgentAdapter | undefined, requested?: string): Promise<ModelInfo> {
@@ -123,6 +136,10 @@ async function runAgent(adapter: AgentAdapter, argv: string[]) {
   const settings = await loadSettings();
   // 1. The app must be installed before anything is configured or any credential is asked for.
   const bin = await locate(adapter);
+  if (adapter.unsupported) {
+    unsupportedHelp(adapter, Boolean(bin));
+    return 1;
+  }
   if (!bin) {
     installHelp(adapter);
     return 4;
@@ -380,7 +397,8 @@ async function cmdContinue(flags: Flags): Promise<number> {
     return 4;
   }
   const model = await catalogModel(settings, adapter, flagString(flags, "modelo", "model"));
-  if (!flags.has("sin-esperar")) {
+  // Models that run elsewhere (always on, Cloud Run) need no GPU: waiting would wake the EC2 GPU for nothing.
+  if (!flags.has("sin-esperar") && !model.alwaysOn && !model.servedOn) {
     if (!await waitForGpu(gateway)) return 3;
   }
   const prompt = flagString(flags, "mensaje") ?? defaultPrompt;
@@ -475,7 +493,7 @@ async function cmdModels(flags: Flags) {
     say(active ? surfaceRow(row, termCols() + 2) : row);
   }
   say();
-  say(`  ${slate("Usa")} ${silver("clabe402 modelos --usar <id>")} ${slate("para cambiar el modelo por defecto.")}`);
+  say(`  ${slate("Usa")} ${silver("clabe402 modelos --usar <id>")} ${slate("para cambiar el modelo por defecto, o la tecla")} ${silver("m")} ${slate("en el menú de")} ${silver("clabe402")}${slate(".")}`);
 }
 
 /** Read-only checks. It never starts the GPU, never charges and never changes a file. */
@@ -537,6 +555,7 @@ async function cmdDoctor() {
     if (models) say(`✓ Modelos: ${models.data.map((m) => m.id).join(", ") || "ninguno"}`);
     for (const d of detected) {
       if (!d.bin) say(`! ${d.adapter.name}: no instalado (${d.adapter.install(process.platform)[0]})`);
+      else if (d.adapter.unsupported) say(`! ${d.adapter.name} ${d.version ?? ""}`.trim() + ` · ${d.bin} · todavía no se conecta a Clabe402`);
       else say(`✓ ${d.adapter.name} ${d.version ?? ""}`.trim() + ` · ${d.bin}${d.configured.length ? ` · config: ${d.configured.join(", ")}` : ""}`);
     }
   } else {
@@ -563,7 +582,9 @@ async function cmdDoctor() {
     say(`  ${bold(slate("AGENTES DETECTADOS"))}`);
     for (const d of detected) {
       if (!d.bin) {
-        say(`    ${slate("○")} ${padVis(mist(d.adapter.name), 20)}${slate("no instalado")}`);
+        say(`    ${slate("○")} ${padVis(mist(d.adapter.name), 20)}${slate(d.adapter.unsupported ? "no instalado · todavía no se conecta a Clabe402" : "no instalado")}`);
+      } else if (d.adapter.unsupported) {
+        say(`    ${amber("!")} ${padVis(silver(d.adapter.name), 20)}${padVis(mist(d.version ? `v${d.version}` : "instalado"), 12)}${slate("todavía no se conecta a Clabe402")}`);
       } else {
         say(`    ${emerald("✓")} ${padVis(silver(d.adapter.name), 20)}${padVis(mist(d.version ? `v${d.version}` : "instalado"), 12)}${slate(truncVis(d.bin, 32))}`);
       }
@@ -578,19 +599,107 @@ async function cmdDoctor() {
   }
 }
 
+/** The model the apps open with when no --modelo is given: the saved choice, else the server's default. */
+function activeModelId(settings: Settings, list: CatalogModel[] | undefined, chatDefault?: string) {
+  if (settings.model) return settings.model;
+  if (!list?.length) return undefined;
+  if (chatDefault && list.some((m) => m.id === chatDefault)) return chatDefault;
+  return (list.find((m) => m.default) ?? list[0])!.id;
+}
+
+const BACK = "__volver__";
+const SERVER_DEFAULT = "predeterminado";
+
+/**
+ * Arrow-key model picker. "guardar" saves the choice for every app (like `modelos --usar`) and offers the
+ * server's default; "retomar" only returns the id for this one task. Esc goes back (undefined).
+ */
+async function chooseModel(settings: Settings, mode: "guardar" | "retomar"): Promise<string | undefined> {
+  const gateway = new Gateway(settings);
+  const [list, chat] = await Promise.all([gateway.models(), gateway.chatModels()]);
+  if (!list.data.length) fail("El gateway no tiene modelos disponibles ahora mismo.");
+  const active = activeModelId(settings, list.data, chat?.default);
+  const serverDefault = activeModelId({ ...settings, model: undefined } as Settings, list.data, chat?.default);
+  const price = (m: CatalogModel) => m.pricing_mxn_per_million?.input
+    ? `${money(m.pricing_mxn_per_million.input)} / ${money(m.pricing_mxn_per_million.output)} MXN por 1M`
+    : m.always_on ? "siempre encendido" : "";
+  const rows = [
+    ...(mode === "guardar" && settings.model ? [{
+      value: SERVER_DEFAULT,
+      label: "Predeterminado del servidor",
+      right: slate(serverDefault ?? ""),
+    }] : []),
+    ...list.data.map((m, i) => ({
+      value: m.id,
+      label: truncVis(m.label || m.id, 28),
+      ...(i === 0 && mode === "guardar" && settings.model ? { gapBefore: true } : {}),
+      right: `${padVis(m.id === active ? emerald("● actual") : "", 12)}${padVis(mist(truncVis(m.id, 24)), 26)}${slate(price(m))}`,
+    })),
+  ];
+  const title = mode === "guardar" ? "Elige el modelo para tus apps" : "¿Con qué modelo retomas la tarea?";
+  const picked = await select(title, rows, {
+    initial: Math.max(0, rows.findIndex((row) => row.value === active)),
+    keys: { "\x1b": BACK },
+    command: (value) => mode === "guardar"
+      ? value === SERVER_DEFAULT ? "clabe402 modelos --usar-predeterminado" : `clabe402 modelos --usar ${value}`
+      : commandFor("seguir", value),
+    headerLines: (w) => [breadcrumb(mode === "guardar" ? "Modelo" : "Retomar tarea", undefined, w), ""],
+    labelWidth: 30,
+    footer: "↑/↓ mover  ·  Enter elegir  ·  Esc volver",
+    footerRight: "clabe402.xyz",
+    fullScreen: true,
+  });
+  if (picked === BACK) return undefined;
+  if (mode === "retomar") return picked;
+  if (picked === SERVER_DEFAULT) {
+    await saveSettings({}, ["model"]);
+    return serverDefault ?? SERVER_DEFAULT;
+  }
+  await saveSettings({ model: picked });
+  return picked;
+}
+
+/** Every command, for the `?` screen. */
+function commandScreen() {
+  const width = Math.max(...COMMANDS.flatMap((s) => s.rows.map(([cmd]) => cmd.length))) + 3;
+  const wide = Math.max(...COMMANDS.flatMap((s) => s.rows.map(([, what]) => what.length))) + width + 4 <= termCols() + 2;
+  const lines = [breadcrumb("Todos los comandos"), ""];
+  for (const section of COMMANDS) {
+    lines.push(`  ${bold(slate(section.section))}`);
+    for (const [cmd, what] of section.rows) {
+      const name = cmd.startsWith(" ") ? slate(cmd) : silver(cmd);
+      // Narrow terminal: the description goes under its command instead of being cut.
+      if (wide) lines.push(`    ${padVis(name, width)}${mist(what)}`);
+      else lines.push(`    ${name}`, `        ${mist(what)}`);
+    }
+    lines.push("");
+  }
+  lines.push(`  ${slate("En el menú:")} ${silver("m")} ${slate("cambia el modelo,")} ${silver("?")} ${slate("muestra esta pantalla")}`);
+  lines.push(`  ${slate("y abajo ves el comando de cada fila.")}`);
+  return lines;
+}
+
 async function interactiveMenu(): Promise<number> {
+  const cursor = { index: 0 };
+  let notice: string | undefined;
   for (;;) {
     const settings = await loadSettings();
     const gateway = new Gateway(settings);
     // Read-only quick probe (<200ms target): never starts GPU, never fails the menu if offline.
-    const [installedBins, account, gpu] = await Promise.all([
+    const [installedBins, account, gpu, catalog, chat] = await Promise.all([
       Promise.all(agents.map(async (a) => Boolean(await locate(a)))),
       settings.api_key ? gateway.balance().catch(() => undefined) : Promise.resolve(undefined),
       settings.api_key ? gateway.gpuStatus().catch(() => undefined) : Promise.resolve(undefined),
+      gateway.models().then((list) => list.data, () => undefined),
+      settings.model ? Promise.resolve(undefined) : gateway.chatModels(),
     ]);
 
     const gpuLabel = gpu?.state === "ready" ? "activa" : "reposo";
     const cwd = process.cwd().replace(homedir(), "~");
+    const activeId = activeModelId(settings, catalog, chat?.default);
+    const active = catalog?.find((m) => m.id === activeId);
+    const modelName = active?.label || activeId || "del servidor";
+    const canResume = installedBins[agents.findIndex((a) => a.id === "codex")] || installedBins[agents.findIndex((a) => a.id === "claude")];
 
     const accountItems = [
       ...(!account ? [{
@@ -618,41 +727,114 @@ async function interactiveMenu(): Promise<number> {
         right: slate("Doctor, modelos y sesión"),
       },
     ];
-    const totalItems = agents.length + accountItems.length;
+    const shownNotice = notice;
+    notice = undefined;
+    // Rows, section titles, gaps, the command line and the footer: the emblem goes when they would not fit.
+    const menuRows = agents.length + 1 + accountItems.length + 5 + 3;
 
     const choice = await select("", [
       ...agents.map((agent, i) => ({
         value: agent.id as string,
         label: agent.name,
         ...(i === 0 ? { section: "AGENTES DE CÓDIGO" } : {}),
-        right: installedBins[i]
-          ? `${padVis(emerald("● listo"), 16)}${mist("Clabe402 · MXN")}`
-          : `${padVis(slate("○ no instalado"), 16)}${slate(truncVis(agent.install(process.platform)[0] ?? "", 28))}`,
+        right: agent.unsupported
+          ? `${padVis(slate(installedBins[i] ? "○ instalado" : "○ no instalado"), 16)}${slate("Aún no se conecta (solo API de Gemini)")}`
+          : installedBins[i]
+            ? `${padVis(emerald("● listo"), 16)}${mist("Clabe402 · MXN")}`
+            : `${padVis(slate("○ no instalado"), 16)}${slate(truncVis(agent.install(process.platform)[0] ?? "", 28))}`,
       })),
+      {
+        value: "seguir",
+        label: "Retomar tarea",
+        gapBefore: true,
+        right: canResume
+          ? mist("Tu última sesión de Codex o Claude Code aquí")
+          : slate("Necesita Codex o Claude Code"),
+      },
       ...accountItems,
     ], {
-      headerLines: (w) => [
-        ...renderHeaderMinimal({
+      headerLines: (w, h) => {
+        const header = (compact: boolean) => renderHeaderMinimal({
           version: VERSION,
           ...(account ? { handle: account.handle, balanceMxn: account.balance_mxn } : {}),
-          modelName: settings.model ?? "Gemma 4 26B",
+          modelName,
+          modelKey: "m",
           gpuLabel,
+          ...(shownNotice ? { notice: shownNotice } : {}),
           cwd,
           width: w,
-        }),
-        "",
-      ],
+          compact,
+        });
+        const full = [...header(false), ""];
+        return full.length + menuRows + 1 <= h ? full : header(true);
+      },
       labelWidth: 19,
-      footer: `↑/↓ mover  ·  1-${totalItems} atajo  ·  Enter abrir  ·  Esc salir`,
+      cursor,
+      keys: { m: "modelo", M: "modelo", "?": "comandos" },
+      command: (value) => commandFor(value, activeId),
+      footer: "↑/↓ mover  ·  Enter abrir  ·  m modelo  ·  ? comandos  ·  Esc salir",
       footerRight: "clabe402.xyz",
       fullScreen: true,
     });
 
+    if (choice === "comandos") {
+      await showScreen(commandScreen());
+      continue;
+    }
+    if (choice === "modelo") {
+      try {
+        const picked = await chooseModel(settings, "guardar");
+        if (picked) notice = `${emerald("✓")} ${mist("Las apps abrirán con")} ${silver(picked)}${slate(`  ·  clabe402 modelos --usar ${picked}`)}`;
+      } catch (error) {
+        if (error instanceof Exit) throw error;
+        notice = `${red("✗")} ${mist("No pude leer los modelos del servidor. Revisa tu conexión e inténtalo otra vez.")}`;
+      }
+      continue;
+    }
     if (choice === "login") {
       await linkDevice(settings, "menu");
       continue;
     }
+    if (choice === "seguir") {
+      const apps = agents.filter((a, i) => (a.id === "codex" || a.id === "claude") && installedBins[i]);
+      if (!apps.length) {
+        installHelp(agents[0]!);
+        return 4;
+      }
+      await ensureSession(settings, "menu");
+      const model = await chooseModel(await loadSettings(), "retomar");
+      if (!model) continue;
+      let app = apps[0]!;
+      if (apps.length > 1) {
+        const picked = await select("¿Con qué app retomas la tarea?", apps.map((a) => ({
+          value: a.id as string,
+          label: a.name,
+          hint: a.id === "codex" ? "Tu última sesión de Codex en esta carpeta" : "Tu última conversación de Claude Code en esta carpeta",
+        })), {
+          keys: { "\x1b": BACK },
+          command: (value) => commandFor(value === "claude" ? "seguir-claude" : "seguir", model),
+          headerLines: (w) => [breadcrumb("Retomar tarea", slate(`· ${model}`), w), ""],
+          labelWidth: 16,
+          footer: "↑/↓ mover  ·  Enter retomar  ·  Esc volver",
+          footerRight: "clabe402.xyz",
+          fullScreen: true,
+        });
+        if (picked === BACK) continue;
+        app = findAgent(picked)!;
+      }
+      return cmdContinue(new Map<string, string | true>([["modelo", model], ...(app.id === "claude" ? [["claude", true] as [string, true]] : [])]));
+    }
     const agent = findAgent(choice);
+    if (agent?.unsupported) {
+      await showScreen([
+        breadcrumb(agent.name),
+        "",
+        ...agent.unsupported.map((line, i) => i === 0 ? `  ${amber("!")} ${silver(line)}` : line ? `    ${mist(line)}` : ""),
+        "",
+        `    ${slate("Más información:")} ${mist(agent.docs)}`,
+      ]);
+      continue;
+    }
     if (agent) return runAgent(agent, []);
     if (choice === "saldo") {
       if (!settings.api_key) await ensureSession(settings, "menu");
@@ -685,19 +867,28 @@ async function interactiveMenu(): Promise<number> {
       { value: "uso", label: "Uso de hoy", hint: "Consumo en MXN y tokens del día" },
       { value: "doctor", label: "Revisar mi instalación", hint: "Diagnóstico de API, GPU y agentes" },
       { value: "modelos", label: "Ver modelos", hint: "Catálogo y precios en MXN" },
-      { value: "login", label: "Entrar con otra cuenta", hint: "Vincular en tu navegador" },
+      { value: "cambiar-modelo", label: "Cambiar modelo", hint: `Ahora: ${modelName}` },
+      { value: "otra-cuenta", label: "Entrar con otra cuenta", hint: "Vincular en tu navegador" },
       { value: "logout", label: "Cerrar sesión" },
     ] as const, {
       headerLines: (w) => [breadcrumb("Configuración", undefined, w), ""],
       labelWidth: 26,
-      footer: "↑/↓ mover  ·  1-5 atajo  ·  Enter abrir  ·  Esc salir",
+      keys: { "\x1b": BACK },
+      command: (value) => commandFor(value),
+      footer: "↑/↓ mover  ·  1-6 atajo  ·  Enter abrir  ·  Esc volver",
       footerRight: "clabe402.xyz",
       fullScreen: true,
     });
+    if (action === BACK) continue;
+    if (action === "cambiar-modelo") {
+      const picked = await chooseModel(settings, "guardar");
+      if (picked) notice = `${emerald("✓")} ${mist("Las apps abrirán con")} ${silver(picked)}`;
+      continue;
+    }
     if (action === "uso") await cmdUsage();
     else if (action === "doctor") await cmdDoctor();
     else if (action === "modelos") await cmdModels(new Map());
-    else if (action === "login") await cmdLogin(new Map([["vincular", true]]));
+    else if (action === "otra-cuenta") await cmdLogin(new Map([["vincular", true]]));
     else await cmdLogout();
     return 0;
   }
@@ -705,21 +896,12 @@ async function interactiveMenu(): Promise<number> {
 
 const help = `${bold("clabe402")} · tus apps de programación con saldo en pesos (CoDi)
 
-  clabe402                        menú: Codex, Claude Code, OpenCode, Grok Build, saldo y recargas
-  clabe402 codex|claude|opencode|grok [--modelo ID] [--sin-esperar] [-- ARGS DE LA APP]
-  clabe402 login [--correo [EMAIL] | --vincular | --voucher | --llave | --demo] [--phone 55XXXXXXXX] [--url URL]
-  clabe402 logout                 cierra la sesión (y revoca la llave si se vinculó desde el navegador)
-  clabe402 saldo
-  clabe402 uso                    consumo en MXN y tokens de hoy (alias: /uso, usage)
-  clabe402 recargar [10|20|50] [--push [TEL] | --qr] [--centavo] [--esperar-gpu] [--seguir]
-  clabe402 gpu                    espera a que la GPU esté lista
-  clabe402 seguir [--claude] [--resumen | --resume | --nuevo] [--mensaje TEXTO] [--sin-esperar]
-  clabe402 modelos [--usar ID | --usar-predeterminado]
-  clabe402 codex-setup [--modelo ID] [--ventana TOKENS]
-  clabe402 doctor                 revisa servidor, sesión y apps (no prende la GPU ni cobra)
-  clabe402 --version | --help
+${COMMANDS.map((section) => section.rows.map(([cmd, what]) => `  ${padVis(cmd, 40)}${what}`).join("\n")).join("\n\n")}
 
-Dentro de Codex o Claude Code, cuando se te acabe el uso:  ${gold("!clabe402 recargar")}
+  clabe402 login [--correo [EMAIL] | --vincular | --voucher | --llave | --demo] [--phone 55XXXXXXXX] [--url URL]
+  clabe402 recargar [10|20|50] [--push [TEL] | --qr] [--centavo] [--esperar-gpu] [--seguir]
+
+En el menú (clabe402): m cambia el modelo, ? muestra todos los comandos y abajo ves el comando de cada fila.
 Config: ${configPath()}`;
 
 async function main(argv: string[]): Promise<number> {

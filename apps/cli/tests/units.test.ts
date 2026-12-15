@@ -12,7 +12,8 @@ import { splitAgentArgs } from "../src/args.js";
 import { ModelError, pickModel } from "../src/catalog.js";
 import { updateFile } from "../src/fsutil.js";
 import { which } from "../src/launch.js";
-import { menuKey } from "../src/ui.js";
+import { COMMANDS, commandFor } from "../src/commands.js";
+import { menuKey, renderHeaderMinimal, screenKey, stripAnsi } from "../src/ui.js";
 import { KEY, fakeGateway, main, sandbox, saveConfig } from "./helpers.js";
 
 /** Like spawnSync, but keeps this process's event loop (and the fake gateway in it) running. */
@@ -38,10 +39,52 @@ test("menu keys: arrows wrap, numbers jump, Enter picks, Ctrl+C and Esc cancel",
   assert.equal(menuKey("\r", 2, 4), "enter");
   assert.equal(menuKey("\x03", 2, 4), "cancel");
   assert.equal(menuKey("\x1b", 2, 4), "cancel");
+  assert.equal(menuKey("0", 0, 10), 9, "0 is the tenth row");
+  assert.equal(menuKey("0", 3, 9), 3, "and nothing when there are fewer");
+  assert.equal(menuKey("m", 3, 9), 3, "m and ? are the menu's own keys, not rows");
+});
+
+test("text screens: arrows and pages scroll, any other key closes, Ctrl+C cancels", () => {
+  assert.equal(screenKey("\x1b[B", 20), 1);
+  assert.equal(screenKey("k", 20), -1);
+  assert.equal(screenKey(" ", 20), 20);
+  assert.equal(screenKey("\x1b[5~", 20), -20);
+  assert.equal(screenKey("q", 20), "close");
+  assert.equal(screenKey("\x1b", 20), "close");
+  assert.equal(screenKey("\x03", 20), "cancel");
+});
+
+test("each menu row shows the command that does the same", () => {
+  assert.equal(commandFor("codex", "gemma-4-26b"), "clabe402 codex --modelo gemma-4-26b");
+  assert.equal(commandFor("claude"), "clabe402 claude");
+  assert.equal(commandFor("grok", "a b"), 'clabe402 grok --modelo "a b"', "odd ids are quoted");
+  assert.equal(commandFor("antigravity", "gemma-4-26b"), "clabe402 antigravity", "no model: it cannot use one yet");
+  assert.equal(commandFor("seguir", "m1"), "clabe402 seguir --modelo m1");
+  assert.equal(commandFor("seguir-claude", "m1"), "clabe402 seguir --claude --modelo m1");
+  assert.equal(commandFor("otra-cuenta"), "clabe402 login --vincular");
+  assert.equal(commandFor("nada"), undefined);
+  const listed = COMMANDS.flatMap((section) => section.rows.map(([cmd]) => cmd)).join("\n");
+  for (const command of ["clabe402 seguir", "clabe402 modelos --usar ID", "clabe402 recargar", "clabe402 doctor", "clabe402 logout"]) {
+    assert.ok(listed.includes(command), command);
+  }
+});
+
+test("menu header: the active model with its key, and a compact form for short terminals", () => {
+  const full = renderHeaderMinimal({ version: "9.9.9", handle: "ana", balanceMxn: "5", modelName: "Gemma 4 26B", modelKey: "m", width: 70 })
+    .map(stripAnsi).join("\n");
+  assert.match(full, /Modelo Gemma 4 26B  ·  m para cambiar/);
+  assert.match(full, /⣿/, "emblem");
+  const compact = renderHeaderMinimal({ version: "9.9.9", modelName: "Gemma 4 26B", modelKey: "m", notice: "listo", width: 70, compact: true })
+    .map(stripAnsi);
+  assert.ok(compact.length <= 4, compact.join("\n"));
+  assert.ok(!compact.join("").includes("⣿"), "no emblem");
+  assert.match(compact.join("\n"), /Sin sesión activa[\s\S]*m para cambiar[\s\S]*listo/);
 });
 
 test("agent names, aliases and arguments", () => {
-  assert.deepEqual(agents.map((agent) => agent.id), ["codex", "claude", "opencode", "grok"]);
+  assert.deepEqual(agents.map((agent) => agent.id), ["codex", "claude", "opencode", "grok", "antigravity"]);
+  assert.equal(findAgent("agy")?.id, "antigravity");
+  assert.ok(findAgent("antigravity")?.unsupported?.length, "Antigravity explains instead of configuring");
   assert.equal(findAgent("Claude-Code")?.id, "claude");
   assert.equal(findAgent("grok-build")?.id, "grok");
   assert.equal(findAgent("vim"), undefined);
@@ -141,7 +184,7 @@ test("interactive menu: header, arrow keys and Enter open the chosen app", { ski
   const box = await sandbox();
   try {
     await saveConfig(box.env, { url: gateway.url, api_key: KEY });
-    const spec = { argv: [process.execPath, "--import", "tsx", main], steps: [["AGENTES DE CÓDIGO", "\\x1b[B"], ["Claude Code", "\\r"]] };
+    const spec = { argv: [process.execPath, "--import", "tsx", main], rows: 40, steps: [["AGENTES DE CÓDIGO", "\\x1b[B"], ["Claude Code", "\\r"]] };
     const run = await runAsync("python3", ["-I", terminal, JSON.stringify(spec)], {
       env: { ...box.env, NO_COLOR: "", COLORTERM: "truecolor" },
       cwd: join(fileURLToPath(new URL(".", import.meta.url)), ".."),
@@ -149,7 +192,7 @@ test("interactive menu: header, arrow keys and Enter open the chosen app", { ski
     assert.match(run.stdout, /CLABE 402/);
     assert.match(run.stdout, /Inferencia IA en MXN para tus agentes de código/);
     assert.match(run.stdout, /\x1b\[38;2;232;236;242m/, "Truecolor silver token rendered");
-    for (const label of ["Codex", "Claude Code", "OpenCode", "Grok Build", "Consultar saldo", "Recargar con CoDi", "Configuración"]) {
+    for (const label of ["Codex", "Claude Code", "OpenCode", "Grok Build", "Antigravity", "Retomar tarea", "Consultar saldo", "Recargar con CoDi", "Configuración"]) {
       assert.ok(run.stdout.includes(label), label);
     }
     assert.match(run.stdout, /Iniciando Claude Code/);
@@ -174,6 +217,64 @@ test("interactive menu: header, arrow keys and Enter open the chosen app", { ski
     assert.match(access.stdout, /Vincular dispositivo/);
     assert.match(access.stdout, /BCDF-GHJK/);
     assert.match(access.stdout, /__EXIT__=130/);
+  } finally {
+    await gateway.close();
+  }
+});
+
+test("interactive menu: m picks and saves the model, ? lists every command, each row shows its command", { skip: !hasPython && "sin python3/pty" }, async () => {
+  const gateway = await fakeGateway();
+  const box = await sandbox();
+  try {
+    await saveConfig(box.env, { url: gateway.url, api_key: KEY });
+    const steps = [
+      ["clabe402 codex --modelo modelo-a", "\\x1b[B"],
+      ["clabe402 claude --modelo modelo-a", "m"],
+      ["Elige el modelo", "\\x1b[B"],
+      ["modelos --usar modelo-b", "\\r"],
+      ["Las apps abrirán con", "?"],
+      ["Todos los comandos", "q"],
+      ["clabe402 claude --modelo modelo-b", "5"],
+      ["clabe402 antigravity", "\\r"],
+      ["solo usa modelos", "q"],
+      ["Retomar tarea", "\\x03"],
+    ];
+    const run = await runAsync("python3", ["-I", terminal, JSON.stringify({ argv: [process.execPath, "--import", "tsx", main], steps })], { env: box.env });
+    assert.match(run.stdout, /m para cambiar/);
+    assert.match(run.stdout, /Modelo Modelo B/, "the header shows the new model");
+    assert.match(run.stdout, /clabe402 seguir \[--claude\]/, "the ? screen");
+    assert.match(run.stdout, /__EXIT__=130/, run.stdout.slice(-2000));
+    const saved = JSON.parse(await readFile(join(box.env.CLABE402_CONFIG_DIR!, "config.json"), "utf8")) as { model?: string };
+    assert.equal(saved.model, "modelo-b");
+    assert.equal(gateway.state.warmups, 0, "browsing the menu never wakes the GPU");
+    await assert.rejects(readFile(box.out), "Antigravity did not start and no app ran");
+  } finally {
+    await gateway.close();
+  }
+});
+
+test("Retomar tarea asks the model, then the app, and resumes with that model", { skip: !hasPython && "sin python3/pty" }, async () => {
+  const gateway = await fakeGateway();
+  const box = await sandbox();
+  try {
+    await saveConfig(box.env, { url: gateway.url, api_key: KEY });
+    gateway.state.gpu = "stopped";
+    const steps = [
+      ["AGENTES DE CÓDIGO", "6"],
+      ["clabe402 seguir --modelo modelo-a", "\\r"],
+      ["Con qué modelo", "\\x1b[B"],
+      ["seguir --modelo modelo-b", "\\r"],
+      ["Con qué app", "\\x1b[B"],
+      ["seguir --claude --modelo modelo-b", "\\r"],
+    ];
+    const run = await runAsync("python3", ["-I", terminal, JSON.stringify({ argv: [process.execPath, "--import", "tsx", main], steps })], { env: box.env });
+    assert.match(run.stdout, /Abriendo Claude Code con Clabe402/);
+    assert.match(run.stdout, /__EXIT__=0/, run.stdout.slice(-2000));
+    const agent = JSON.parse(await readFile(box.out, "utf8")) as { env: Record<string, string> };
+    assert.equal(agent.env.ANTHROPIC_MODEL, "modelo-b");
+    assert.equal(gateway.state.warmups, 0, "an always-on model does not wake the GPU");
+    const saved = JSON.parse(await readFile(join(box.env.CLABE402_CONFIG_DIR!, "config.json"), "utf8")) as { model?: string };
+    assert.equal(saved.model, undefined, "the model for one task is not saved");
   } finally {
     await gateway.close();
   }

@@ -4,6 +4,7 @@
  * method qr|push, GET /v1/account/balance, POST /v1/warmup, voucher redeem). */
 import QRCode from "qrcode";
 import type { Charge } from "@refillmx/shared";
+import type { TopupPricingInfo } from "./access";
 import { account, balance, createCharge, phone, redeemVoucher, warmup } from "./api";
 import { icons } from "./icons";
 
@@ -23,6 +24,8 @@ export type PaymentOptions = {
   initialAmount?: number;
   /** Preview mode: no CoDi charging UI at all (amounts/methods/QR hidden); voucher redemption stays. */
   allowCodi?: boolean;
+  /** Precios promocionales de recarga y límite diario para esta cuenta (desde GET /v1/account/access). */
+  topupPricing?: TopupPricingInfo;
   /** false when the selected model does not run on the gateway's own GPU (it starts with the request, or is
    *  always on): then the card goes on after the payment without polling /v1/warmup for that GPU. */
   waitGpu?: boolean;
@@ -177,11 +180,22 @@ export function paymentCard(options: PaymentOptions) {
   amounts.setAttribute("aria-label", "Monto a recargar");
   const more = h("div", "amounts amounts-more");
   more.hidden = true;
+  const tierCharge = (creditValue: number) =>
+    options.topupPricing?.tiers.find((t) => t.credit_mxn === creditValue)?.charge_mxn;
+  const chargeTier = (c: Charge) => Number(c.credit_mxn ?? c.amount_mxn);
   const amountButton = (value: number, label: string, parent: HTMLElement) => {
-    const button = h("button", "md-ripple", label);
+    const button = h("button", "md-ripple");
     button.type = "button";
     button.dataset.amount = String(value);
     button.setAttribute("aria-pressed", "false");
+    const realCharge = tierCharge(value);
+    if (realCharge !== undefined && realCharge !== value) {
+      const main = h("span", "amount-main", label);
+      const sub = h("span", "amount-sub", "pagas " + options.peso(realCharge));
+      button.append(main, sub);
+    } else {
+      button.textContent = label;
+    }
     button.addEventListener("click", () => void choose(value));
     parent.append(button);
     return button;
@@ -273,7 +287,12 @@ export function paymentCard(options: PaymentOptions) {
     if (!voucherForm.hidden) voucherInput.focus();
   });
 
-  const legal = h("p", "pay-legal", "Pagas con CoDi desde tu banco, sin tarjeta y sin comisión. El saldo no se puede retirar en efectivo.");
+  const dailyLimit = options.topupPricing?.daily_limit_mxn;
+  const creditedToday = Number(options.topupPricing?.credited_today_mxn ?? 0);
+  const limitNote = dailyLimit
+    ? ` Límite diario: $${dailyLimit} MXN` + (creditedToday > 0 ? ` (llevas ${options.peso(creditedToday)} hoy).` : ".")
+    : "";
+  const legal = h("p", "pay-legal", "Pagas con CoDi desde tu banco, sin tarjeta y sin comisión. El saldo no se puede retirar en efectivo." + limitNote);
   card.append(httpHead, title, intro, amounts, more, methods, pushForm, qrWrap, log.el, actions, voucherForm, legal);
 
   let current: Charge | null = null;
@@ -309,7 +328,7 @@ export function paymentCard(options: PaymentOptions) {
       spare = null;
       return;
     }
-    if (value === "qr" && create && (!current || current.method !== "qr" || Number(current.amount_mxn) !== amount ||
+    if (value === "qr" && create && (!current || current.method !== "qr" || chargeTier(current) !== amount ||
       current.status === "EXPIRED")) void choose(amount, true);
     if (value === "push" && !phoneInput.value) phoneInput.focus();
   }
@@ -323,8 +342,10 @@ export function paymentCard(options: PaymentOptions) {
   async function announce(charge: Charge, digits?: string) {
     const before = await knownBalance();
     httpBalance.textContent = "saldo " + options.peso(before) + " MXN";
-    log.line("charge", "info", "Recarga de " + options.peso(charge.amount_mxn) + " MXN con CoDi",
-      "saldo actual " + options.peso(before));
+    const creditLabel = charge.credit_mxn && charge.credit_mxn !== charge.amount_mxn
+      ? `Recarga de ${options.peso(charge.credit_mxn)} MXN (cobro CoDi ${options.peso(charge.amount_mxn)})`
+      : "Recarga de " + options.peso(charge.amount_mxn) + " MXN con CoDi";
+    log.line("charge", "info", creditLabel, "saldo actual " + options.peso(before));
     log.line("sent", "info", charge.method === "push" && digits
       ? "Te mandamos la solicitud de cobro CoDi al …" + digits.slice(-4) + ". Autorízala en la app de tu banco."
       : "Escanea el código con la app de tu banco (CoDi).", "", true);
@@ -350,7 +371,7 @@ export function paymentCard(options: PaymentOptions) {
 
   async function showCharge(charge: Charge, digits?: string) {
     current = charge;
-    amount = Number(charge.amount_mxn);
+    amount = chargeTier(charge);
     setPressed(amount);
     if (charge.method === "push") {
       await announce(charge, digits);
@@ -382,10 +403,13 @@ export function paymentCard(options: PaymentOptions) {
     setPressed(value);
     // Push asks for the phone first; the charge goes out when you press "Mandar cobro".
     if (method === "push") {
-      if (current?.method === "push" && Number(current.amount_mxn) !== value) pushSubmit.textContent = "Mandar cobro de " + options.peso(value);
+      const realCharge = tierCharge(value);
+      const labelAmount = realCharge !== undefined && realCharge !== value
+        ? `${options.peso(value)} (pagas ${options.peso(realCharge)})` : options.peso(value);
+      if (current?.method === "push" && chargeTier(current) !== value) pushSubmit.textContent = "Mandar cobro de " + labelAmount;
       return;
     }
-    if (!force && current && current.method === "qr" && Number(current.amount_mxn) === value && current.status !== "EXPIRED") return;
+    if (!force && current && current.method === "qr" && chargeTier(current) === value && current.status !== "EXPIRED") return;
     qrWrap.dataset.ready = "false";
     log.line("wait", "wait", "Preparando tu código…");
     try {

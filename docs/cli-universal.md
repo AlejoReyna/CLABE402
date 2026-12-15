@@ -1,6 +1,6 @@
 # CLI universal: `npx clabe402`
 
-Un solo comando abre Codex, Claude Code, OpenCode o Grok Build contra el gateway de Clabe402. Vive en `apps/cli` (paquete npm `clabe402`) y reutiliza las rutas que ya existían: saldo, vouchers, cobros CoDi, `/v1/models`, `/v1/gpu/status` y `/v1/warmup`. Lo nuevo en el servidor es solo la vinculación de terminal.
+Un solo comando abre Codex, Claude Code, OpenCode o Grok Build contra el gateway de Clabe402 (Antigravity aparece en la lista, pero su CLI `agy` solo habla la API de Gemini, así que `clabe402 antigravity` solo lo explica y no cambia nada). Vive en `apps/cli` (paquete npm `clabe402`) y reutiliza las rutas que ya existían: saldo, vouchers, cobros CoDi, `/v1/models`, `/v1/gpu/status` y `/v1/warmup`. Lo nuevo en el servidor es solo la vinculación de terminal.
 
 ## Flujo
 

@@ -22,6 +22,8 @@ export type EmailLoginDeps = {
   enabled: boolean;
   /** Cuentas nuevas por red (IP con hash) en 24 h. Entrar a una cuenta que ya existe no cuenta. */
   signupsPerIpDaily: number;
+  /** Saldo inicial (en micro-pesos) para cuentas nuevas creadas por correo. 0 = sin saldo inicial. */
+  welcomeMicros?: bigint;
   /** Con INVITE_REQUIRED, la entrada deja la misma cookie HttpOnly que un voucher. */
   onSession?: (c: Context, apiKey: string) => void;
 };
@@ -86,7 +88,7 @@ export function createEmailLoginRouter(deps: EmailLoginDeps) {
     if (!await store.consumeUserLoginCode(digest, codeHash(digest, input.data.code))) {
       return apiError(401, "invalid_code", "Código inválido o vencido. Tras cinco intentos pide otro.");
     }
-    const outcome = await store.emailLogin(digest, input.data.email, ip);
+    const outcome = await store.emailLogin(digest, input.data.email, ip, deps.welcomeMicros ?? 0n);
     if (!outcome.ok) return apiError(403, "account_paused", "Esta cuenta está pausada.");
     deps.onSession?.(c, outcome.api_key);
     const account = await store.snapshot(outcome.account);
