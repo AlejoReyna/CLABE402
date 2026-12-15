@@ -31,16 +31,6 @@
             </div>
           </form>
 
-          <div id="link-login" class="link-login" hidden>
-            <p>Este navegador todavía no tiene tu acceso de Clabe402.</p>
-            <a class="link-button link-primary" href="/acceso">Activar acceso anticipado</a>
-            <details>
-              <summary>Usar mi API key</summary>
-              <label for="link-key">API key (no se guarda en este navegador)</label>
-              <input id="link-key" class="font-digits" type="password" autocomplete="off" spellcheck="false" placeholder="sk-refill-…">
-            </details>
-          </div>
-
           <div id="link-review" class="link-review" hidden>
             <p>Una terminal pide usar tu cuenta <strong id="link-handle">—</strong> con tu saldo de <strong id="link-balance">—</strong>.</p>
             <ul>
@@ -59,6 +49,32 @@
         </section>
       </main>
     </div>
+
+    <div id="link-register-modal" class="email-modal" hidden>
+      <div class="email-modal-backdrop" data-register-close></div>
+      <div class="email-modal-card" role="dialog" aria-modal="true" aria-labelledby="link-register-title">
+        <div class="email-modal-head">
+          <h2 id="link-register-title" class="font-display">Regístrate con tu correo</h2>
+          <button type="button" class="email-close-btn" aria-label="Cerrar" data-register-close>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+        <form id="link-register-form" class="email-modal-body" autocomplete="on" novalidate>
+          <p class="email-modal-desc">Tu terminal sigue esperando. Crea tu cuenta aquí con un código de 6 dígitos; después podrás revisar el código y aprobar la vinculación.</p>
+          <div class="email-field-group">
+            <label for="link-register-email">Correo electrónico</label>
+            <input id="link-register-email" class="email-field" type="email" autocomplete="email" maxlength="254" placeholder="tu@correo.com" spellcheck="false" required>
+          </div>
+          <div id="link-register-code-wrap" class="email-field-group" hidden>
+            <label for="link-register-code">Código de 6 dígitos</label>
+            <input id="link-register-code" class="email-field email-code-input font-digits" type="text" inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="000000" hidden>
+          </div>
+          <button type="submit" id="link-register-submit" class="btn-platinum email-submit-btn">Enviarme un código</button>
+          <p id="link-register-hint" class="email-hint" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+    </div>
+
     <script type="module" src="/src/vincular/main.ts"></script>
   </body>
 </html>
