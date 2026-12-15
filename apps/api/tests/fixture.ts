@@ -41,6 +41,7 @@ export type FixtureAppOptions = {
   inviteRequired?: boolean; adminToken?: string; adminApiKey?: string; adminOtpEmail?: string;
   adminOtpNotifier?: import("../src/ports/services.js").AdminOtpNotifier;
   cliNpxEnabled?: boolean; priorityCampaigns?: string[]; publicGpuInflight?: { total: number; perAccount: number }; priorityRatePerMinute?: number;
+  activeSeats?: { policy: import("../src/domain/capacity.js").SeatPolicy; ownerAccounts: string[]; models: string[] };
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   gpuStatus?: () => Promise<import("../src/domain/gpu-status.js").GpuStatus>;
   earlyAccessPerIpDaily?: number;
