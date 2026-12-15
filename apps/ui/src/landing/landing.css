@@ -561,7 +561,7 @@ input:focus-visible {
 
   .choose-panel[data-choose="terminal"]:hover .choose-reveal,
   .choose-panel[data-choose="terminal"]:focus-within .choose-reveal {
-    max-height: 260px;
+    max-height: 340px;
     opacity: 1;
     margin-top: 10px;
     transform: none;
