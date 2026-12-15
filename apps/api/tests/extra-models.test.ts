@@ -67,7 +67,7 @@ test("chat catalog and identity cover Gemma and Qwen extras without commercial t
   assert.equal(list.default, "gemma-4-26b");
   assert.equal(list.data.length, 2);
   assert.equal(chatPresentation({ upstream: gemma.upstream, public: { id: gemma.id, label: gemma.label! } }).name, "Gemma 4");
-  assert.match(modelIdentityLine(models[1]!, "vLLM"), /modelo Gemma de pesos abiertos de Google/);
+  assert.match(modelIdentityLine(models[1]!, "vLLM"), /familia Gemma desarrollado por Google/);
   assert.match(modelIdentityLine({ public: { id: "qwen3-1.7b" }, upstream: "Qwen/Qwen3-1.7B" }, "vLLM"), /Tongyi \(Alibaba\)/);
   assert.doesNotMatch(JSON.stringify(list.data), /Mini|Nano/);
 });
