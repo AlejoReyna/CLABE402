@@ -31,7 +31,8 @@ import { createAuditRouter } from "./audit.js";
 import { createEmailLoginRouter } from "./email-login.js";
 import { money } from "../domain/money.js";
 import { decimal } from "../domain/money.js";
-import { InflightGate, releaseWhenDone } from "../domain/capacity.js";
+import { ActiveSeats, InflightGate, releaseWhenDone } from "../domain/capacity.js";
+import type { SeatPolicy, SeatRefusal } from "../domain/capacity.js";
 import type { catalog } from "../domain/catalog.js";
 import type { TrialInfo } from "../domain/promo.js";
 import { chatCatalog, chatVisible } from "../domain/chat-catalog.js";
@@ -81,6 +82,11 @@ type Deps = {
   priorityCampaigns?: string[];
   /** Public in-flight requests on the GPU model, in total and per account. Undefined = no cap. */
   publicGpuInflight?: { total: number; perAccount: number };
+  /**
+   * Cap on people using the GPU at once (GPU_ACTIVE_USERS_*). One seat pool is reserved for judges
+   * (PRIORITY_CAMPAIGNS) and one for the owner's accounts. `models` limits it to those public ids; empty = every model.
+   */
+  activeSeats?: { policy: SeatPolicy; ownerAccounts: string[]; models: string[] };
   /** Requests per minute for one priority account. */
   priorityRatePerMinute?: number;
   fundPage?: ReturnType<typeof import("@hono/node-server/serve-static").serveStatic>;
@@ -125,10 +131,13 @@ function clientIp(c: Context) {
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
-  priorityCampaigns = [], publicGpuInflight, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
+  priorityCampaigns = [], publicGpuInflight, activeSeats, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
   earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost, emailLogin,
 }: Deps) {
   const app = new Hono();
+  // Cap on people active on the GPU at once, with seats kept for judges and for the owner (GPU_ACTIVE_USERS_*).
+  const seats = activeSeats ? new ActiveSeats(activeSeats.policy) : undefined;
+  const ownerAccounts = new Set(activeSeats?.ownerAccounts ?? []);
   const giftService = gifts ?? new GiftCertificates(store, undefined, publicOrigin);
   const giftVoucherService = giftVouchers ?? new GiftVouchers(store, undefined, publicOrigin);
   const chargeInput = createChargeInput(allowTestCent);
@@ -210,11 +219,16 @@ export function createApp({
   app.get("/v1/gpu/status", async (c) => {
     if (!await store.rate("gpu-status:ip:" + clientIp(c), 30, 60)) return limit();
     c.header("Cache-Control", "no-store");
+    // With the cap on: how many people are active, and whether a newcomer would still get a public seat.
+    const seatsNow = seats?.snapshot();
+    const seatInfo = seatsNow ? { seats: {
+      active: seatsNow.active, total: seatsNow.total, public_free: seatsNow.capacity.public - seatsNow.used.public,
+    } } : {};
     if (!gpuStatus) {
       const now = new Date().toISOString();
-      return c.json({ state: "ready", since: null, normal_seconds: 0, checked_at: now } satisfies GpuStatus);
+      return c.json({ ...({ state: "ready", since: null, normal_seconds: 0, checked_at: now } satisfies GpuStatus), ...seatInfo });
     }
-    return c.json(await gpuStatus());
+    return c.json({ ...await gpuStatus(), ...seatInfo });
   });
   const emailLoginEnabled = Boolean(emailLogin?.enabled);
   app.get("/v1/public/config", (c) => c.json({ allow_test_cent: allowTestCent, cli_npx: cliNpxEnabled, email_login: emailLoginEnabled }));
@@ -800,6 +814,41 @@ export function createApp({
     }
   }
 
+  /** The answer for someone who arrives with every seat they may take held by someone else. Nothing is charged. */
+  function gpuFull(refusal: SeatRefusal) {
+    const minutes = Math.ceil(refusal.retryAfterSeconds / 60);
+    const when = minutes <= 1 ? "en un minuto" : `en unos ${minutes} minutos`;
+    const response = apiError(429, "gpu_full",
+      `Clabe402 está lleno: la GPU ya atiende a ${refusal.active} personas a la vez, el máximo para que todos reciban ` +
+      `respuestas rápidas. Se abre un lugar en cuanto alguien termina; intenta de nuevo ${when}. Este intento no se cobró.`,
+      { retry_after_seconds: refusal.retryAfterSeconds });
+    response.headers.set("Retry-After", String(refusal.retryAfterSeconds));
+    return response;
+  }
+  /**
+   * Seat check for one inference: the owner's accounts and judges sit in their reserved pools first, then in the
+   * public one; everyone else only in the public one. A request refused further on (no balance, GPU starting)
+   * gives a seat it had just taken straight back.
+   */
+  async function seatLane(account: string, priority: boolean, model: Model, run: () => Promise<Response>) {
+    if (!seats || (activeSeats!.models.length && !activeSeats!.models.includes(model.public.id))) return run();
+    const kind = ownerAccounts.has(account) ? "owner" : priority ? "judge" : "public";
+    const release = seats.enter(account, kind);
+    if (typeof release !== "function") return gpuFull(release);
+    let response: Response;
+    try {
+      response = await run();
+    } catch (error) {
+      release(false);
+      throw error;
+    }
+    if (!response.ok) {
+      release(false);
+      return response;
+    }
+    return releaseWhenDone(response, () => release(true));
+  }
+
   // Resumable live streams (T8): replay frames after `after` and follow the rest live.
   authenticated.post("/chat/streams/:id/cancel", async (c) => {
     return chat.cancelStream(c.req.param("id"), c.get("account"))
@@ -824,12 +873,12 @@ export function createApp({
     });
     const resolved = await prepareInference(c, account, input.data);
     if ("error" in resolved) return resolved.error;
-    return trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
+    return trialLane(c, account, resolved.model, (model) => seatLane(account, priority, model, () => inLane(account, priority, model, (lane) => chat.run(account, model, input.data, {
       sessionId: resolved.sessionId, fallbackModel: resolved.fallbackModel, ...lane,
       signal: c.req.raw.signal, maxCompletionTokens,
       clabe402Events: c.req.header("X-Clabe402-Events") === "1", liveEligible: true,
       clabe402Web: input.data.clabe402_web === true,
-    })));
+    }))));
   });
 
   authenticated.post("/responses", async (c) => {
@@ -845,7 +894,7 @@ export function createApp({
     const chatRequest = toChatRequest(input.data);
     const resolved = await prepareInference(c, account, chatRequest);
     if ("error" in resolved) return resolved.error;
-    return trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
+    return trialLane(c, account, resolved.model, (model) => seatLane(account, priority, model, () => inLane(account, priority, model, (lane) => chat.runResponses(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
@@ -857,7 +906,7 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    })));
+    }))));
   });
   // Anthropic Messages for Claude Code (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN). Claude Code also sends
   // background requests for Claude model ids (Haiku) unless ANTHROPIC_DEFAULT_HAIKU_MODEL is set; those, and any
@@ -880,7 +929,7 @@ export function createApp({
     if ("error" in resolved) return toAnthropicError(resolved.error!);
     const nativeMaxUses = nativeMaxUsesOf(input.data);
     const shortcutQuery = webSearchShortcutQuery(input.data);
-    const response = await trialLane(c, account, resolved.model, (model) => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
+    const response = await trialLane(c, account, resolved.model, (model) => seatLane(account, priority, model, () => inLane(account, priority, model, (lane) => chat.runMessages(account, model, chatRequest, {
       sessionId: resolved.sessionId,
       fallbackModel: resolved.fallbackModel,
       ...lane,
@@ -895,7 +944,7 @@ export function createApp({
         }
         return charges.create(targetAccount, { method: "link", amount_mxn: allowTestCent ? 0.01 : 20 });
       } : undefined,
-    })));
+    }))));
     return response.ok ? response : toAnthropicError(response);
   });
   // Optional for Claude Code (it falls back to its own estimate); a rough count is enough for /context.
