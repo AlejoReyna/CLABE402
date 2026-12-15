@@ -84,6 +84,7 @@ test("Kubo sends a balance gift and falls back to CoDi at 396×560 under Tauri C
     assert.ok(await balance.isDisabled());
     assert.equal(await qr.getAttribute("aria-pressed"), "true");
     await page.getByRole("button", { name: "$10", exact: true }).click();
+    await balance.click();
     assert.equal(await balance.getAttribute("aria-pressed"), "true");
     await page.getByRole("button", { name: "$20", exact: true }).click();
     // Spend from a second client so the browser submits against an out-of-date balance.
