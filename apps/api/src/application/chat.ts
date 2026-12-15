@@ -13,6 +13,7 @@ import {
 } from "../domain/messages.js";
 import type { catalog } from "../domain/catalog.js";
 import { withRuntimeContext, type RuntimeContext } from "../domain/identity.js";
+import { signalsKnowledgeGap } from "../domain/knowledge-gap.js";
 import {
   WEB_TOOL_LIMIT_NOTICE, executeServerToolDetailed, isFreeServerToolName, isServerToolName, isWebToolName,
   serverToolCallKey, type ServerToolExecution, type ServerToolSource,
@@ -297,6 +298,23 @@ export function prefetchQuery(text: string): string {
   return (lastSpace > 0 ? cut.slice(0, lastSpace) : cut).trim();
 }
 
+function mergeSearchResultsIntoContext(contextual: ChatRequest, results: string): ChatRequest {
+  const note = "Resultados de búsqueda web obtenidos por el gateway antes de responder:\n" + results +
+    "\nSi usas estos datos, cita las URLs de las fuentes.";
+  const isSystem = (m: ChatRequest["messages"][number]) => m.role === "system" || m.role === "developer";
+  const systemTexts: string[] = [];
+  const rest: ChatRequest["messages"] = [];
+  for (const message of contextual.messages) {
+    if (!isSystem(message)) { rest.push(message); continue; }
+    if (typeof message.content === "string") { if (message.content) systemTexts.push(message.content); }
+    else if (Array.isArray(message.content)) {
+      for (const part of message.content) if ("text" in part && part.text) systemTexts.push(part.text);
+    }
+  }
+  const first: ChatRequest["messages"][number] = { role: "system", content: [...systemTexts, note].join("\n\n") };
+  return { ...contextual, messages: [first, ...rest] };
+}
+
 /** Text of the last user message (string content or text parts), for gateway prefetch. */
 export function lastUserText(input: ChatRequest): string {
   const message = [...input.messages].reverse().find((m) => m.role === "user");
@@ -571,44 +589,43 @@ export class ChatGateway {
   }
 
   /**
-   * Gateway prefetch (T7): one search before the first upstream call.
-   * Prefetch models need clabe402_web; loop models prefetch when web tools are declared (chat toggle).
+   * Gateway prefetch (T7): one search before the first upstream call, prefetch models only
+   * (chat toggle). Loop models rely on model tool calls or reasoning-gated implicit search.
    */
   private prefetchActive(model: Model, input: ChatRequest, options: ChatOptions): boolean {
-    if (model.serverTools === "off") return false;
+    if (model.serverTools !== "prefetch") return false;
     if (!this.webSearch || this.webSearch.enabled === false || this.runtime.searchEnabled === false) return false;
-    if (model.serverTools === "prefetch") {
-      return (options.clabe402Web ?? input.clabe402_web) === true;
-    }
-    return this.wantsWebTools(input, model);
+    return (options.clabe402Web ?? input.clabe402_web) === true;
   }
 
-  /**
-   * Runs the gateway prefetch search (T7/F5) and appends its results to the FIRST system
-   * message (the runtime-context block): Qwen templates reject a second system message and
-   * Gemma does not admit the system role at all. Creates one at the head only if none exists.
-   */
+  /** Runs gateway prefetch (T7/F5) for prefetch-mode models only. */
   private async applyPrefetch(contextual: ChatRequest, state: LoopState, model: Model, input: ChatRequest, options: ChatOptions): Promise<ChatRequest> {
     if (!this.prefetchActive(model, input, options)) return contextual;
     const query = prefetchQuery(lastUserText(contextual));
     if (!query) return contextual;
     const results = await this.executeOneTool(state, "web_search", JSON.stringify({ query }));
-    const note = "Resultados de búsqueda web obtenidos por el gateway antes de responder:\n" + results +
-      "\nSi usas estos datos, cita las URLs de las fuentes.";
-    // Merge every system/developer message into the first one (position 0), then append the note:
-    // templates reject a second system message, so the upstream request carries exactly one.
-    const isSystem = (m: ChatRequest["messages"][number]) => m.role === "system" || m.role === "developer";
-    const systemTexts: string[] = [];
-    const rest: ChatRequest["messages"] = [];
-    for (const message of contextual.messages) {
-      if (!isSystem(message)) { rest.push(message); continue; }
-      if (typeof message.content === "string") { if (message.content) systemTexts.push(message.content); }
-      else if (Array.isArray(message.content)) {
-        for (const part of message.content) if ("text" in part && part.text) systemTexts.push(part.text);
-      }
-    }
-    const first: ChatRequest["messages"][number] = { role: "system", content: [...systemTexts, note].join("\n\n") };
-    return { ...contextual, messages: [first, ...rest] };
+    return mergeSearchResultsIntoContext(contextual, results);
+  }
+
+  /**
+   * Loop mode: after round 0, if the model stopped without web_search but its reasoning or text
+   * signals a knowledge gap, run one implicit search and inject results into the system block.
+   */
+  private async runImplicitLoopSearchIfNeeded(
+    model: Model, input: ChatRequest, options: ChatOptions,
+    current: ChatRequest, state: LoopState, round: number,
+    assistant: { content?: string | null; reasoning_content?: string | null },
+    calls: Array<{ function: { name: string } }>,
+  ): Promise<ChatRequest | null> {
+    if (round !== 0) return null;
+    if (model.serverTools !== "loop" || !this.wantsWebTools(input, model)) return null;
+    if (calls.some((c) => isWebToolName(c.function.name))) return null;
+    const text = [assistant.reasoning_content, assistant.content].filter(Boolean).join("\n");
+    if (!signalsKnowledgeGap(text)) return null;
+    const query = prefetchQuery(lastUserText(current));
+    if (!query) return null;
+    const results = await this.executeOneTool(state, "web_search", JSON.stringify({ query }));
+    return mergeSearchResultsIntoContext(current, results);
   }
 
   /**
@@ -687,6 +704,25 @@ export class ChatGateway {
               await process(next, round + 1);
               return;
             }
+            const implicitCtx = await this.runImplicitLoopSearchIfNeeded(
+              model, input, options, current, state, round,
+              {
+                content: message?.content,
+                reasoning_content: (message as { reasoning_content?: string | null } | undefined)?.reasoning_content,
+              },
+              calls,
+            );
+            if (implicitCtx) {
+              current = implicitCtx;
+              const next = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+              if (!next.ok) {
+                await next.body?.cancel().catch(() => undefined);
+                send(this.failureFrame(this.failureForStatus(model, next.status, options)));
+                return;
+              }
+              await process(next, round + 1);
+              return;
+            }
             const delta = message?.tool_calls?.length ? { tool_calls: message.tool_calls } : { content: message?.content ?? "" };
             const finish = (body.choices[0] as { finish_reason?: string | null } | undefined)?.finish_reason ?? null;
             sendFrame(JSON.stringify({
@@ -701,6 +737,7 @@ export class ChatGateway {
           // the round ends. A round asking only for server tools is then executed here and its
           // tool deltas never reach the client; a final/mixed round replays them untouched.
           let content = "";
+          let reasoning = "";
           const toolMap = new Map<number, { id: string; name: string; arguments: string }>();
           let preBuffer: string[] = [];
           let toolFrames: string[] = [];
@@ -731,6 +768,7 @@ export class ChatGateway {
               if (!parsed.success) continue;
               const { delta } = parsed.data;
               if (delta.content) { content += delta.content; hasContent = true; }
+              if (delta.reasoning_content) reasoning += delta.reasoning_content;
               for (const tc of delta.tool_calls ?? []) {
                 hasToolDelta = true;
                 const index = tc.index ?? 0;
@@ -787,6 +825,25 @@ export class ChatGateway {
                 ...results,
               ],
             };
+            const next = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
+            if (!next.ok) {
+              await next.body?.cancel().catch(() => undefined);
+              send(this.failureFrame(this.failureForStatus(model, next.status, options)));
+              return;
+            }
+            await process(next, round + 1);
+            return;
+          }
+          const implicitCtx = await this.runImplicitLoopSearchIfNeeded(
+            model, input, options, current, state, round,
+            { content: content || null, reasoning_content: reasoning || null },
+            calls,
+          );
+          if (implicitCtx) {
+            preBuffer = [];
+            toolFrames = [];
+            contentSent = false;
+            current = implicitCtx;
             const next = await this.completeWithRetry(current, model.upstream, maxTokens, signal);
             if (!next.ok) {
               await next.body?.cancel().catch(() => undefined);
@@ -864,7 +921,21 @@ export class ChatGateway {
       const executableCalls = model.serverTools === "off"
         ? serverCalls.filter((call) => isFreeServerToolName(call.function.name))
         : serverCalls;
-      if (!serverCalls.length || executableCalls.length !== serverCalls.length || serverCalls.length !== calls.length || round === maxToolRounds) break;
+      if (!serverCalls.length || executableCalls.length !== serverCalls.length || serverCalls.length !== calls.length || round === maxToolRounds) {
+        const implicitCtx = await this.runImplicitLoopSearchIfNeeded(
+          model, input, options, current, state, round,
+          {
+            content: message?.content,
+            reasoning_content: (message as { reasoning_content?: string | null } | undefined)?.reasoning_content,
+          },
+          calls,
+        );
+        if (implicitCtx) {
+          current = implicitCtx;
+          continue;
+        }
+        break;
+      }
       state.producedChars += message?.content?.length ?? 0;
       const results: ChatRequest["messages"] = [];
       for (const call of executableCalls) {
