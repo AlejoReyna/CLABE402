@@ -18,18 +18,6 @@ jobs:
     name: Gateway y demo web
     runs-on: [self-hosted, macOS, clabe402]
     timeout-minutes: 20
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd pg_isready
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 8
     env:
       TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/postgres
       TEST_BROWSER: chromium
@@ -52,14 +40,34 @@ jobs:
           else
             pnpm --filter api exec playwright install chromium
           fi
+      # Service containers are Linux self-hosted only; on macOS use Docker on the runner.
+      - name: Postgres (Docker)
+        run: |
+          docker rm -f gha-postgres 2>/dev/null || true
+          docker run -d --rm --name gha-postgres \
+            -e POSTGRES_HOST_AUTH_METHOD=trust \
+            -p 5432:5432 \
+            postgres:16
+          for i in $(seq 1 60); do
+            if docker exec gha-postgres pg_isready -U postgres >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Postgres did not become ready in time"
+          docker logs gha-postgres || true
+          exit 1
       - run: DATABASE_URL="$TEST_DATABASE_URL" pnpm --filter api migrate
       - name: Tests
         run: pnpm --filter api test && pnpm --filter clabe402 test
+      - name: Stop Postgres
+        if: always()
+        run: docker stop gha-postgres 2>/dev/null || true
 
   desktop:
-    # Omitido en macOS self-hosted (sin libs apt); Kubo se valida en release-desktop.yml.
+    # Skipped on macOS self-hosted CI; Kubo is validated in release-desktop.yml (Linux).
     name: Kubo (Rust)
-    if: runner.os == 'Linux'
+    if: false
     runs-on: [self-hosted, macOS, clabe402]
     timeout-minutes: 30
     defaults:
