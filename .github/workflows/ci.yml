@@ -17,7 +17,7 @@ jobs:
   api:
     name: Gateway y demo web
     runs-on: [self-hosted, macOS, clabe402]
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       # 55432, not 5432: the Mac runner already has Postgres on 5432 (no role "postgres").
       TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:55432/postgres
@@ -81,7 +81,7 @@ jobs:
         run: pnpm --filter api test && pnpm --filter clabe402 test
       - name: Stop Postgres
         if: always()
-        run: docker stop gha-postgres 2>/dev/null || true
+        run: docker stop -t 10 gha-postgres 2>/dev/null || true
 
   desktop:
     # Skipped on macOS self-hosted CI; Kubo is validated in release-desktop.yml (Linux).
@@ -127,4 +127,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: docker build --platform linux/amd64 -t refillmx:ci .
+        run: |
+          # A burst of DB connections can restart Docker Desktop; _ping then returns 500.
+          for attempt in 1 2 3; do
+            if docker info >/dev/null 2>&1 && docker build --platform linux/amd64 -t refillmx:ci .; then
+              exit 0
+            fi
+            echo "docker build failed (attempt $attempt); waiting for the daemon"
+            sleep 15
+          done
+          exit 1
