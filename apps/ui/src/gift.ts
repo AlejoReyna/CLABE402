@@ -7,7 +7,7 @@ import type { Charge } from "@refillmx/shared";
 import { playTone } from "./audio";
 import { icon } from "./icons";
 import { renderIssuedStub, renderTicketStub, ticketIcon } from "./gift-ticket";
-import { downloadVoucher, fillVoucher, handleLabel, renderVoucherStage, shortDate } from "./gift-voucher";
+import { downloadVoucher, fillVoucher, renderVoucherStage, shortDate } from "./gift-voucher";
 import type { VoucherCard } from "./gift-voucher";
 
 export type CheckoutMode = "self" | "gift";
@@ -54,11 +54,11 @@ export function renderCheckoutModeSwitch(active: CheckoutMode = "self"): string 
   </div>`;
 }
 
-export function renderGiftCheckout(native: boolean): string {
-  return `<div id="gift-checkout" class="gift-checkout" hidden>
+export function renderGiftCheckout(native: boolean, dark = false): string {
+  return `<div id="gift-checkout" class="gift-checkout${dark ? " gift-dark" : ""}" hidden>
     <form id="gift-compose" class="gift-compose" novalidate>
       <div class="gift-ticket">
-        ${renderTicketStub()}
+        ${renderTicketStub(dark)}
         <div class="gift-ticket-body">
           <div class="amounts gift-amounts" role="group" aria-label="Monto del regalo en MXN">
             <button type="button" data-gift-amount="10" aria-pressed="false">$10</button>
@@ -74,19 +74,19 @@ export function renderGiftCheckout(native: boolean): string {
             <label id="gift-email-field" class="gift-field gift-field-email" for="gift-email" hidden>Correo del destinatario
               <input id="gift-email" name="recipient_email" type="email" maxlength="254" autocomplete="off" required disabled>
             </label>
-            <label id="gift-sender-field" class="gift-field gift-field-sender" for="gift-sender-name" hidden>Tu nombre (opcional)
-              <input id="gift-sender-name" name="sender_name" type="text" maxlength="60" autocomplete="name" disabled>
-            </label>
-            <label id="gift-recipient-field" class="gift-field gift-field-recipient" for="gift-recipient">Para (@handle)<span id="gift-handle-optional" hidden> · opcional</span>
+            <label id="gift-recipient-field" class="gift-field gift-field-recipient" for="gift-recipient">Para<span id="gift-handle-optional" hidden> · opcional</span>
               <input id="gift-recipient" name="recipient" type="text" maxlength="65" autocomplete="off" spellcheck="false"
-                placeholder="@dev-abc123" required>
+                placeholder="Ej. Ana" required>
+            </label>
+            <label id="gift-sender-field" class="gift-field gift-field-sender" for="gift-sender-name" hidden>De (opcional)
+              <input id="gift-sender-name" name="sender_name" type="text" maxlength="60" autocomplete="name" disabled>
             </label>
             <label class="gift-field gift-field-note" for="gift-note-input">Dedicatoria (opcional)
               <input id="gift-note-input" name="note" type="text" maxlength="100" autocomplete="off"
                 placeholder="Ej. Para que termines el PR">
             </label>
           </div>
-          <p id="gift-certificate-note" class="subtle" hidden>Sin @handle, solo se emite el certificado.</p>
+          <p id="gift-certificate-note" class="subtle" hidden>Sin nombre de cuenta, solo se emite el certificado.</p>
           <p id="gift-voucher-hint" hidden></p>
           <button id="create-gift" class="primary" type="submit" aria-describedby="gift-voucher-hint">${ticketIcon}<span id="gift-action">Generar QR de regalo · $20</span></button>
         </div>
@@ -98,10 +98,10 @@ export function renderGiftCheckout(native: boolean): string {
       </div>
     </form>
     <div id="gift-stage" class="gift-stage gift-ticket" data-gift-status="pending" hidden>
-      ${renderIssuedStub()}
+      ${renderIssuedStub(dark)}
       <div class="gift-ticket-body gift-stage-body">
       <div class="gift-stage-head">
-        <span class="gift-recipient-pill">${icon.gift}<span id="gift-stage-recipient">@handle</span></span>
+        <span class="gift-recipient-pill">${icon.gift}<span id="gift-stage-recipient">Para</span></span>
         <strong id="gift-stage-amount">$20.00 MXN</strong>
       </div>
       <p id="gift-stage-note" class="gift-stage-note" hidden></p>
@@ -182,11 +182,10 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     const recipientInput = el<HTMLInputElement>("gift-recipient")!;
     recipientInput.required = mode === "qr";
     recipientInput.disabled = voucher;
-    el("gift-sender-field")!.hidden = !voucher;
+    el("gift-sender-field")!.hidden = fromBalance;
     const senderInput = el<HTMLInputElement>("gift-sender-name")!;
-    senderInput.disabled = !voucher;
-    const handle = deps.senderHandle();
-    senderInput.placeholder = handle ? handleLabel(handle) : "Tu nombre";
+    senderInput.disabled = fromBalance;
+    senderInput.placeholder = "Tu nombre";
     el<HTMLInputElement>("gift-note-input")!.maxLength = voucher ? 140 : 100;
     const hint = el("gift-voucher-hint")!;
     const short = voucher && !balanceAvailable();
@@ -386,7 +385,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
 
     const paid = charge.status === "PAID";
     if (paid) {
-      renderSent("@" + recipient, amountLabel, "@" + recipient + " recibió " + amountLabel + " en créditos de API.", note);
+      renderSent(recipient, amountLabel, recipient + " recibió " + amountLabel + " en créditos de API.", note);
       return;
     }
     if (stageNote) {
@@ -438,7 +437,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     deps.addActivity(note ? summary + " «" + note + "»" : summary, deps.peso(paidCharge.amount_mxn));
     void deps.notify(
       "Clabe402 · Regalo enviado",
-      "@" + recipient + " recibió " + deps.peso(paidCharge.amount_mxn) + " MXN en créditos de API.",
+      recipient + " recibió " + deps.peso(paidCharge.amount_mxn) + " MXN en créditos de API.",
     ).catch(() => undefined);
     void renderStage({ ...active, charge: paidCharge });
   };
@@ -562,7 +561,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
       });
       if (!parsed.success) {
         const invalidEmail = parsed.error.issues.some((issue) => issue.path[0] === "recipient_email");
-        say("gift-error", invalidEmail ? "Escribe un correo válido." : "Revisa el @handle (letras, números, - o _).");
+        say("gift-error", invalidEmail ? "Escribe un correo válido." : "Revisa el nombre de la cuenta (letras, números, - o _, sin espacios).");
         (invalidEmail ? email : recipientInput)?.focus();
         return;
       }
@@ -592,7 +591,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
         const result = giftCertificateResponseSchema.parse(await deps.reply(response));
         if (revision !== sessionRevision) return;
         deps.onBalanceChange(result.balance_mxn);
-        const recipient = result.recipient_handle ? "@" + result.recipient_handle : result.recipient_email;
+        const recipient = result.recipient_handle ?? result.recipient_email;
         const amount = deps.peso(result.amount_mxn) + " MXN";
         const detail = result.recipient_handle
           ? recipient + " recibió " + amount + " en créditos de API."
@@ -616,17 +615,18 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
 
     const parsedHandle = fundHandle.safeParse(rawRecipient);
     if (!parsedHandle.success) {
-      say("gift-error", "Escribe un @handle válido (letras, números, - o _).");
+      say("gift-error", "Escribe el nombre de la cuenta (letras, números, - o _, sin espacios).");
       recipientInput?.focus();
       return;
     }
 
     const sender = deps.senderHandle();
+    const senderName = (el<HTMLInputElement>("gift-sender-name")?.value ?? "").trim();
     const parsed = fundInput.safeParse({
       handle: parsedHandle.data,
       method: "qr",
       amount_mxn: giftAmount,
-      ...(sender ? { supporter_name: "@" + sender } : {}),
+      ...(senderName ? { supporter_name: senderName } : sender ? { supporter_name: "@" + sender } : {}),
       ...(rawNote ? { supporter_note: rawNote } : {}),
     });
     if (!parsed.success) {
@@ -644,7 +644,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
         body: JSON.stringify(parsed.data),
       });
       if (response.status === 404) {
-        throw new Error("No se encontró @" + parsedHandle.data + ". Pídele su @handle de Clabe402.");
+        throw new Error("No encontramos la cuenta «" + parsedHandle.data + "». Pídele su nombre de cuenta de Clabe402.");
       }
       const created = chargeSchema.parse(await deps.reply(response));
       if (revision !== sessionRevision) return;

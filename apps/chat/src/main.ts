@@ -2393,7 +2393,7 @@ function renderEmailView() {
 
 function mountGift() {
   const s = $("view-gift");
-  s.innerHTML = renderGiftCheckout(false);
+  s.innerHTML = renderGiftCheckout(false, true);
   gift = createGiftCheckout({
     native: false,
     endpoint,
