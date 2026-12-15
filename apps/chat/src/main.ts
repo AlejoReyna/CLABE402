@@ -991,6 +991,7 @@ function showPayment(charge: import("@refillmx/shared").Charge | null) {
   let retried = false;
   const card = paymentCard({
     charge, allowCent, peso, allowCodi: rechargeEnabled(), waitGpu: onOwnGpu(),
+    topupPricing: serverAccess?.topup_pricing,
     title: Number(snapshot?.balance_mxn ?? 0) > 0 ? "Tu saldo no alcanza para este mensaje" : "Se te acabó el saldo",
     text: rechargeEnabled()
       ? "Recarga con CoDi desde la app de tu banco. En cuanto llegue tu pago y la GPU esté lista, sigo con tu mensaje solito."
@@ -2063,13 +2064,21 @@ function renderWalletMain() {
     "~" + left.toLocaleString("es-MX") + " msg" + (model?.tier === "pro" ? " en " + model.name : "");
   equiv.append(equivLabel, equivValue);
 
+  const walletChargeFor = (tier: number) =>
+    serverAccess?.topup_pricing?.tiers.find((t) => t.credit_mxn === tier)?.charge_mxn;
+  const rechargeButtonText = (tier: number) => {
+    const real = walletChargeFor(tier);
+    return real !== undefined && real !== tier
+      ? `Recargar $${tier} · pagas ${peso(real)}`
+      : `Recargar $${tier} con CoDi`;
+  };
   const actions = document.createElement("div");
   actions.className = "wallet-actions";
   const rechargeBtn = document.createElement("button");
   rechargeBtn.type = "button";
   rechargeBtn.disabled = !rechargeEnabled();
   rechargeBtn.className = "btn-platinum md-ripple-dark";
-  rechargeBtn.innerHTML = icons.qr + `<span>Recargar $${walletTopup} con CoDi</span>`;
+  rechargeBtn.innerHTML = icons.qr + `<span>${rechargeButtonText(walletTopup)}</span>`;
   const rechargeLabel = rechargeBtn.querySelector("span")!;
   rechargeBtn.addEventListener("click", () => openModal("recharge"));
   const voucherBtn = document.createElement("button");
@@ -2102,7 +2111,7 @@ function renderWalletMain() {
       for (const b of topup.querySelectorAll("button")) {
         b.setAttribute("aria-pressed", String(Number(b.dataset.topup) === walletTopup));
       }
-      rechargeLabel.textContent = `Recargar $${walletTopup} con CoDi`;
+      rechargeLabel.textContent = rechargeButtonText(walletTopup);
     });
     topup.append(chip);
   }
@@ -2235,6 +2244,7 @@ async function openRecharge() {
   let resumed = false;
   const card = paymentCard({
     charge: null, allowCent, peso, initialAmount: walletTopup, allowCodi: rechargeEnabled(), waitGpu: onOwnGpu(),
+    topupPricing: serverAccess?.topup_pricing,
     title: "Elige cuánto recargar",
     text: "Te mandamos el cobro CoDi a tu celular o escaneas el código. El saldo llega en segundos.",
     onPaid: (balanceMxn) => {

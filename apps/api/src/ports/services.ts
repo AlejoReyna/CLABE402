@@ -45,7 +45,8 @@ export interface UsageLedger {
 
 export interface ChargeStore {
   prepare(account: string, amount: bigint, method: Charge["method"],
-    phoneDigest?: string, fund?: FundDetails, voucherFund?: boolean, earlyAccess?: boolean): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
+    phoneDigest?: string, fund?: FundDetails, voucherFund?: boolean, earlyAccess?: boolean,
+    creditAmount?: bigint): Promise<{ charge: Charge; concept: string; reference: string; created: boolean }>;
   getCharge(id: string): Promise<Charge | null>;
   completeCharge(charge: Charge, provider: Awaited<ReturnType<PaymentProvider["create"]>>): Promise<Charge>;
   markChargeFailed(id: string): Promise<void>;
