@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="theme-color" content="#09090b">
-    <meta name="description" content="Clabe402: inteligencia artificial de frontera en pesos mexicanos sobre GPUs propias. Compatible con OpenAI y Anthropic, integrado con CoDi a través del API de Pey.">
+    <meta name="description" content="Clabe402: modelos de inteligencia artificial abiertos en pesos mexicanos, sobre una GPU dedicada. Compatible con OpenAI y Anthropic, con recargas por CoDi a través del API de Pey.">
     <link rel="icon" href="/favicon.png" type="image/png">
     <link rel="apple-touch-icon" href="/favicon.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -41,15 +41,15 @@
           <div class="container hero-grid">
             <div>
               <h1 class="hero-title font-display reveal-on-scroll is-visible">
-                Inteligencia artificial<br>de frontera,<br>
+                Inteligencia artificial<br>abierta,<br>
                 <span class="silver-gradient">en pesos mexicanos.</span>
               </h1>
               <p class="hero-subtitle reveal-on-scroll is-visible">
-                Conecta tu chat, tu terminal o tu código a modelos abiertos corriendo en GPUs propias. Compatible con OpenAI y Anthropic, con recargas directas integrado con CoDi a través del API de Pey — 0% comisión, sin tarjeta internacional ni mensualidades.
+                Modelos abiertos en GPU dedicada, compatibles con OpenAI y Anthropic. Recargas con CoDi vía Pey, 0% comisión.
               </p>
               <div class="hero-ctas reveal-on-scroll is-visible">
                 <a href="#como-instalar" class="btn-platinum md-ripple md-ripple-dark">Cómo instalar</a>
-                <a id="hero-open-docs" href="https://docs.clabe402.xyz/" class="btn-ghost md-ripple" data-docs-link>Leer documentación</a>
+                <a id="hero-open-chat" href="/chat/" class="btn-ghost md-ripple">Ir al chat web</a>
               </div>
 
               <div class="hero-proof reveal-on-scroll is-visible">
@@ -62,8 +62,8 @@
                   <span>OpenAI Chat, Responses y Anthropic</span>
                 </div>
                 <div class="proof-item">
-                  <strong class="font-digits">GPUs propias</strong>
-                  <span>L40S dedicadas y Cloud Run GPU</span>
+                  <strong class="font-digits">GPU dedicada</strong>
+                  <span>Media NVIDIA RTX PRO 6000 en Cloud Run</span>
                 </div>
               </div>
             </div>
@@ -72,6 +72,61 @@
               <div class="hero-visual" aria-label="Animación en partículas plateadas: Sor Juana Inés de la Cruz, Arco de la Independencia y Ajolote de Xochimilco">
                 <canvas id="hero-canvas"></canvas>
               </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- VISTA 1B: ELIGE CÓMO USARLO (CHAT WEB O TERMINAL) -->
+        <section id="elige-como" class="choose-section" aria-labelledby="choose-title">
+          <div class="container">
+            <div class="choose-shell reveal-on-scroll">
+              <h2 id="choose-title" class="choose-title font-display">Tú decides cómo quieres interactuar</h2>
+
+              <article class="choose-panel" data-choose="chat">
+                <img src="/src/landing/assets/choose-chat-web.webp" alt="Chat web de Clabe402 con el selector de modelo y la caja para escribir" class="choose-img" width="1132" height="780" loading="lazy">
+                <div class="choose-content">
+                  <span class="choose-kicker font-digits">Chat web</span>
+                  <h3 class="choose-name font-display">Escribe desde el navegador.</h3>
+                  <p class="choose-desc">Tus hilos quedan en tu cuenta y recargas con CoDi en el mismo panel.</p>
+                  <div class="choose-reveal">
+                    <a href="/chat/" class="btn-platinum md-ripple md-ripple-dark">Abrir el chat web</a>
+                  </div>
+                </div>
+              </article>
+
+              <article class="choose-panel" data-choose="terminal" tabindex="0" aria-describedby="choose-cmds-note">
+                <img src="/src/landing/assets/choose-terminal.webp" alt="CLI de Clabe402 en la terminal con Codex, Claude Code, OpenCode y Grok Build" class="choose-img" width="954" height="600" loading="lazy">
+                <div class="choose-content">
+                  <span class="choose-kicker font-digits">Terminal</span>
+                  <h3 class="choose-name font-display">Tus agentes de código, en pesos.</h3>
+                  <p class="choose-desc">OpenCode, Claude Code, Codex y Grok Build con tu saldo de Clabe402.</p>
+                  <div class="choose-reveal">
+                    <div class="choose-cmds" data-choose-npx hidden>
+                      <div class="choose-cmd font-digits">
+                        <code><span aria-hidden="true">$ </span>npx clabe402 opencode</code>
+                        <button type="button" class="copy-mini" data-choose-copy="npx clabe402 opencode" aria-label="Copiar el comando de OpenCode">Copiar</button>
+                      </div>
+                      <div class="choose-cmd font-digits">
+                        <code><span aria-hidden="true">$ </span>npx clabe402 claude</code>
+                        <button type="button" class="copy-mini" data-choose-copy="npx clabe402 claude" aria-label="Copiar el comando de Claude Code">Copiar</button>
+                      </div>
+                      <div class="choose-cmd font-digits">
+                        <code><span aria-hidden="true">$ </span>npx clabe402 codex</code>
+                        <button type="button" class="copy-mini" data-choose-copy="npx clabe402 codex" aria-label="Copiar el comando de Codex">Copiar</button>
+                      </div>
+                      <div class="choose-cmd font-digits">
+                        <code><span aria-hidden="true">$ </span>npx clabe402 grok</code>
+                        <button type="button" class="copy-mini" data-choose-copy="npx clabe402 grok" aria-label="Copiar el comando de Grok Build">Copiar</button>
+                      </div>
+                    </div>
+                    <p id="choose-cmds-note" class="choose-note">
+                      <span data-choose-npx hidden>La primera vez te pregunta cómo entrar a tu cuenta.</span>
+                      <span data-choose-manual>Elige tu app y sigue los pasos para configurarla.</span>
+                      <a href="#como-instalar" class="choose-link" data-choose-install>Ver la guía completa de instalación →</a>
+                    </p>
+                  </div>
+                </div>
+              </article>
             </div>
           </div>
         </section>
@@ -123,11 +178,11 @@
                   <div class="pt-rates-grid">
                     <div class="pt-rate-cell">
                       <span>Tokens de entrada</span>
-                      <strong id="pt-rate-input" class="font-digits">$9.49 MXN / 1M</strong>
+                      <strong id="pt-rate-input" class="font-digits">$4.74 MXN / 1M</strong>
                     </div>
                     <div class="pt-rate-cell">
                       <span>Tokens de salida</span>
-                      <strong id="pt-rate-output" class="font-digits">$28.47 MXN / 1M</strong>
+                      <strong id="pt-rate-output" class="font-digits">$14.23 MXN / 1M</strong>
                     </div>
                   </div>
                 </div>
@@ -194,29 +249,29 @@
           <div class="container">
             <div class="section-head reveal-on-scroll">
               <div class="section-kicker font-digits">Infraestructura dedicada</div>
-              <h2 class="section-title font-display">GPUs propias, latencia real y costos en pesos.</h2>
+              <h2 class="section-title font-display">GPU dedicada, latencia real y costos en pesos.</h2>
               <p class="section-desc">
-                Sin revender créditos en dólares ni márgenes ocultos. Ejecutamos modelos de pesos abiertos en nuestra propia flota de aceleradores para servir texto, código y agentes a precio transparente por millón de tokens.
+                Sin revender créditos en dólares ni márgenes ocultos. Ejecutamos modelos de pesos abiertos en una GPU dedicada a Clabe402 para servir texto, código y agentes a precio transparente por millón de tokens.
               </p>
             </div>
 
-            <div class="gpu-grid">
-              <article class="spotlight-card gpu-card reveal-on-scroll" data-tilt>
+            <div class="gpu-grid is-single">
+              <article class="spotlight-card gpu-card gpu-card--wide reveal-on-scroll" data-tilt>
                 <div class="gpu-stage">
                   <div class="gpu-hud-top">
-                    <span class="hw-chip font-digits">AWS EC2 · g6e</span>
-                    <span class="hw-chip font-digits"><i class="status-dot"></i> En línea</span>
+                    <span class="hw-chip font-digits">Google Cloud Run · us-central1</span>
+                    <span class="hw-chip font-digits"><i class="status-dot"></i> Bajo demanda</span>
                   </div>
-                  <img src="/src/landing/assets/gpu-l40s.jpg" alt="Acelerador GPU NVIDIA L40S 48 GB GDDR6" class="gpu-photo" loading="lazy">
+                  <img src="/src/landing/assets/gpu-cloudrun.jpg" alt="Ilustración de un acelerador GPU para centro de datos" class="gpu-photo" loading="lazy">
                   <div class="gpu-sheen" aria-hidden="true"></div>
                 </div>
                 <div class="gpu-body">
                   <div>
-                    <h3 class="gpu-name font-display">NVIDIA L40S · 48 GB GDDR6</h3>
-                    <div class="gpu-provider font-digits">Clúster dedicado · Motor vLLM</div>
+                    <h3 class="gpu-name font-display">NVIDIA RTX PRO 6000 · ½ GPU, 48 GB</h3>
+                    <div class="gpu-provider font-digits">Google Cloud Run · Motor vLLM</div>
                   </div>
                   <p class="gpu-desc">
-                    Nodo principal optimizado para sesiones largas de código, tool-calling y streaming continuo en OpenCode, Claude Code, Codex y Grok Build.
+                    Media RTX PRO 6000 dedicada a Gemma 4 26B. Atiende el chat web y la API de OpenCode, Claude Code, Codex y Grok Build, y se enciende cuando llega tráfico para no pagar horas ociosas.
                   </p>
                   <div class="gpu-specs">
                     <div class="gpu-spec-cell">
@@ -224,46 +279,12 @@
                       <strong class="font-digits">48 GB VRAM</strong>
                     </div>
                     <div class="gpu-spec-cell">
-                      <span>Compatibilidad</span>
-                      <strong class="font-digits">OpenAI / Claude</strong>
+                      <span>Modelo</span>
+                      <strong class="font-digits">Gemma 4 26B</strong>
                     </div>
                     <div class="gpu-spec-cell">
                       <span>Facturación</span>
                       <strong class="font-digits">MXN / token</strong>
-                    </div>
-                  </div>
-                </div>
-              </article>
-
-              <article class="spotlight-card gpu-card reveal-on-scroll" data-tilt>
-                <div class="gpu-stage">
-                  <div class="gpu-hud-top">
-                    <span class="hw-chip font-digits">Google Cloud Run</span>
-                    <span class="hw-chip font-digits"><i class="status-dot"></i> Elástico</span>
-                  </div>
-                  <img src="/src/landing/assets/gpu-cloudrun.jpg" alt="Módulo acelerador GPU serverless en Google Cloud Run" class="gpu-photo" loading="lazy">
-                  <div class="gpu-sheen" aria-hidden="true"></div>
-                </div>
-                <div class="gpu-body">
-                  <div>
-                    <h3 class="gpu-name font-display">Cloud Run GPU · Escala bajo demanda</h3>
-                    <div class="gpu-provider font-digits">Inferencia serverless · Alta disponibilidad</div>
-                  </div>
-                  <p class="gpu-desc">
-                    Capacidad adicional que absorbe picos de tráfico y respalda las rutas públicas de chat y API sin obligarte a pagar instancias ociosas.
-                  </p>
-                  <div class="gpu-specs">
-                    <div class="gpu-spec-cell">
-                      <span>Escalado</span>
-                      <strong class="font-digits">Automático</strong>
-                    </div>
-                    <div class="gpu-spec-cell">
-                      <span>Protocolo</span>
-                      <strong class="font-digits">HTTP 402</strong>
-                    </div>
-                    <div class="gpu-spec-cell">
-                      <span>Comisión CoDi</span>
-                      <strong class="font-digits">0% (Pey API)</strong>
                     </div>
                   </div>
                 </div>
@@ -372,7 +393,7 @@
                           <h3>Abrir el CLI</h3>
                           <button type="button" class="copy-mini" data-copy="run">Copiar</button>
                         </div>
-                        <p>Inicia tu sesión apuntando directo a las GPUs de Clabe402.</p>
+                        <p>Inicia tu sesión apuntando directo a la GPU de Clabe402.</p>
                         <pre class="font-digits"><code id="apps-run-code"></code></pre>
                       </section>
                     </div>
@@ -412,7 +433,7 @@
                 ¿Qué vas a <span class="silver-gradient">construir?</span>
               </h2>
               <p class="build-cta-sub">
-                Abre el chat web o conecta tu terminal en segundos. GPUs dedicadas, protocolo abierto y recargas en pesos mexicanos con CoDi — sin tarjetas internacionales ni suscripciones.
+                Abre el chat web o conecta tu terminal en segundos. GPU dedicada, protocolo abierto y recargas en pesos mexicanos con CoDi — sin tarjetas internacionales ni suscripciones.
               </p>
               <div class="build-cta-actions">
                 <a href="/chat/" class="btn-platinum md-ripple md-ripple-dark">Explorar el chat</a>
