@@ -35,6 +35,7 @@ export const fundInput = z.object({
 export type FundDetails = Pick<z.infer<typeof fundInput>, "supporter_name" | "supporter_note">;
 export const giftCertificateInput = z.object({
   recipient_email: z.string().trim().email().max(254),
+  recipient_name: z.string().trim().max(80).optional(),
   recipient_handle: fundHandle.optional(),
   amount_mxn: fundAmount,
   note: supporterText,
@@ -45,7 +46,9 @@ export const giftCertificateResponseSchema = z.object({
   amount_mxn: moneySchema,
   balance_mxn: moneySchema,
   recipient_email: z.string().email(),
+  recipient_name: z.string().optional(),
   recipient_handle: z.string().optional(),
+  recipient_invited: z.boolean().optional(),
   email_dispatched: z.boolean(),
 });
 export type GiftCertificateResponse = z.infer<typeof giftCertificateResponseSchema>;

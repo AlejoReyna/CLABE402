@@ -19,7 +19,8 @@ export const hasCredential = () => hasSession();
 export type AdminAccount = {
   id: string; handle: string; name: string | null; email: string | null;
   balance_micros: string; balance_mxn: string; low_balance_threshold_mxn: string;
-  routing_mode: string; status: string; key_prefix: string | null; created_at: string;
+  routing_mode: string; status: string; registration_source?: string; claimed_at?: string | null;
+  key_prefix: string | null; created_at: string;
 };
 export type AdminVoucher = {
   id: string; code_hash: string; campaign: string; amount_micros: string; amount_mxn: string;

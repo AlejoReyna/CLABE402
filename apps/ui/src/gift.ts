@@ -75,7 +75,7 @@ export function renderGiftCheckout(native: boolean, dark = false): string {
               <input id="gift-email" name="recipient_email" type="email" maxlength="254" autocomplete="off" required disabled>
             </label>
             <label id="gift-recipient-field" class="gift-field gift-field-recipient" for="gift-recipient">Para<span id="gift-handle-optional" hidden> · opcional</span>
-              <input id="gift-recipient" name="recipient" type="text" maxlength="65" autocomplete="off" spellcheck="false"
+              <input id="gift-recipient" name="recipient" type="text" maxlength="80" autocomplete="off" spellcheck="false"
                 placeholder="Ej. Ana" required>
             </label>
             <label id="gift-sender-field" class="gift-field gift-field-sender" for="gift-sender-name" hidden>De (opcional)
@@ -86,7 +86,7 @@ export function renderGiftCheckout(native: boolean, dark = false): string {
                 placeholder="Ej. Para que termines el PR">
             </label>
           </div>
-          <p id="gift-certificate-note" class="subtle" hidden>Sin nombre de cuenta, solo se emite el certificado.</p>
+          <p id="gift-certificate-note" class="subtle" hidden>Si aún no tiene cuenta, su saldo quedará listo al entrar con su correo.</p>
           <p id="gift-voucher-hint" hidden></p>
           <button id="create-gift" class="primary" type="submit" aria-describedby="gift-voucher-hint">${ticketIcon}<span id="gift-action">Generar QR de regalo · $20</span></button>
         </div>
@@ -555,14 +555,17 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
       const email = el<HTMLInputElement>("gift-email")!;
       const parsed = giftCertificateInput.safeParse({
         recipient_email: email.value,
-        recipient_handle: rawRecipient || undefined,
+        recipient_name: rawRecipient || undefined,
         amount_mxn: giftAmount,
         note: rawNote || undefined,
       });
       if (!parsed.success) {
         const invalidEmail = parsed.error.issues.some((issue) => issue.path[0] === "recipient_email");
-        say("gift-error", invalidEmail ? "Escribe un correo válido." : "Revisa el nombre de la cuenta (letras, números, - o _, sin espacios).");
-        (invalidEmail ? email : recipientInput)?.focus();
+        const invalidName = parsed.error.issues.some((issue) => issue.path[0] === "recipient_name");
+        say("gift-error", invalidEmail ? "Escribe un correo válido."
+          : invalidName ? "El nombre admite hasta 80 caracteres."
+          : "La dedicatoria admite hasta 140 caracteres.");
+        (invalidEmail ? email : invalidName ? recipientInput : noteInput)?.focus();
         return;
       }
 
@@ -591,11 +594,11 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
         const result = giftCertificateResponseSchema.parse(await deps.reply(response));
         if (revision !== sessionRevision) return;
         deps.onBalanceChange(result.balance_mxn);
-        const recipient = result.recipient_handle ?? result.recipient_email;
+        const recipient = result.recipient_name ?? result.recipient_handle ?? result.recipient_email;
         const amount = deps.peso(result.amount_mxn) + " MXN";
-        const detail = result.recipient_handle
-          ? recipient + " recibió " + amount + " en créditos de API."
-          : "Certificado emitido para " + recipient + ".";
+        const detail = result.recipient_invited
+          ? "Se reservaron " + amount + " para " + recipient + ". Al entrar con su correo reclamará su saldo."
+          : recipient + " recibió " + amount + " en créditos de API.";
         const emailStatus = result.email_dispatched
           ? "Envío del certificado por correo solicitado."
           : "No se pudo despachar el certificado por correo.";
