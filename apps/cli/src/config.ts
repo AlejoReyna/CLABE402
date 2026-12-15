@@ -4,10 +4,10 @@ import { dirname, join } from "node:path";
 import { atomicWrite } from "./fsutil.js";
 
 /** Production gateway. Override with CLABE402_URL or `clabe402 login --url`. */
-export const DEFAULT_URL = "https://refillmx.13ehd3g5k2pqt.us-east-2.cs.amazonlightsail.com";
+export const DEFAULT_URL = "https://www.clabe402.xyz";
 
 /** How the saved key was obtained. Only a "device" key is this terminal's own, so only it is revoked on logout. */
-export type CredentialSource = "device" | "voucher" | "api_key" | "codi" | "demo";
+export type CredentialSource = "device" | "email" | "voucher" | "api_key" | "codi" | "demo";
 
 export type Settings = {
   /** Gateway origin, without /v1. */

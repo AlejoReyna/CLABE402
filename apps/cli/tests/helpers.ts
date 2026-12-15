@@ -45,7 +45,18 @@ export async function fakeGateway() {
     if (path === "/health") return json(res, 200, { ok: true });
     if (path === "/v1/models") return json(res, 200, { object: "list", data: state.models });
     if (path === "/v1/gpu/status") return json(res, 200, { state: state.gpu, checked_at: new Date().toISOString() });
-    if (path === "/v1/public/config") return json(res, 200, { allow_test_cent: false, cli_npx: false });
+    if (path === "/v1/public/config") return json(res, 200, { allow_test_cent: false, cli_npx: false, email_login: true });
+    if (path === "/v1/auth/email/request-code") {
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (!email.includes("@")) return error(res, 400, "invalid_email", "Escribe un correo válido.");
+      return json(res, 202, { sent: true, email_masked: `${email[0]}***@${email.split("@")[1]}`, expires_in_minutes: 10 });
+    }
+    if (path === "/v1/auth/email/verify-code") {
+      if (body.code !== "123456") return error(res, 401, "invalid_code", "Código inválido o vencido.");
+      const key = "sk-refill-" + "e".repeat(43);
+      state.keys.set(key, { handle: "juez", balance: "0.000000", source: "browser" });
+      return json(res, 201, { api_key: key, handle: "juez", balance_mxn: "0.000000", created: true });
+    }
     if (path === "/v1/vouchers/redeem") {
       const voucher = state.vouchers.get(body.code ?? "");
       if (!voucher) return error(res, 404, "voucher_not_found", "Ese voucher no existe.");
@@ -73,6 +84,12 @@ export async function fakeGateway() {
     if (!account) return error(res, 401, "invalid_api_key", "Proporciona una clave válida de Clabe402.");
     if (path === "/v1/account/balance") {
       return json(res, 200, { handle: account.handle, balance_mxn: account.balance, event_cursor: "0", pending_charge: null });
+    }
+    if (path === "/v1/account/usage/today") {
+      return json(res, 200, {
+        total_mxn: "0.125000",
+        models: [{ model: "gemma-4-26b", requests: 3, prompt_tokens: 2400, completion_tokens: 650, cost_mxn: "0.125000" }],
+      });
     }
     if (path === "/v1/warmup") {
       state.warmups++;
