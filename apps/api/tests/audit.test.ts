@@ -62,11 +62,18 @@ async function paidCharge() {
 }
 
 const STATE_TABLES = ["accounts", "codi_charges", "ledger_entries", "vouchers", "api_keys", "reservations", "usage_logs"];
-async function snapshot() {
+/**
+ * Other test files share this database and run at the same time (--test-concurrency=2): a voucher redeemed by
+ * admin.test.ts adds an account, a key, a voucher and a ledger row mid-walk. Rows created after the cutoff are
+ * theirs, never the auditor's (its routes run READ ONLY), so they are left out; every older row must stay identical.
+ */
+async function snapshot(cutoff: Date) {
   const counts: Record<string, string> = {};
   for (const table of STATE_TABLES) {
+    const recent = table === "reservations" ? "" : "WHERE t.created_at < $1";
     const { rows: [row] } = await env.store.pool.query<{ n: string; h: string }>(
-      `SELECT count(*)::text AS n, md5(COALESCE(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM ${table} t`);
+      `SELECT count(*)::text AS n, md5(COALESCE(string_agg(t::text, '|' ORDER BY t::text), '')) AS h FROM ${table} t ${recent}`,
+      recent ? [cutoff] : []);
     counts[table] = row!.n + ":" + row!.h;
   }
   return counts;
@@ -149,14 +156,15 @@ test("recorrer toda la vista de auditor no cambia nada ni prende la GPU", async 
   await paidCharge();
   const { token } = await judge();
   const probes = env.state.modelProbes, calls = env.state.calls, peyCalls = env.state.peyRequests.length;
-  const before = await snapshot();
+  const cutoff = new Date();
+  const before = await snapshot(cutoff);
   const payments = await (await auditCall(token, "/payments")).json() as { items: { ref: string }[] };
   for (const path of [...AUDIT_GETS, "/payments/" + payments.items[0]!.ref]) {
     const res = await auditCall(token, path);
     assert.equal(res.status, 200, path);
     await res.arrayBuffer();
   }
-  assert.deepEqual(await snapshot(), before);
+  assert.deepEqual(await snapshot(cutoff), before);
   assert.equal(env.state.modelProbes, probes, "no warmup");
   assert.equal(env.state.calls, calls, "no model call");
   assert.equal(env.state.peyRequests.length, peyCalls, "no pey charge");
