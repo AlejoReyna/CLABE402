@@ -128,28 +128,40 @@ export async function select<T extends string>(title: string, choices: Choice<T>
     for (const line of out) process.stdout.write("\r\x1b[2K" + line + "\n");
     drawn = out.length;
   };
-  say(title);
-  process.stdout.write("\x1b[?25l");
-  draw();
-  const wasRaw = input.isRaw;
+  // Raw mode before the prompt: otherwise Ctrl+C is still a signal, the process dies
+  // before the menu handles the key, and CI records a signal death instead of exit 130.
+  const wasRaw = Boolean(input.isRaw);
   input.setRawMode(true);
   input.resume();
+  let onSigint = () => {};
   try {
     return await new Promise<T>((resolve, reject) => {
+      let settled = false;
+      const finish = (action: "cancel" | "enter") => {
+        if (settled) return;
+        settled = true;
+        input.off("data", onData);
+        process.off("SIGINT", onSigint);
+        if (action === "cancel") reject(new Exit("Cancelado.", 130));
+        else resolve(choices[index]!.value);
+      };
       const onData = (data: Buffer) => {
         const action = menuKey(data.toString("utf8"), index, choices.length);
-        if (action === "cancel" || action === "enter") {
-          input.off("data", onData);
-          if (action === "cancel") reject(new Exit("Cancelado.", 130));
-          else resolve(choices[index]!.value);
-        } else if (action !== index) {
+        if (action === "cancel" || action === "enter") finish(action);
+        else if (action !== index) {
           index = action;
           draw();
         }
       };
+      onSigint = () => finish("cancel");
+      process.on("SIGINT", onSigint);
       input.on("data", onData);
+      say(title);
+      process.stdout.write("\x1b[?25l");
+      draw();
     });
   } finally {
+    process.off("SIGINT", onSigint);
     input.setRawMode(wasRaw);
     input.pause();
     process.stdout.write("\x1b[?25h");
