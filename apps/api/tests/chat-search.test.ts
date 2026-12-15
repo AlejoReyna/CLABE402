@@ -24,8 +24,10 @@ test("chat: la búsqueda en vivo muestra fuentes como chips y persisten al recar
       webSearch: web, harness: { webToolPriceUsdMicros: 8_000n },
     });
     t.after(f.close);
+    let lastMessages: Array<{ role: string; content?: unknown }> = [];
     f.state.onChatCompletion = (body) => {
       const messages = body.messages as Array<{ role: string; content?: unknown }>;
+      if (!messages.some((m) => String(m.content).includes("título breve"))) lastMessages = messages;
       if (messages.some((m) => String(m.content).includes("título breve"))) {
         return Response.json({
           choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: '"Clima en CDMX hoy"' } }],
@@ -50,10 +52,7 @@ test("chat: la búsqueda en vivo muestra fuentes como chips y persisten al recar
       executablePath: process.env.TEST_BROWSER === "chromium" ? undefined : process.env.TEST_BROWSER,
     });
     t.after(() => browser.close());
-    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
-    const page = await context.newPage();
-    page.setDefaultTimeout(10_000);
-    await page.route(ORIGIN + "/**", async (route) => {
+    const serve = (route: import("playwright").Route) => (async () => {
       const url = new URL(route.request().url());
       if (url.pathname.startsWith("/v1/")) {
         const response = await route.fetch({ url: f.url + url.pathname + url.search });
@@ -66,7 +65,11 @@ test("chat: la búsqueda en vivo muestra fuentes como chips y persisten al recar
       } catch {
         return route.fulfill({ status: 404, body: "" });
       }
-    });
+    })();
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    page.setDefaultTimeout(10_000);
+    await page.route(ORIGIN + "/**", serve);
     await page.goto(ORIGIN + "/");
     await page.waitForSelector("#home:not([hidden])");
     // Cuenta anónima con saldo, creada por la misma ruta que usa el chat.
@@ -98,4 +101,41 @@ test("chat: la búsqueda en vivo muestra fuentes como chips y persisten al recar
     await page.click(".thread-open");
     await page.waitForSelector(".source-chip", { timeout: 10_000 });
     assert.equal(await page.locator(".source-chip").count(), 1);
+
+    // The model is told the earlier turns are its memory, and gets them with the next message.
+    await page.fill("#input", "¿Qué te pregunté antes?");
+    await page.click("#send");
+    await page.waitForFunction(() => document.querySelectorAll(".msg.assistant .bubble").length >= 2, undefined, { timeout: 15_000 });
+    assert.ok(lastMessages.some((m) => m.role === "system" && /son tu memoria de la conversación/.test(String(m.content))));
+    assert.ok(lastMessages.some((m) => m.role === "system" && /SÍ ves los mensajes anteriores/.test(String(m.content))));
+    assert.ok(lastMessages.some((m) => m.role === "user" && String(m.content).includes("clima hoy en CDMX")));
+    assert.ok(lastMessages.some((m) => m.role === "assistant" && String(m.content).includes("Soleado según la fuente")));
+    await page.waitForFunction(async () => {
+      const response = await fetch("/v1/chat/threads", { headers: { Authorization: "Bearer " + localStorage.getItem("rfl.k") } });
+      const body = await response.json() as { data: Array<{ messages: unknown[] }> };
+      return body.data[0]?.messages.length === 4;
+    }, undefined, { timeout: 10_000, polling: 250 });
+
+    // The thread follows the account: another browser with only the key sees it, title and sources included.
+    const other = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    t.after(() => other.close());
+    const second = await other.newPage();
+    second.setDefaultTimeout(10_000);
+    await second.route(ORIGIN + "/**", serve);
+    await second.addInitScript((saved) => localStorage.setItem("rfl.k", saved), key);
+    await second.goto(ORIGIN + "/");
+    await second.waitForFunction(() =>
+      [...document.querySelectorAll(".thread-title")].some((el) => el.textContent?.trim() === "Clima en CDMX hoy"),
+      undefined, { timeout: 10_000 });
+    await second.click(".thread-open");
+    await second.waitForSelector(".source-chip", { timeout: 10_000 });
+    assert.equal(await second.locator(".msg.assistant").count(), 2);
+
+    // Deleting it on one device deletes it from the account.
+    second.on("dialog", (dialog) => void dialog.accept());
+    await second.click(".thread-delete");
+    await page.waitForFunction(async () => {
+      const response = await fetch("/v1/chat/threads", { headers: { Authorization: "Bearer " + localStorage.getItem("rfl.k") } });
+      return ((await response.json()) as { data: unknown[] }).data.length === 0;
+    }, undefined, { timeout: 10_000, polling: 250 });
   });
