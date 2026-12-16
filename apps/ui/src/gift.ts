@@ -423,7 +423,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     }
     const push = charge.method === "push";
     if (qrWrap) {
-      qrWrap.hidden = push;
+      qrWrap.hidden = false;
       qrWrap.dataset.hasQr = "false";
     }
     if (qrImage) qrImage.hidden = true;
@@ -464,7 +464,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     const paidCharge: Charge = updated ? { ...updated, status: "PAID" } : { ...active.charge, status: "PAID" };
     const { recipient, note } = active;
     playTone("ping");
-    const summary = "Regalo enviado a @" + recipient;
+    const summary = "Regalo enviado a " + recipient;
     deps.addActivity(note ? summary + " «" + note + "»" : summary, deps.peso(paidCharge.amount_mxn));
     void deps.notify(
       "Clabe402 · Regalo enviado",
