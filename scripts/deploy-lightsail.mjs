@@ -8,7 +8,7 @@ const defaultModelId = "Qwen/Qwen3.6-35B-A3B-FP8";
 const [region, image] = process.argv.slice(2);
 const secretNames = ["PEY_API_KEY", "PEY_WEBHOOK_SECRET", "DATABASE_URL", "UPSTREAM_LLM_API_KEY"];
 // Optional secrets are passed through when set, and kept out of the aws CLI environment like the required ones.
-const optionalSecretNames = ["ADMIN_TOKEN", "ADMIN_2FA_EMAIL", "ADMIN_2FA_FROM_EMAIL", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY", "UPSTREAM_EXTRA_MODELS"];
+const optionalSecretNames = ["ADMIN_TOKEN", "ADMIN_2FA_EMAIL", "ADMIN_2FA_FROM_EMAIL", "WEB_SEARCH_API_KEY", "UPSTREAM_SECONDARY_API_KEY", "UPSTREAM_EXTRA_MODELS", "GCP_SERVICE_ACCOUNT_JSON"];
 
 function aws(args) {
   const env = { ...process.env, AWS_PAGER: "", AWS_CLI_AUTO_PROMPT: "off" };
@@ -103,7 +103,7 @@ async function deploy() {
     // Tope de personas activas en la GPU, con lugares para jueces y para el dueño (docs/tope-usuarios-gpu.md).
     "GPU_ACTIVE_USERS_MAX", "GPU_ACTIVE_USERS_JUDGE_SEATS", "GPU_ACTIVE_USERS_OWNER_SEATS", "GPU_ACTIVE_USERS_IDLE_SECONDS",
     "GPU_OWNER_ACCOUNT_IDS", "GPU_ACTIVE_USERS_MODELS",
-    "GPU_INSTANCE_ID", "GPU_AWS_REGION", "GPU_AWS_ACCESS_KEY_ID", "GPU_AWS_SECRET_ACCESS_KEY",
+    "GPU_INSTANCE_ID", "GPU_AWS_REGION", "GPU_AWS_ACCESS_KEY_ID", "GPU_AWS_SECRET_ACCESS_KEY", "GPU_CLOUD_RUN_SERVICE", "GCP_WIF_CONFIG",
     "INFERENCE_PROVIDER", "GPU_MODEL", "PROJECT_ABOUT", "UPSTREAM_VISION_ENABLED", "WEB_SEARCH_ENABLED", "WEB_SEARCH_MAX_PER_REQUEST", "WEB_SEARCH_PRICE_USD",
     "RESUMABLE_STREAMS_MAX", "RESUMABLE_STREAM_MAX_BYTES",
     // Acceso anticipado: vencimiento, topes de saldo regalado y límites de cuentas de prueba (todas opcionales).
