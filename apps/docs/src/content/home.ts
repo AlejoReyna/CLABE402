@@ -55,7 +55,7 @@ export const home = (): string => `
 <section class="hero">
   <div class="eagle-bg" aria-hidden="true"></div>
   <div class="hero-copy">
-    <span class="hero-eyebrow">API en MXN · Integrado con CoDi a través del API de Pey</span>
+    <span class="hero-eyebrow">GPU NVIDIA RTX PRO 6000 en Google Cloud · Integrado con CoDi a través del API de Pey</span>
     <h1>Usa IA desde tu editor y <span class="silver-gradient">paga en pesos</span></h1>
     <p class="lead">
       Conecta tu app a Clabe402. Si el saldo no alcanza, recarga con CoDi y vuelve a usar la misma llave.
@@ -87,6 +87,42 @@ export const home = (): string => `
         ),
       },
     ])}
+  </div>
+</section>
+
+<section class="band" aria-labelledby="home-gpu">
+  <div class="band-copy">
+    <h2 id="home-gpu">Corre en una GPU NVIDIA RTX PRO 6000 en Google Cloud</h2>
+    <p>
+      Cada token sale de <strong>Gemma 4 26B</strong> servido con vLLM en <strong>Google Cloud Run</strong>, sobre media
+      <strong>NVIDIA RTX PRO 6000 Blackwell</strong> (48 GB de VRAM). La GPU se enciende cuando llega trabajo y se apaga sola sin tráfico.
+    </p>
+    <ol class="steps">
+      <li>
+        <span class="n">GPU</span>
+        <div>
+          <h3>NVIDIA RTX PRO 6000 Blackwell</h3>
+          <p>Media tarjeta de 96 GB GDDR7. Los pesos en formato NVFP4 aprovechan sus Tensor Cores de 4 bits.</p>
+        </div>
+      </li>
+      <li>
+        <span class="n">GCP</span>
+        <div>
+          <h3>Cloud Run en us-central1</h3>
+          <p>Escala a cero, hasta 16 respuestas a la vez. Los pesos viven en Cloud Storage y la llave de vLLM en Secret Manager.</p>
+        </div>
+      </li>
+      <li>
+        <span class="n">AWS</span>
+        <div>
+          <h3>Gateway, saldo y correo</h3>
+          <p>AWS Lightsail corre el gateway y la base del libro mayor en MXN; Amazon SES envía los correos.</p>
+        </div>
+      </li>
+    </ol>
+    <div class="cta">
+      <a class="btn" href="#/infraestructura">Ver la infraestructura completa</a>
+    </div>
   </div>
 </section>
 
