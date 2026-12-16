@@ -7,6 +7,7 @@ import { PeyHttp } from "./adapters/pey.js";
 import { PeyEventLog } from "./adapters/pey-events.js";
 import { AuditStore } from "./adapters/audit-store.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
+import { SesGiftEmailAdapter } from "./adapters/ses-gift-email.js";
 import { SesAdminOtpAdapter, SesLoginCodeAdapter } from "./adapters/ses-otp-email.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
 import { RoutedProvider } from "./adapters/routed-provider.js";
@@ -180,32 +181,42 @@ settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
   webToolPriceUsdMicros: settings.webToolPriceUsdMicros,
   resumableMaxRecords: settings.RESUMABLE_STREAMS_MAX,
   resumableMaxBytes: settings.RESUMABLE_STREAM_MAX_BYTES });
+const emailRegion = settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2";
+const awsEmailCredentials = settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_SECRET_ACCESS_KEY
+  ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
+  : undefined;
+const loginFromEmail = settings.EMAIL_LOGIN_FROM_EMAIL ?? settings.ADMIN_2FA_FROM_EMAIL;
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(
     settings.GIFT_EMAIL_LAMBDA_NAME,
-    settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+    emailRegion,
+    undefined,
+    awsEmailCredentials,
   )
-  : undefined;
+  : loginFromEmail
+    ? new SesGiftEmailAdapter(
+      loginFromEmail,
+      emailRegion,
+      settings.PUBLIC_ORIGIN ?? "https://www.clabe402.xyz",
+      undefined,
+      awsEmailCredentials,
+    )
+    : undefined;
 const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store, peyEvents, giftEmail, settings.PUBLIC_ORIGIN);
 const adminOtpNotifier = settings.ADMIN_2FA_FROM_EMAIL
   ? new SesAdminOtpAdapter(
     settings.ADMIN_2FA_FROM_EMAIL,
-    settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+    emailRegion,
     undefined,
-    settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_SECRET_ACCESS_KEY
-      ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
-      : undefined,
+    awsEmailCredentials,
   )
   : undefined;
-const loginFromEmail = settings.EMAIL_LOGIN_FROM_EMAIL ?? settings.ADMIN_2FA_FROM_EMAIL;
 const loginCodeNotifier = settings.EMAIL_LOGIN_ENABLED && loginFromEmail
   ? new SesLoginCodeAdapter(
     loginFromEmail,
-    settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+    emailRegion,
     undefined,
-    settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_SECRET_ACCESS_KEY
-      ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
-      : undefined,
+    awsEmailCredentials,
   )
   : undefined;
 const gifts = new GiftCertificates(
