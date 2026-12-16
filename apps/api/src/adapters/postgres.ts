@@ -19,7 +19,7 @@ type Db = ReturnType<typeof drizzle>;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 type AccountRow = {
   id: string; handle: string; balance_micros: string; low_balance_micros: string; routing_mode: RoutingMode;
-  email?: string | null; trial_method?: string | null;
+  email?: string | null; display_name?: string | null; status?: string; trial_method?: string | null;
 };
 type ChargeRow = {
   id: string; account_id: string; pey_charge_id: string | null; amount_micros: string; credit_micros?: string | null;
@@ -775,7 +775,8 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
   }
 
   async applyPayment(payment: Parameters<PaymentLedger["applyPayment"]>[0]) {
-    return this.db.transaction(async (tx) => {
+    let paidGift: import("../ports/services.js").PaidCodiGift | undefined;
+    const outcome = await this.db.transaction(async (tx) => {
       const match = sql`(method = ${payment.method} OR (method = 'link' AND ${payment.method} = 'qr')) AND
         (pey_charge_id = ${payment.providerId} OR (pey_charge_id IS NULL AND
           (id = ${payment.chargeId ?? null}::uuid OR
@@ -835,8 +836,25 @@ export class PostgresStore implements UsageLedger, ChargeStore, PaymentLedger, G
         ? { type: "GIFT_RECEIVED", ...creditEvent, supporter_name: charge.supporter_name ?? undefined,
           supporter_note: charge.supporter_note ?? undefined }
         : { type: "CHARGE_PAID", ...creditEvent });
+      const recipientEmail = account.email?.trim();
+      if (charge.kind === "FUND_MY_TOKENS" && recipientEmail) {
+        const invited = account.status === "unclaimed";
+        paidGift = {
+          chargeId: charge.id,
+          recipientEmail,
+          recipientName: account.display_name || undefined,
+          recipientHandle: invited ? undefined : "@" + account.handle,
+          recipientInvited: invited,
+          amountMxn: money(credit),
+          senderName: charge.supporter_name || undefined,
+          note: charge.supporter_note || undefined,
+          paidAt: payment.paidAt,
+        };
+      }
       return "credited";
     });
+    if (outcome === "credited" && paidGift) payment.onGiftPaid?.(paidGift);
+    return outcome;
   }
 
   /**

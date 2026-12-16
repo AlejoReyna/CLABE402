@@ -209,6 +209,49 @@ test("CoDi Push and QR gifts with a single-word name create an unclaimed account
   assert.equal(missingHandle.status, 404);
 });
 
+test("paying a CoDi gift via webhook credits the unclaimed account and dispatches the gift email once", {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async () => {
+  const email = newEmail();
+  const created = await postJson("/v1/charges/codi/gift", {
+    method: "qr",
+    amount_mxn: 20,
+    recipient_email: email,
+    recipient_name: "Sofi",
+    supporter_name: "Alexis",
+    supporter_note: "Para que pruebes Clabe402",
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const beforeCount = env.giftEmails.filter((e) => e.recipient_email === email).length;
+  assert.equal(beforeCount, 0);
+
+  const charge = created.body as Parameters<typeof env.makeCharge>[0];
+  const payment = await env.makeCharge(charge);
+  const webhookRes = await env.postWebhook(JSON.stringify(payment));
+  assert.equal(webhookRes.status, 200);
+
+  const sent = env.giftEmails.filter((e) => e.recipient_email === email);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]!.recipient_name, "Sofi");
+  assert.equal(sent[0]!.recipient_invited, true);
+  assert.equal(sent[0]!.sender_handle, "Alexis");
+  assert.equal(sent[0]!.note, "Para que pruebes Clabe402");
+  assert.equal(sent[0]!.amount_mxn, "20.000000");
+  assert.equal(sent[0]!.redeem_url, "https://refill.example");
+
+  // Replayed webhook must not dispatch a duplicate gift email.
+  const replay = await env.postWebhook(JSON.stringify(payment));
+  assert.equal(replay.status, 200);
+  assert.equal(env.giftEmails.filter((e) => e.recipient_email === email).length, 1);
+
+  const { rows: [acc] } = await env.store.pool.query(
+    "SELECT status, balance_micros FROM accounts WHERE email = $1",
+    [email],
+  );
+  assert.equal(acc.status, "unclaimed");
+  assert.equal(String(acc.balance_micros), "20000000");
+});
+
 test("standard email signup is unaffected and keeps registration_source = standard", {
   skip: !process.env.TEST_DATABASE_URL,
 }, async () => {

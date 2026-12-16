@@ -180,13 +180,13 @@ settings.WEB_SEARCH_ENABLED && settings.WEB_SEARCH_API_KEY
   webToolPriceUsdMicros: settings.webToolPriceUsdMicros,
   resumableMaxRecords: settings.RESUMABLE_STREAMS_MAX,
   resumableMaxBytes: settings.RESUMABLE_STREAM_MAX_BYTES });
-const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store, peyEvents);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(
     settings.GIFT_EMAIL_LAMBDA_NAME,
     settings.GIFT_EMAIL_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
   )
   : undefined;
+const webhook = new PaymentWebhook(settings.PEY_WEBHOOK_SECRET, store, peyEvents, giftEmail, settings.PUBLIC_ORIGIN);
 const adminOtpNotifier = settings.ADMIN_2FA_FROM_EMAIL
   ? new SesAdminOtpAdapter(
     settings.ADMIN_2FA_FROM_EMAIL,

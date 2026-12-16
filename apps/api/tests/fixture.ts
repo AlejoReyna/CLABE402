@@ -161,7 +161,10 @@ export async function fixture(
   }
   const auditKey = createOptions.adminApiKey ?? createOptions.adminToken;
   const audit = auditKey ? new AuditStore(store.pool, auditKey) : undefined;
-  const app = createApp({ store, charges, chat: gateway, webhook: new PaymentWebhook(secret, store, peyEvents), models,
+  const giftEmails: import("../src/ports/services.js").GiftEmailPayload[] = [];
+  const giftEmailNotifier = { async sendGiftCertificate(p: import("../src/ports/services.js").GiftEmailPayload) { giftEmails.push({ ...p }); return true; } };
+  const app = createApp({ store, charges, chat: gateway,
+    webhook: new PaymentWebhook(secret, store, peyEvents, giftEmailNotifier, "https://refill.example"), models,
     ...(audit ? { audit } : {}),
     warmup: () => llm.warmup(),
     publicOrigin: "https://refill.example", fundPage: indexPage, allowTestCent: minReservation !== undefined, minChatReserveMxn: "0.100000",
@@ -249,7 +252,7 @@ export async function fixture(
     return chargeSchema.parse(await response.json());
   };
 
-  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, otpSent, peyEvents, audit, loginCodes,
+  return { url, store, state, session, seed, makeCharge, postCharge, postWebhook, sign, otpSent, peyEvents, audit, loginCodes, giftEmails,
     lastOtpCode: () => otpSent[otpSent.length - 1]?.code, close: async () => {
     server.close();
     upstream.close();
