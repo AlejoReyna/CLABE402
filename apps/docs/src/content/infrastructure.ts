@@ -47,11 +47,11 @@ const cloudRunMini = `gcloud beta run deploy clabe402-mini \\
 export const infraPage = (): string => `
 <h1>Infraestructura</h1>
 <p class="lead">
-  Clabe402 corre en dos nubes: <strong>AWS</strong> hospeda el gateway, la base de datos y el correo, y
-  <strong>Google Cloud</strong> hospeda la GPU que genera los tokens. Esta página describe solo lo que está en el
+  Los tokens de Clabe402 salen de una <strong>GPU NVIDIA RTX PRO 6000 Blackwell en Google Cloud Run</strong>,
+  donde vLLM sirve Gemma 4 26B. <strong>AWS</strong> hospeda el resto: el gateway, la base de datos y el correo. Esta página describe solo lo que está en el
   repositorio (código, workflows y scripts de <code>infra/</code>); los valores de producción viven en variables y secretos de GitHub.
 </p>
-${metaStrip(["Gateway: AWS Lightsail", "GPU: Google Cloud Run", "Modelo: Gemma 4 26B (vLLM)", "Pagos: Pey (CoDi)"])}
+${metaStrip(["GPU: NVIDIA RTX PRO 6000 en Google Cloud Run", "Modelo: Gemma 4 26B (vLLM)", "Gateway: AWS Lightsail", "Pagos: Pey (CoDi)"])}
 
 ${heading(S, "mapa", "Mapa general")}
 ${code("Cómo viaja una solicitud", diagram, { highlight: false })}
@@ -60,6 +60,71 @@ ${code("Cómo viaja una solicitud", diagram, { highlight: false })}
   libro mayor, aparta un lugar en la GPU y reenvía la petición a vLLM en Cloud Run. Al terminar liquida el costo real en MXN.
   Si no hay saldo responde <code>402</code> y crea el cobro CoDi con Pey.
 </p>
+
+${heading(S, "gpu", "La GPU: NVIDIA RTX PRO 6000 Blackwell")}
+<p>
+  Cloud Run ofrece la <strong>NVIDIA RTX PRO 6000 Blackwell Server Edition</strong> con el tipo <code>nvidia-rtx-pro-6000</code>.
+  Estas son las especificaciones oficiales de la tarjeta completa:
+</p>
+${table(
+  ["Especificación", "Valor"],
+  [
+    ["Arquitectura", "NVIDIA Blackwell"],
+    ["Memoria", "96 GB GDDR7 con ECC, interfaz de 512 bits"],
+    ["Ancho de banda de memoria", "1,597 GB/s"],
+    ["Núcleos CUDA", "24,064"],
+    ["Tensor Cores (5.ª gen.)", "FP4: 4 PFLOPS · FP8: 2 PFLOPS · BF16: 1 PFLOP · TF32: 234 TFLOPS"],
+    ["RT Cores (4.ª gen.)", "188"],
+    ["FP32", "120 TFLOPS"],
+    ["Consumo máximo", "Hasta 600 W (configurable)"],
+    ["Interfaz", "PCIe Gen 5"],
+    ["MIG", "Hasta 4 instancias aisladas"],
+    ["Video", "NVENC de 9.ª gen. y NVDEC de 6.ª gen."],
+  ]
+)}
+<p>Lo que Clabe402 usa de ella en Cloud Run:</p>
+${table(
+  ["Punto", "Configuración en Clabe402", "Por qué"],
+  [
+    ["Fracción de GPU", "<strong>Media tarjeta</strong> (<code>--gpu 0.5</code>): 48 GB de VRAM", "Gemma 4 26B en 4 bits cabe con holgura y cuesta la mitad. La GPU fraccionada está en vista previa (Preview) en Cloud Run y se despliega con <code>gcloud beta</code>. Con <code>MINI_GPU=1</code> el script usa la tarjeta completa (96 GB)."],
+    ["CPU y RAM de la instancia", "10 vCPU y 40 GiB (con GPU completa: 20 vCPU y 80 GiB)", "Son los mínimos que pide Cloud Run para cada tamaño de GPU."],
+    ["Formato de los pesos", "<code>nvidia/Gemma-4-26B-A4B-NVFP4</code>", "NVFP4 es el formato de 4 bits de NVIDIA que aprovechan los Tensor Cores FP4 de Blackwell. Gemma 4 26B es un modelo de mezcla de expertos con ~4B de parámetros activos por token (A4B)."],
+    ["Caché KV", "<code>--kv-cache-dtype=fp8</code>, <code>--gpu-memory-utilization=0.92</code>", "vLLM aparta el 92 % de la VRAM; la caché en FP8 deja más contexto por petición."],
+    ["Contexto y concurrencia", "<code>--max-model-len=65536</code>, <code>--max-num-seqs=16</code>", "Hasta 16 respuestas se generan a la vez; la 17.ª espera turno."],
+    ["Visión y herramientas", "<code>--limit-mm-per-prompt={\"image\":4}</code>, parsers <code>gemma4</code> de herramientas y razonamiento", "Acepta hasta 4 imágenes por petición y llamadas a funciones para agentes."],
+    ["Redundancia zonal", "Apagada (<code>--no-gpu-zonal-redundancy</code>)", "Baja el costo por segundo; a cambio, la conmutación entre zonas es de mejor esfuerzo."],
+  ]
+)}
+${callout(
+  "<strong>Tope de personas:</strong> como la GPU atiende 16 respuestas a la vez, el gateway limita a 5 las cuentas activas (3 públicas, 1 del jurado y 1 del dueño). Quien no alcanza lugar recibe <code>429 gpu_full</code> con <code>Retry-After</code> y no se le cobra.",
+  "info"
+)}
+
+${heading(S, "google-cloud", "Google Cloud: dónde corre la GPU")}
+${table(
+  ["Servicio", "Recurso", "Para qué"],
+  [
+    ["<strong>Cloud Run (servicio con GPU)</strong>", "<code>clabe402-mini</code> en <code>us-central1</code>", "Corre la imagen oficial <code>vllm/vllm-openai:v0.34.0</code> con Gemma 4 26B y expone una API compatible con OpenAI en <code>/v1</code>. Escala a cero (<code>min-instances 0</code>) y tiene a lo más una instancia (<code>max-instances 1</code>)."],
+    ["<strong>Cloud Run (segundo servicio)</strong>", "<code>clabe402-pro</code>", "El mismo script permite desplegar Nemotron 3.5 Super 120B (NVFP4) en una RTX PRO 6000 completa (96 GB, 20 vCPU, 80 GiB)."],
+    ["<strong>Cloud Storage</strong>", "Bucket <code>clabe402-modelos-&lt;proyecto&gt;</code> con acceso uniforme", "Guarda los pesos copiados de Hugging Face. vLLM los lee con Run:ai Model Streamer (<code>--load-format=runai_streamer</code>, 16 lecturas en paralelo) directo a la GPU, sin disco local."],
+    ["<strong>Secret Manager</strong>", "Secreto con la llave de vLLM", "Cloud Run la inyecta como <code>VLLM_API_KEY</code>. Sin esa llave vLLM rechaza cualquier petición."],
+    ["<strong>IAM</strong>", "Cuenta de servicio <code>clabe402-vllm</code>", "Solo puede leer y escribir el bucket de modelos y leer la llave en Secret Manager."],
+    ["<strong>Cloud Logging y Cloud Monitoring</strong>", "Registros de la revisión y métricas", "Diagnóstico (por ejemplo, la concurrencia real que imprime vLLM al arrancar). El bot <strong>Clabe402 Sentinel</strong> vigila el servicio en solo lectura (<code>roles/run.viewer</code> y <code>roles/monitoring.viewer</code>) y avisa por Telegram."],
+  ]
+)}
+${code("Despliegue de la GPU (resumen)", cloudRunMini, { highlight: false })}
+
+<h3>Cómo llega el gateway a la GPU</h3>
+<ol>
+  <li>La URL de Cloud Run, la llave, el modelo, la GPU, la región, el contexto y las tarifas en USD de cada modelo van en el secreto <code>UPSTREAM_EXTRA_MODELS</code> (JSON). El script lo genera con <code>gpu-gcp.sh json</code>.</li>
+  <li>El gateway crea un cliente por modelo y enruta cada petición según el <code>model</code> pedido. Nunca cambia en silencio a otro modelo.</li>
+  <li>Si la GPU está en cero, la primera petición (o <code>POST /v1/warmup</code>, que dispara el chat al abrirse) la despierta. Cloud Run asigna la GPU en segundos, pero cargar los pesos toma varios minutos. Por eso las peticiones a estos modelos esperan hasta <code>UPSTREAM_EXTRA_TIMEOUT_MS</code> (600 s por defecto).</li>
+  <li>Sin tráfico, Cloud Run baja la instancia a cero y deja de cobrar la GPU. No hay instancias mínimas encendidas.</li>
+</ol>
+${callout(
+  "<strong>Acceso a la URL de Cloud Run:</strong> el servicio se despliega sin la verificación IAM de invocador (<code>--no-invoker-iam-check</code>), así que la URL es alcanzable desde internet. La protección es la llave de vLLM: sin el <code>Bearer</code> correcto, vLLM responde 401.",
+  "warn"
+)}
 
 ${heading(S, "aws", "AWS: qué servicios se usan y para qué")}
 ${table(
@@ -123,71 +188,6 @@ ${code("GitHub Actions → Lightsail", deployFlow, { highlight: false })}
   <li>Los secretos viven en el environment <code>production</code> de GitHub. <code>deploy-lightsail.mjs</code> los manda a Lightsail en un archivo temporal con permisos <code>0600</code> que borra al terminar, y los quita del entorno de cada llamada a <code>aws</code>.</li>
   <li>El build puede correr en un runner propio de macOS (variable <code>CI_RUNNER</code>); por defecto usa <code>ubuntu-latest</code>.</li>
 </ul>
-
-${heading(S, "gpu", "La GPU: NVIDIA RTX PRO 6000 Blackwell")}
-<p>
-  Cloud Run ofrece la <strong>NVIDIA RTX PRO 6000 Blackwell Server Edition</strong> con el tipo <code>nvidia-rtx-pro-6000</code>.
-  Estas son las especificaciones oficiales de la tarjeta completa:
-</p>
-${table(
-  ["Especificación", "Valor"],
-  [
-    ["Arquitectura", "NVIDIA Blackwell"],
-    ["Memoria", "96 GB GDDR7 con ECC, interfaz de 512 bits"],
-    ["Ancho de banda de memoria", "1,597 GB/s"],
-    ["Núcleos CUDA", "24,064"],
-    ["Tensor Cores (5.ª gen.)", "FP4: 4 PFLOPS · FP8: 2 PFLOPS · BF16: 1 PFLOP · TF32: 234 TFLOPS"],
-    ["RT Cores (4.ª gen.)", "188"],
-    ["FP32", "120 TFLOPS"],
-    ["Consumo máximo", "Hasta 600 W (configurable)"],
-    ["Interfaz", "PCIe Gen 5"],
-    ["MIG", "Hasta 4 instancias aisladas"],
-    ["Video", "NVENC de 9.ª gen. y NVDEC de 6.ª gen."],
-  ]
-)}
-<p>Lo que Clabe402 usa de ella en Cloud Run:</p>
-${table(
-  ["Punto", "Configuración en Clabe402", "Por qué"],
-  [
-    ["Fracción de GPU", "<strong>Media tarjeta</strong> (<code>--gpu 0.5</code>): 48 GB de VRAM", "Gemma 4 26B en 4 bits cabe con holgura y cuesta la mitad. La GPU fraccionada está en vista previa (Preview) en Cloud Run y se despliega con <code>gcloud beta</code>. Con <code>MINI_GPU=1</code> el script usa la tarjeta completa (96 GB)."],
-    ["CPU y RAM de la instancia", "10 vCPU y 40 GiB (con GPU completa: 20 vCPU y 80 GiB)", "Son los mínimos que pide Cloud Run para cada tamaño de GPU."],
-    ["Formato de los pesos", "<code>nvidia/Gemma-4-26B-A4B-NVFP4</code>", "NVFP4 es el formato de 4 bits de NVIDIA que aprovechan los Tensor Cores FP4 de Blackwell. Gemma 4 26B es un modelo de mezcla de expertos con ~4B de parámetros activos por token (A4B)."],
-    ["Caché KV", "<code>--kv-cache-dtype=fp8</code>, <code>--gpu-memory-utilization=0.92</code>", "vLLM aparta el 92 % de la VRAM; la caché en FP8 deja más contexto por petición."],
-    ["Contexto y concurrencia", "<code>--max-model-len=65536</code>, <code>--max-num-seqs=16</code>", "Hasta 16 respuestas se generan a la vez; la 17.ª espera turno."],
-    ["Visión y herramientas", "<code>--limit-mm-per-prompt={\"image\":4}</code>, parsers <code>gemma4</code> de herramientas y razonamiento", "Acepta hasta 4 imágenes por petición y llamadas a funciones para agentes."],
-    ["Redundancia zonal", "Apagada (<code>--no-gpu-zonal-redundancy</code>)", "Baja el costo por segundo; a cambio, la conmutación entre zonas es de mejor esfuerzo."],
-  ]
-)}
-${callout(
-  "<strong>Tope de personas:</strong> como la GPU atiende 16 respuestas a la vez, el gateway limita a 5 las cuentas activas (3 públicas, 1 del jurado y 1 del dueño). Quien no alcanza lugar recibe <code>429 gpu_full</code> con <code>Retry-After</code> y no se le cobra.",
-  "info"
-)}
-
-${heading(S, "google-cloud", "Cómo se usa Google Cloud")}
-${table(
-  ["Servicio", "Recurso", "Para qué"],
-  [
-    ["<strong>Cloud Run (servicio con GPU)</strong>", "<code>clabe402-mini</code> en <code>us-central1</code>", "Corre la imagen oficial <code>vllm/vllm-openai:v0.34.0</code> con Gemma 4 26B y expone una API compatible con OpenAI en <code>/v1</code>. Escala a cero (<code>min-instances 0</code>) y tiene a lo más una instancia (<code>max-instances 1</code>)."],
-    ["<strong>Cloud Run (segundo servicio)</strong>", "<code>clabe402-pro</code>", "El mismo script permite desplegar Nemotron 3.5 Super 120B (NVFP4) en una RTX PRO 6000 completa (96 GB, 20 vCPU, 80 GiB)."],
-    ["<strong>Cloud Storage</strong>", "Bucket <code>clabe402-modelos-&lt;proyecto&gt;</code> con acceso uniforme", "Guarda los pesos copiados de Hugging Face. vLLM los lee con Run:ai Model Streamer (<code>--load-format=runai_streamer</code>, 16 lecturas en paralelo) directo a la GPU, sin disco local."],
-    ["<strong>Secret Manager</strong>", "Secreto con la llave de vLLM", "Cloud Run la inyecta como <code>VLLM_API_KEY</code>. Sin esa llave vLLM rechaza cualquier petición."],
-    ["<strong>IAM</strong>", "Cuenta de servicio <code>clabe402-vllm</code>", "Solo puede leer y escribir el bucket de modelos y leer la llave en Secret Manager."],
-    ["<strong>Cloud Logging y Cloud Monitoring</strong>", "Registros de la revisión y métricas", "Diagnóstico (por ejemplo, la concurrencia real que imprime vLLM al arrancar). El bot <strong>Clabe402 Sentinel</strong> vigila el servicio en solo lectura (<code>roles/run.viewer</code> y <code>roles/monitoring.viewer</code>) y avisa por Telegram."],
-  ]
-)}
-${code("Despliegue de la GPU (resumen)", cloudRunMini, { highlight: false })}
-
-<h3>Cómo llega el gateway a la GPU</h3>
-<ol>
-  <li>La URL de Cloud Run, la llave, el modelo, la GPU, la región, el contexto y las tarifas en USD de cada modelo van en el secreto <code>UPSTREAM_EXTRA_MODELS</code> (JSON). El script lo genera con <code>gpu-gcp.sh json</code>.</li>
-  <li>El gateway crea un cliente por modelo y enruta cada petición según el <code>model</code> pedido. Nunca cambia en silencio a otro modelo.</li>
-  <li>Si la GPU está en cero, la primera petición (o <code>POST /v1/warmup</code>, que dispara el chat al abrirse) la despierta. Cloud Run asigna la GPU en segundos, pero cargar los pesos toma varios minutos. Por eso las peticiones a estos modelos esperan hasta <code>UPSTREAM_EXTRA_TIMEOUT_MS</code> (600 s por defecto).</li>
-  <li>Sin tráfico, Cloud Run baja la instancia a cero y deja de cobrar la GPU. No hay instancias mínimas encendidas.</li>
-</ol>
-${callout(
-  "<strong>Acceso a la URL de Cloud Run:</strong> el servicio se despliega sin la verificación IAM de invocador (<code>--no-invoker-iam-check</code>), así que la URL es alcanzable desde internet. La protección es la llave de vLLM: sin el <code>Bearer</code> correcto, vLLM responde 401.",
-  "warn"
-)}
 
 ${heading(S, "seguridad", "Secretos y buenas prácticas")}
 <ul>
