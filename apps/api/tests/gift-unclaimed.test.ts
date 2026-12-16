@@ -158,6 +158,57 @@ test("CoDi QR gift with a human name and email creates a charge for an unclaimed
   assert.equal(String(invite.balance_micros), "0");
 });
 
+test("CoDi Push and QR gifts with a single-word name create an unclaimed account instead of 404", {
+  skip: !process.env.TEST_DATABASE_URL,
+}, async () => {
+  const pushEmail = newEmail();
+  const pushCreated = await postJson("/v1/charges/codi/gift", {
+    method: "push",
+    phone_mx: "5512345678",
+    amount_mxn: 20,
+    recipient_email: pushEmail,
+    recipient_name: "Alexis",
+    supporter_name: "Amigo",
+    supporter_note: "Disfrútalo",
+  });
+  assert.equal(pushCreated.status, 201, JSON.stringify(pushCreated.body));
+  assert.equal(pushCreated.body.method, "push");
+  const { rows: [pushInvite] } = await env.store.pool.query(
+    `SELECT a.status, a.registration_source, a.display_name
+     FROM gift_recipient_invites i JOIN accounts a ON a.id = i.account_id
+     WHERE a.email = $1`,
+    [pushEmail],
+  );
+  assert.equal(pushInvite.status, "unclaimed");
+  assert.equal(pushInvite.registration_source, "gift_voucher");
+  assert.equal(pushInvite.display_name, "Alexis");
+
+  const qrEmail = newEmail();
+  const qrCreated = await postJson("/v1/charges/codi/gift", {
+    method: "qr",
+    amount_mxn: 10,
+    recipient_email: qrEmail,
+    recipient_name: "Ana",
+  });
+  assert.equal(qrCreated.status, 201, JSON.stringify(qrCreated.body));
+  const { rows: [qrInvite] } = await env.store.pool.query(
+    `SELECT a.status, a.display_name
+     FROM gift_recipient_invites i JOIN accounts a ON a.id = i.account_id
+     WHERE a.email = $1`,
+    [qrEmail],
+  );
+  assert.equal(qrInvite.status, "unclaimed");
+  assert.equal(qrInvite.display_name, "Ana");
+
+  const missingHandle = await postJson("/v1/charges/codi/gift", {
+    method: "qr",
+    amount_mxn: 10,
+    recipient_email: newEmail(),
+    recipient_name: "@cuenta_inexistente_xyz",
+  });
+  assert.equal(missingHandle.status, 404);
+});
+
 test("standard email signup is unaffected and keeps registration_source = standard", {
   skip: !process.env.TEST_DATABASE_URL,
 }, async () => {
