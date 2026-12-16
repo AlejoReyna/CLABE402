@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  Modelos de pesos abiertos con saldo en pesos mexicanos.<br>
+  Modelos de pesos abiertos en una GPU NVIDIA RTX PRO 6000 de Google Cloud, con saldo en pesos mexicanos.<br>
   Recargas con CoDi, sin comisión, y lo usas desde el navegador o desde tus agentes de código.
 </p>
 
@@ -15,8 +15,26 @@
   <a href="https://www.clabe402.xyz/chat/">Chat web</a> ·
   <a href="https://www.npmjs.com/package/clabe402">npm</a> ·
   <a href="#terminal">Terminal</a> ·
-  <a href="#api-compatible-con-openai">API</a>
+  <a href="#api-compatible-con-openai">API</a> ·
+  <a href="https://docs.clabe402.xyz/#/infraestructura">Infraestructura</a>
 </p>
+
+**UPDATES post-16 de diciembre de 2026** · publicado el 16 de diciembre de 2026 a las 13:25 (hora de Monterrey, UTC-6)
+
+- **Docs, nueva página [Infraestructura](https://docs.clabe402.xyz/#/infraestructura):** la GPU NVIDIA RTX PRO 6000 en Google Cloud Run con sus especificaciones oficiales, todos los servicios de AWS que se usan y el despliegue continuo (#113, 12:55).
+- **Docs, Google Cloud al frente:** la portada de los docs y la página de Infraestructura ahora abren con la GPU y Google Cloud.
+- **Landing, sección Historia CETis:** el video de la primera prueba real en la Secundaria Jasso (#114, 11:37).
+
+---
+
+## La GPU: NVIDIA RTX PRO 6000 en Google Cloud
+
+- **Dónde corre:** Google Cloud Run en `us-central1`, sobre media NVIDIA RTX PRO 6000 Blackwell (48 GB de VRAM).
+- **Qué corre:** Gemma 4 26B en formato NVFP4, servido con vLLM; hasta 16 respuestas a la vez.
+- **Cuándo cobra:** la GPU escala a cero sin tráfico y se enciende con el primer mensaje.
+- **El resto:** AWS Lightsail corre el gateway, la base del libro mayor en MXN y el correo (Amazon SES).
+
+Todo el detalle, con fuentes, en la página de [Infraestructura](https://docs.clabe402.xyz/#/infraestructura) de los docs.
 
 ---
 
