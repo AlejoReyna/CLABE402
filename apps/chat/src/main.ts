@@ -2470,9 +2470,10 @@ function renderEmailView() {
 
 function mountGift() {
   const s = $("view-gift");
-  s.innerHTML = renderGiftCheckout(false, true);
+  s.innerHTML = renderGiftCheckout(false, true, true);
   gift = createGiftCheckout({
     native: false,
+    codiOnly: true,
     endpoint,
     reply,
     hasBase: () => true,
