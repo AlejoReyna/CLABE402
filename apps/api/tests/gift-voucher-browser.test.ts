@@ -219,7 +219,7 @@ test("Kubo issues a gift voucher with a code, copies it and downloads a 1200×12
     assert.ok(await page.locator("#gift-recipient").isVisible());
     // QR also takes the sender: it goes out as the payment's supporter name.
     assert.ok(await page.locator("#gift-sender-name").isVisible());
-    assert.equal(await page.locator("#gift-recipient").getAttribute("placeholder"), "Ej. Ana");
+    assert.equal(await page.locator("#gift-recipient").getAttribute("placeholder"), "Ej. Ana · @cuenta si ya tiene Clabe402");
     await page.getByRole("button", { name: "Generar QR de regalo · $20" }).waitFor();
     assert.deepEqual(errors, []);
   });
