@@ -52,6 +52,18 @@ export interface ChargeStore {
   markChargeFailed(id: string): Promise<void>;
 }
 
+export interface PaidCodiGift {
+  chargeId: string;
+  recipientEmail: string;
+  recipientName?: string;
+  recipientHandle?: string;
+  recipientInvited: boolean;
+  amountMxn: string;
+  senderName?: string;
+  note?: string;
+  paidAt: Date;
+}
+
 export interface PaymentLedger {
   applyPayment(event: {
     transactionId: string;
@@ -65,6 +77,8 @@ export interface PaymentLedger {
     reference?: string;
     /** HMAC of the payer's account when Pey sends it: one early-access bonus per paying account. */
     payerDigest?: string;
+    /** Called after the transaction commits when a paid FUND_MY_TOKENS gift recipient has an email on file. */
+    onGiftPaid?: (gift: PaidCodiGift) => void;
   }): Promise<"credited" | "credited_promo" | "duplicate" | "unmatched" | "mismatch">;
 }
 

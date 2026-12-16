@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { Webhook } from "standardwebhooks";
 import { z } from "zod";
 import { decimal } from "../domain/money.js";
-import type { PaymentLedger, PeyEventRecorder } from "../ports/services.js";
+import type { GiftEmailNotifier, PaidCodiGift, PaymentLedger, PeyEventRecorder } from "../ports/services.js";
 
 type Inbound = Parameters<PeyEventRecorder["inbound"]>[0];
 
@@ -23,8 +23,13 @@ const payment = z.object({
 export class PaymentWebhook {
   private readonly verifier: Webhook;
 
-  constructor(private readonly secret: string, private readonly ledger: PaymentLedger,
-    private readonly recorder?: PeyEventRecorder) {
+  constructor(
+    private readonly secret: string,
+    private readonly ledger: PaymentLedger,
+    private readonly recorder?: PeyEventRecorder,
+    private readonly giftEmail?: GiftEmailNotifier,
+    private readonly publicOrigin?: string,
+  ) {
     this.verifier = new Webhook(secret);
   }
 
@@ -98,6 +103,34 @@ export class PaymentWebhook {
       method: event.method, amount: event.amount, providerId: event.providerId, transactionId: event.transactionId,
       paidAt: event.paidAt, ...(event.chargeId ? { chargeId: event.chargeId } : {}),
     });
-    return this.ledger.applyPayment(event);
+    let paidGift: PaidCodiGift | undefined;
+    const outcome = await this.ledger.applyPayment({
+      ...event,
+      onGiftPaid: (gift) => { paidGift = gift; },
+    });
+    if (outcome === "credited" && paidGift && this.giftEmail) {
+      try {
+        await this.giftEmail.sendGiftCertificate({
+          gift_id: paidGift.chargeId,
+          sender_handle: paidGift.senderName || "Un amigo",
+          sender_name: paidGift.senderName,
+          recipient_email: paidGift.recipientEmail,
+          recipient_name: paidGift.recipientName,
+          recipient_handle: paidGift.recipientHandle,
+          recipient_invited: paidGift.recipientInvited,
+          amount_mxn: paidGift.amountMxn,
+          note: paidGift.note,
+          redeem_url: this.publicOrigin,
+          issued_at: paidGift.paidAt.toISOString(),
+        });
+      } catch (error) {
+        console.error({
+          event: "codi_gift_email_dispatch_failed",
+          charge_id: paidGift.chargeId,
+          error: error instanceof Error ? error.name : "unknown_error",
+        });
+      }
+    }
+    return outcome;
   }
 }
