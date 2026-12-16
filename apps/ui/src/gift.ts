@@ -32,6 +32,8 @@ export interface GiftCheckoutDeps {
   notify: (title: string, body: string) => Promise<unknown>;
   onPendingChange: () => void;
   onGoCompanion: () => void;
+  /** Chat web: solo CoDi QR y Push; Kubo mantiene saldo y código CLBE. */
+  codiOnly?: boolean;
 }
 
 export interface GiftCheckoutController {
@@ -56,7 +58,10 @@ export function renderCheckoutModeSwitch(active: CheckoutMode = "self"): string 
   </div>`;
 }
 
-export function renderGiftCheckout(native: boolean, dark = false): string {
+export function renderGiftCheckout(native: boolean, dark = false, codiOnly = false): string {
+  const extraPayments = codiOnly ? "" : `
+            <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Transferir saldo</button>
+            <button id="gift-pay-voucher" type="button" class="mode-switch-btn" aria-pressed="false">Código CLBE</button>`;
   return `<div id="gift-checkout" class="gift-checkout${dark ? " gift-dark" : ""}" hidden>
     <form id="gift-compose" class="gift-compose" novalidate>
       <div class="gift-ticket">
@@ -69,9 +74,7 @@ export function renderGiftCheckout(native: boolean, dark = false): string {
           </div>
           <div class="mode-switch gift-payment" role="group" aria-label="Cómo pagar el regalo">
             <button id="gift-pay-qr" type="button" class="mode-switch-btn" aria-pressed="true">CoDi QR</button>
-            <button id="gift-pay-push" type="button" class="mode-switch-btn" aria-pressed="false">CoDi Push</button>
-            <button id="gift-pay-balance" type="button" class="mode-switch-btn" aria-pressed="false" disabled>Transferir saldo</button>
-            <button id="gift-pay-voucher" type="button" class="mode-switch-btn" aria-pressed="false">Código CLBE</button>
+            <button id="gift-pay-push" type="button" class="mode-switch-btn" aria-pressed="false">CoDi Push</button>${extraPayments}
           </div>
           <div class="gift-inputs">
             <label id="gift-phone-field" class="gift-field gift-field-phone" for="gift-phone" hidden>Celular para CoDi Push
@@ -83,7 +86,7 @@ export function renderGiftCheckout(native: boolean, dark = false): string {
             </label>
             <label id="gift-recipient-field" class="gift-field gift-field-recipient" for="gift-recipient">Para<span id="gift-handle-optional" hidden> · opcional</span>
               <input id="gift-recipient" name="recipient" type="text" maxlength="80" autocomplete="off" spellcheck="false"
-                placeholder="Ej. Ana" required>
+                placeholder="Ej. Ana · @cuenta si ya tiene Clabe402" required>
             </label>
             <label id="gift-sender-field" class="gift-field gift-field-sender" for="gift-sender-name" hidden>De (opcional)
               <input id="gift-sender-name" name="sender_name" type="text" maxlength="60" autocomplete="name" disabled>
@@ -177,18 +180,22 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
       button.setAttribute("aria-pressed", String(Number(button.dataset.giftAmount) === giftAmount));
       button.disabled = submitting;
     }
-    const balanceButton = el<HTMLButtonElement>("gift-pay-balance")!;
     const qrButton = el<HTMLButtonElement>("gift-pay-qr")!;
     const pushButton = el<HTMLButtonElement>("gift-pay-push")!;
-    const voucherButton = el<HTMLButtonElement>("gift-pay-voucher")!;
-    balanceButton.setAttribute("aria-pressed", String(fromBalance));
-    balanceButton.disabled = submitting || (!fromBalance && !balanceAvailable());
     qrButton.setAttribute("aria-pressed", String(mode === "qr"));
     qrButton.disabled = submitting;
     pushButton.setAttribute("aria-pressed", String(mode === "push"));
     pushButton.disabled = submitting;
-    voucherButton.setAttribute("aria-pressed", String(voucher));
-    voucherButton.disabled = submitting;
+    const balanceButton = el<HTMLButtonElement>("gift-pay-balance");
+    const voucherButton = el<HTMLButtonElement>("gift-pay-voucher");
+    if (balanceButton) {
+      balanceButton.setAttribute("aria-pressed", String(fromBalance));
+      balanceButton.disabled = submitting || (!fromBalance && !balanceAvailable());
+    }
+    if (voucherButton) {
+      voucherButton.setAttribute("aria-pressed", String(voucher));
+      voucherButton.disabled = submitting;
+    }
     const phoneInput = el<HTMLInputElement>("gift-phone")!;
     el("gift-phone-field")!.hidden = mode !== "push";
     phoneInput.disabled = mode !== "push" || submitting;
@@ -652,7 +659,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
     }
 
     const email = el<HTMLInputElement>("gift-email")!;
-    const parsedHandle = rawRecipient ? fundHandle.safeParse(rawRecipient) : undefined;
+    const parsedHandle = rawRecipient.startsWith("@") ? fundHandle.safeParse(rawRecipient) : undefined;
     const sender = deps.senderHandle();
     const senderName = (el<HTMLInputElement>("gift-sender-name")?.value ?? "").trim();
     const phoneFields = codiMethod === "push" ? { phone_mx: phoneMx } : {};
@@ -764,6 +771,7 @@ export function createGiftCheckout(deps: GiftCheckoutDeps): GiftCheckoutControll
   }
 
   const choosePayment = (next: GiftPayment) => {
+    if (deps.codiOnly && !isCodiPayment(next)) return;
     preference = next;
     clearError();
     renderCompose();
