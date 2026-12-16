@@ -44,6 +44,7 @@ export type FixtureAppOptions = {
   activeSeats?: { policy: import("../src/domain/capacity.js").SeatPolicy; ownerAccounts: string[]; models: string[] };
   trial?: { maxInflight: number; ratePerMinute: number; maxCompletionTokens: number; wakesGpu: boolean };
   gpuStatus?: () => Promise<import("../src/domain/gpu-status.js").GpuStatus>;
+  auditGpuStatus?: () => Promise<import("../src/http/audit.js").AuditGpuStatus>;
   earlyAccessPerIpDaily?: number;
   /** More catalog models (e.g. Gemma on Cloud Run). The fixture's one upstream serves them, keyed by upstream id. */
   extraModels?: ExtraModelOption[];

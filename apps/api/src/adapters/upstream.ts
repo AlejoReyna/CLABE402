@@ -28,6 +28,9 @@ export class UpstreamHttp implements LlmProvider {
     private readonly options: UpstreamOptions = {},
   ) {}
 
+  /** Última vez que este servidor contestó bien (chat o /models). La vista del jurado lo usa sin llamarlo. */
+  lastAnswerAt?: Date;
+
   async complete(request: ChatRequest, upstreamModel: string, maxTokens: number, signal?: AbortSignal) {
     if (request.stream && this.options.emulateStream) {
       const response = await this.send({ ...request, stream: false, stream_options: undefined }, upstreamModel, maxTokens, signal);
@@ -43,7 +46,7 @@ export class UpstreamHttp implements LlmProvider {
       reasoning_effort: effort, prompt_cache_key: _cacheKey, ...forward
     } = request;
     const timeout = AbortSignal.timeout(this.timeoutMs);
-    return fetch(this.url.replace(/\/$/, "") + "/chat/completions", {
+    return this.answered(fetch(this.url.replace(/\/$/, "") + "/chat/completions", {
       method: "POST",
       redirect: "error",
       headers: { Authorization: "Bearer " + this.key, "Content-Type": "application/json" },
@@ -57,7 +60,13 @@ export class UpstreamHttp implements LlmProvider {
         }),
       }),
       signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    });
+    }));
+  }
+
+  private async answered(response: Promise<Response>) {
+    const res = await response;
+    if (res.ok) this.lastAnswerAt = new Date();
+    return res;
   }
 
   async warmup(timeoutMs = 5_000): Promise<boolean> {
@@ -69,6 +78,7 @@ export class UpstreamHttp implements LlmProvider {
         signal: AbortSignal.timeout(timeoutMs),
       });
       await response.body?.cancel().catch(() => undefined);
+      if (response.ok) this.lastAnswerAt = new Date();
       return response.ok;
     } catch {
       return false;

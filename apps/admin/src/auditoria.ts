@@ -373,12 +373,27 @@ function renderLedger(page: Page<LedgerEntry>) {
 }
 
 function renderStatus(s: Json) {
-  const gpu = s.gpu as { state: string; checked_at: string } | null;
+  const gpu = s.gpu as {
+    state: string; checked_at: string; reason?: string; provider?: string; gpu?: string | null; region?: string | null;
+    service?: string | null; model?: string; instances?: number | null; min_instances?: number | null;
+  } | null;
+  // Where the GPU runs (Google Cloud Run in production since 15 dic) and what it serves, then when it was read.
+  const where = gpu ? [gpu.provider, gpu.gpu, gpu.region].filter(Boolean).map((v) => esc(String(v))).join(" · ") : "";
+  const detail = gpu ? [
+    gpu.service ? "servicio " + esc(gpu.service) : "",
+    gpu.model ? "modelo " + esc(gpu.model) : "",
+    typeof gpu.instances === "number" ? gpu.instances + (gpu.instances === 1 ? " instancia" : " instancias")
+      + (typeof gpu.min_instances === "number" ? " (mínimo " + gpu.min_instances + ")" : "") : "",
+    gpu.reason === "cloud_permission" ? "sin acceso de lectura a Google Cloud" : "",
+  ].filter(Boolean).join(" · ") : "";
+  const gpuSub = [where, detail,
+    gpu ? "consultada " + fmtDate(gpu.checked_at) + ", esta vista no la enciende" : "esta vista no la enciende"]
+    .filter(Boolean).join("<br>");
   const errors = s.errors_24h as { total: number; rows: { route: string; status: number; code: string | null; count: number; last_at: string }[] };
   return `<div class="grid grid-cols-1 md:grid-cols-3 gap-4">
     ${card("Servicio", big(s.health === "ok" ? "En línea" : "Sin respuesta", "/health"))}
     ${card("Modelo", big(esc(s.model), ""))}
-    ${card("GPU", big(esc(gpu?.state ?? "sin dato"), gpu ? "consultada " + fmtDate(gpu.checked_at) + ", esta vista no la enciende" : "esta vista no la enciende"))}
+    ${card("GPU", big(esc(gpu?.state ?? "sin dato"), gpuSub))}
   </div>
   ${card("Errores de la API · últimas 24 h", `<p class="text-sm text-[#d4d4d8]">${errors.total} respuestas con error</p>
     ${table(["Ruta", "HTTP", "Código", "Veces", "Última"], errors.rows.map((r) => `<tr class="data-row"><td class="font-digits">${esc(r.route)}</td>

@@ -28,6 +28,7 @@ import { gateCookie, inviteGate, robotsTxt } from "./gate.js";
 import { docsHostSite } from "./docs-site.js";
 import { createAdminRouter } from "./admin.js";
 import { createAuditRouter } from "./audit.js";
+import type { AuditGpuStatus } from "./audit.js";
 import { createEmailLoginRouter } from "./email-login.js";
 import { ChatThreadStore, threadBody } from "../adapters/chat-threads.js";
 import { money } from "../domain/money.js";
@@ -55,6 +56,8 @@ type Deps = {
   warmup?: () => Promise<boolean>;
   /** Estado público de la GPU propia (apagada, arrancando, atorada…). Nunca la prende ni cobra. */
   gpuStatus?: () => Promise<GpuStatus>;
+  /** GPU que lee la vista del jurado (la de Cloud Run si hay una). Sin él, usa gpuStatus. Nunca la prende. */
+  auditGpuStatus?: () => Promise<AuditGpuStatus>;
   maxCompletionTokens?: number;
   publicOrigin?: string;
   /** Extra browser origins allowed by CORS on /v1/*, e.g. the static voucher terminal. */
@@ -140,7 +143,7 @@ function clientIp(c: Context) {
 export function createApp({
   store, charges, chat, webhook, gifts, giftVouchers, models, warmup, publicOrigin, fundPage, maxCompletionTokens, allowTestCent = false, cliNpxEnabled = false,
   terminalOrigins = [], voucherPerIpDaily = 2, inviteRequired = false, adminToken, adminApiKey, adminOtpEmail, adminOtpNotifier, adminOrigins = [], minChatReserveMxn,
-  priorityCampaigns = [], publicGpuInflight, activeSeats, priorityRatePerMinute = 120, gpuStatus, trial = defaultTrial,
+  priorityCampaigns = [], publicGpuInflight, activeSeats, priorityRatePerMinute = 120, gpuStatus, auditGpuStatus, trial = defaultTrial,
   earlyAccessPerIpDaily = 3, chatModels = { visible: [] }, audit, docsDist, docsHost, emailLogin,
   topupPricing = defaultTopupPricingPolicy,
 }: Deps) {
@@ -517,7 +520,8 @@ export function createApp({
   }));
   // Jury view (/v1/audit/*): GET only, its own link-based sessions, and no access to charges or the warmup.
   app.route("/v1/audit", createAuditRouter({
-    ...(audit ? { audit } : {}), store, ...(gpuStatus ? { gpuStatus } : {}), primaryModelId: models[0]!.public.id,
+    ...(audit ? { audit } : {}), store, primaryModelId: models[0]!.public.id,
+    ...(auditGpuStatus ?? gpuStatus ? { gpuStatus: auditGpuStatus ?? gpuStatus } : {}),
   }));
 
   app.get("/v1/public/charges/:id", async (c) => {

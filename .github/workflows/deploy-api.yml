@@ -149,6 +149,10 @@ jobs:
           UPSTREAM_SECONDARY_SERVER_TOOLS: ${{ vars.UPSTREAM_SECONDARY_SERVER_TOOLS }}
           # Más modelos en GPUs propias de Google Cloud Run (JSON con URL y llave de cada uno): secreto.
           UPSTREAM_EXTRA_MODELS: ${{ secrets.UPSTREAM_EXTRA_MODELS }}
+          # Estado de la GPU de Cloud Run en la auditoría del jurado: llave de una cuenta de servicio de solo lectura
+          # (roles/run.viewer y roles/monitoring.viewer) y, si la URL no lo dice, el servicio completo.
+          GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
+          GPU_CLOUD_RUN_SERVICE: ${{ vars.GPU_CLOUD_RUN_SERVICE }}
           # Carril del jurado y tope para el público en la GPU.
           PRIORITY_CAMPAIGNS: ${{ vars.PRIORITY_CAMPAIGNS }}
           PRIORITY_RATE_PER_MINUTE: ${{ vars.PRIORITY_RATE_PER_MINUTE }}
