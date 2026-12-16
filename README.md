@@ -1,51 +1,189 @@
-```
-   ⣤⠤⢴⣿⣿⣿⣯
-   ⡎⠓⣺⣼⣿⣿⣿⣇      CLABE 402
-   ⢣⣾⣿⣿⣿⣿⣿⣿      Inferencia IA en MXN para tus agentes de código
-  ⣰⣿⣿⣿⣿⣿⣿⣿⠟
- ⣰⣿⣿⣿⣿⣿⣿⡿⠁
-⠰⢿⣿⣿⣿⢿⣿⠻⣇
-⣠⣿⡿⠿⠃⠐⠚⠓⠚⠒⠂
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/header-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/img/header-light.svg">
+    <img src="docs/img/header-light.svg" alt="CLABE402 v0.1.5 · Inferencia IA en MXN" width="760">
+  </picture>
+</p>
+
+<p align="center">
+  Modelos de pesos abiertos con saldo en pesos mexicanos.<br>
+  Recargas con CoDi, sin comisión, y lo usas desde el navegador o desde tus agentes de código.
+</p>
+
+<p align="center">
+  <a href="https://www.clabe402.xyz/chat/">Chat web</a> ·
+  <a href="https://www.npmjs.com/package/clabe402">npm</a> ·
+  <a href="#terminal">Terminal</a> ·
+  <a href="#api-compatible-con-openai">API</a>
+</p>
+
+---
+
+## Chat web
+
+<img src="docs/img/chat.jpg" alt="Chat de Clabe402 en el navegador" width="760">
+
+Abre [clabe402.xyz/chat](https://www.clabe402.xyz/chat/). No instalas nada: recargas con CoDi desde el mismo chat y empiezas a escribir. Tus hilos viven solo en tu navegador.
+
+---
+
+## Terminal
+
+<img src="docs/img/cli.png" alt="Menú de la CLI de Clabe402" width="760">
+
+`clabe402` abre **Codex, Claude Code, OpenCode o Grok Build** con tu saldo en pesos. Configura la app por ti, sin que edites JSON, TOML ni variables de entorno, y al cerrarla te dice cuánto gastaste.
+
+### Instalar
+
+**1. Ten Node.js 22 o más nuevo.** Revisa tu versión con:
+
+```sh
+node -v
 ```
 
-Modelos de pesos abiertos con saldo en pesos mexicanos. Recargas con CoDi, sin comisión, y lo usas desde el chat web o desde Codex, Claude Code, OpenCode y Grok Build. La API es compatible con OpenAI.
+Si te sale una versión menor a `v22`, instala la LTS desde [nodejs.org](https://nodejs.org/).
 
-<table>
-  <tr>
-    <th align="center">Chat web</th>
-    <th></th>
-    <th align="center">Terminal</th>
-  </tr>
-  <tr>
-    <td valign="middle"><img src="docs/img/chat.jpg" alt="Chat de Clabe402 en el navegador" width="460"></td>
-    <td valign="middle" align="center"><b>ó</b></td>
-    <td valign="middle"><img src="docs/img/cli.png" alt="Menú de la CLI de Clabe402" width="460"></td>
-  </tr>
-  <tr>
-    <td valign="top">
-      <p align="center">Abre <a href="https://www.clabe402.xyz/chat/">clabe402.xyz/chat</a></p>
-<pre>curl https://www.clabe402.xyz/v1/chat/completions \
+**2. Ten la app que quieres abrir** (Codex, Claude Code, OpenCode o Grok Build). Si no la tienes, `clabe402` te muestra el comando oficial para instalarla en tu sistema; nunca instala programas por ti.
+
+**3. Corre `clabe402`.** Elige una de las dos formas:
+
+```sh
+# Sin instalar nada, siempre con la última versión
+npx clabe402
+
+# O instálalo una vez y úsalo como comando
+npm i -g clabe402
+clabe402
+```
+
+Para comprobar que quedó bien:
+
+```sh
+clabe402 --version   # 0.1.5
+clabe402 doctor      # revisa servidor, sesión, modelos y apps; no cobra ni enciende la GPU
+```
+
+> Con `npx`, pon `npx` delante de cada comando de esta guía: `npx clabe402 saldo`, `npx clabe402 codex`, etc.
+
+### Primera vez: vincular tu cuenta
+
+1. Corre `clabe402` (o directo `clabe402 codex`). Sin sesión, la CLI abre `/vincular` en tu navegador y muestra un código `XXXX-XXXX`.
+2. Comprueba que el código del navegador sea el mismo que el de la terminal y elige **Aprobar**.
+3. Listo: la terminal recibe su propia llave para tu misma cuenta y tu mismo saldo.
+
+Si prefieres no usar el navegador:
+
+```sh
+clabe402 login --correo   # te llega un código de seis dígitos por correo
+clabe402 login --voucher  # canjeas un voucher
+clabe402 login --llave    # pegas una llave sk-refill-… que ya tengas
+```
+
+El dato se pega sin mostrarse y no queda en tu historial. Para cerrar la sesión en esta computadora:
+
+```sh
+clabe402 logout
+```
+
+### El menú
+
+Con solo `clabe402` entras al menú: tus agentes de código, **Retomar tarea**, saldo, recargas y configuración.
+
+- `↑` `↓` para moverte, `Enter` para abrir, `Esc` para salir.
+- `m` cambia el modelo con el que abren tus apps.
+- `?` muestra todos los comandos.
+- La última línea enseña el comando que hace lo mismo que la fila marcada, para que lo puedas usar directo la próxima vez.
+
+### Comandos
+
+**Abrir una app con tu saldo**
+
+```sh
+clabe402 codex
+clabe402 claude
+clabe402 opencode
+clabe402 grok
+```
+
+Antes de abrir la app revisa tu saldo, prepara el modelo y configura la app. Si no tienes saldo, te ofrece recargar; nada se cobra sin que lo elijas. Puedes agregar:
+
+- `--modelo ID`: usa otro modelo del catálogo solo esta vez.
+- `--sin-esperar`: no espera a que la GPU esté lista.
+- `-- ARGS`: todo lo que pongas después de `--` llega tal cual a la app. Por ejemplo, `clabe402 codex -- --help`.
+
+Antigravity todavía no se puede conectar, porque su CLI (`agy`) solo habla la API de Gemini. `clabe402 antigravity` te explica por qué y no cambia nada.
+
+**Retomar una tarea**
+
+```sh
+clabe402 seguir            # tu última sesión de Codex en esta carpeta
+clabe402 seguir --claude   # tu última conversación de Claude Code en esta carpeta
+```
+
+También acepta `--modelo ID` (con qué modelo retomarla), `--mensaje TEXTO` (lo primero que le dice al modelo) y `--resumen`, `--resume` o `--nuevo` (pasarla como resumen, forzar el historial o empezar de cero).
+
+**Saldo y recargas**
+
+```sh
+clabe402 saldo         # tu saldo y tu último pedido
+clabe402 uso           # lo que gastaste hoy, por modelo
+clabe402 recargar 20   # cobro CoDi de $10, $20 o $50 que apruebas tú
+```
+
+Sin monto, `recargar` cobra $20. Con `--push 55XXXXXXXX` te llega el cobro al celular y con `--qr` ves un QR; si ya guardaste tu celular con `clabe402 login --phone 55XXXXXXXX`, usa push sin que lo pidas. Agrega `--seguir` para que, al pagar, espere la GPU y retome tu última tarea de Codex. Dentro de Codex o Claude Code, cuando se acaba el saldo, puedes escribir `!clabe402 recargar` sin salir de la app.
+
+**Modelos**
+
+```sh
+clabe402 modelos                         # catálogo y precios en MXN
+clabe402 modelos --usar ID               # modelo con el que abren tus apps
+clabe402 modelos --usar-predeterminado   # vuelve al modelo del servidor
+clabe402 gpu                             # espera a que la GPU esté lista
+```
+
+**Ayuda**
+
+```sh
+clabe402 doctor        # revisa servidor, sesión, modelos y apps sin cobrar
+clabe402 codex-setup   # solo escribe el perfil de Codex, sin abrirlo
+clabe402 --help        # todos los comandos
+clabe402 --version     # la versión instalada
+```
+
+### Qué toca en tu computadora
+
+- **Codex:** un perfil aparte, `$CODEX_HOME/clabe402.config.toml`. Tu `config.toml` no cambia.
+- **Claude Code:** nada permanente. Usa variables solo para ese proceso y un archivo temporal que se borra al salir.
+- **OpenCode y Grok Build:** agregan solo el proveedor `clabe402` a su configuración.
+- Antes de cambiar un archivo guarda una copia `.clabe402-backup-AAAAMMDD-HHMMSS`. Si el archivo está roto, lo deja igual y no abre la app.
+- Tu sesión vive en `~/.config/clabe402/config.json`, con permisos 600.
+
+Más detalles, variables de entorno y códigos de salida en [apps/cli](apps/cli/README.md).
+
+---
+
+## API compatible con OpenAI
+
+La API habla el formato de OpenAI Chat Completions, así que la puedes usar con tu llave de Clabe402 desde tus propios scripts:
+
+```sh
+curl https://www.clabe402.xyz/v1/chat/completions \
   -H "Authorization: Bearer $CLABE402_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{"model":"gemma-4-26b",
-       "messages":[{"role":"user","content":"Hola"}]}'</pre>
-    </td>
-    <td></td>
-    <td valign="top">
-      <p align="center">Necesitas Node.js 22 o más nuevo</p>
-<pre>npx clabe402
-npx clabe402 codex
-npm i -g clabe402</pre>
-    </td>
-  </tr>
-</table>
+       "messages":[{"role":"user","content":"Hola"}]}'
+```
+
+---
 
 ## Cómo funciona
 
 - **Saldo:** recargas $10, $20 o $50 con CoDi (push al celular o QR). Cuando se acaba, la API responde `402` y el chat ofrece recargar.
 - **Modelo:** Gemma 4 26B en una GPU de Google Cloud Run que se enciende bajo demanda; el primer mensaje puede tardar un poco.
 - **Búsqueda web:** el modelo puede buscar en internet cuando el dato cambia con el tiempo; cada búsqueda se cobra aparte y se ve en tu saldo.
-- **CLI:** configura la app que elijas con tu saldo, sin tocar tus archivos de configuración. Detalles en [apps/cli](apps/cli/README.md).
+
+---
 
 ## Desarrollo
 
@@ -63,6 +201,8 @@ pnpm -r typecheck && pnpm -r build
 DATABASE_URL="$TEST_DATABASE_URL" pnpm --filter api migrate
 pnpm --filter api test
 ```
+
+---
 
 ## Más
 
