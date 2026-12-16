@@ -153,6 +153,8 @@ jobs:
           # (roles/run.viewer y roles/monitoring.viewer) y, si la URL no lo dice, el servicio completo.
           GCP_SERVICE_ACCOUNT_JSON: ${{ secrets.GCP_SERVICE_ACCOUNT_JSON }}
           GPU_CLOUD_RUN_SERVICE: ${{ vars.GPU_CLOUD_RUN_SERVICE }}
+          # Sin llave JSON: federación de identidades con las llaves AWS del gateway (JSON de create-cred-config, sin secretos).
+          GCP_WIF_CONFIG: ${{ vars.GCP_WIF_CONFIG }}
           # Carril del jurado y tope para el público en la GPU.
           PRIORITY_CAMPAIGNS: ${{ vars.PRIORITY_CAMPAIGNS }}
           PRIORITY_RATE_PER_MINUTE: ${{ vars.PRIORITY_RATE_PER_MINUTE }}

@@ -191,6 +191,9 @@ const schema = z.object({
   // Llave JSON (o en base64) de una cuenta de servicio con roles/run.viewer y roles/monitoring.viewer. Sin ella,
   // la vista solo sabe si el modelo contestó hace poco a través del gateway.
   GCP_SERVICE_ACCOUNT_JSON: optionalString,
+  // Sin llaves (organizaciones con iam.disableServiceAccountKeyCreation): JSON de
+  // `gcloud iam workload-identity-pools create-cred-config ... --aws`. Usa GPU_AWS_ACCESS_KEY_ID/SECRET del gateway.
+  GCP_WIF_CONFIG: optionalString,
   // projects/<proyecto>/locations/<región>/services/<servicio>. Vacío = se deduce de la URL *.run.app del modelo.
   GPU_CLOUD_RUN_SERVICE: z.preprocess((value) => (typeof value === "string" && value.trim() === "" ? undefined : value),
     z.string().trim().regex(/^projects\/[\w-]+\/locations\/[a-z0-9-]+\/services\/[a-z][a-z0-9-]*$/).optional()),

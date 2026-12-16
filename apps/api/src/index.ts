@@ -14,7 +14,7 @@ import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
 import { Ec2GpuWaker, WakingProvider } from "./adapters/gpu-waker.js";
 import { gpuStatus } from "./domain/gpu-status.js";
-import { parseServiceAccount } from "./adapters/cloud-run-status.js";
+import { AwsFederatedToken, ServiceAccountToken, parseServiceAccount, parseWorkloadIdentityConfig } from "./adapters/cloud-run-status.js";
 import { auditGpuSource } from "./application/audit-gpu.js";
 import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
@@ -144,9 +144,22 @@ const auditGpuStatus = auditGpuSource({
   extras: extraClients,
   ...(settings.CHAT_DEFAULT_MODEL ? { defaultModel: settings.CHAT_DEFAULT_MODEL } : {}),
   ...(settings.GPU_CLOUD_RUN_SERVICE ? { service: settings.GPU_CLOUD_RUN_SERVICE } : {}),
-  account: (() => {
-    // A bad key must not take the gateway down during judging: the jury view just loses the Google reading.
-    try { return parseServiceAccount(settings.GCP_SERVICE_ACCOUNT_JSON); } catch (error) {
+  auth: (() => {
+    // Bad Google settings must not take the gateway down during judging: the jury view just loses the Google reading.
+    try {
+      const account = parseServiceAccount(settings.GCP_SERVICE_ACCOUNT_JSON);
+      if (account) return new ServiceAccountToken(account);
+      const federation = parseWorkloadIdentityConfig(settings.GCP_WIF_CONFIG);
+      if (!federation) return undefined;
+      if (!settings.GPU_AWS_ACCESS_KEY_ID || !settings.GPU_AWS_SECRET_ACCESS_KEY) {
+        console.warn("Auditoría: GCP_WIF_CONFIG necesita GPU_AWS_ACCESS_KEY_ID y GPU_AWS_SECRET_ACCESS_KEY");
+        return undefined;
+      }
+      return new AwsFederatedToken(federation, {
+        accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY,
+        region: settings.GPU_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+      });
+    } catch (error) {
       console.warn("Auditoría:", error instanceof Error ? error.message : error, "; la GPU de Cloud Run se mostrará sin dato de Google");
       return undefined;
     }

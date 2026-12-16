@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { generateKeyPairSync } from "node:crypto";
 import { cloudRunGpuStatus, cloudRunServiceFromUrl } from "../src/domain/cloud-run-status.js";
-import { CloudRunStatusReader, parseServiceAccount } from "../src/adapters/cloud-run-status.js";
+import { AwsFederatedToken, CloudRunStatusReader, ServiceAccountToken, parseServiceAccount, parseWorkloadIdentityConfig } from "../src/adapters/cloud-run-status.js";
 import { auditGpuSource } from "../src/application/audit-gpu.js";
 
 const now = new Date("2026-12-16T23:00:00Z");
@@ -107,7 +107,7 @@ test("el lector solo habla con las APIs de Google (nunca con la URL del modelo) 
       { interval: { endTime: ago(180).toISOString() }, value: { int64Value: "0" } },
     ] }] },
   });
-  const reader = new CloudRunStatusReader(service, account, google.impl, () => now.getTime());
+  const reader = new CloudRunStatusReader(service, new ServiceAccountToken(account, google.impl, () => now.getTime()), google.impl, () => now.getTime());
   const snapshot = await reader.read();
   assert.deepEqual(snapshot, { serviceReady: true, minInstances: 0, instances: 1, instancesSince: ago(120) });
   assert.ok(google.calls.every((call) => !call.includes("run.app")));
@@ -120,13 +120,13 @@ test("sin puntos recientes de la métrica: cero instancias", async () => {
     service: { conditions: [{ type: "Ready", state: "CONDITION_SUCCEEDED" }] },
     series: {},
   });
-  const snapshot = await new CloudRunStatusReader(service, account, google.impl, () => now.getTime()).read();
+  const snapshot = await new CloudRunStatusReader(service, new ServiceAccountToken(account, google.impl, () => now.getTime()), google.impl, () => now.getTime()).read();
   assert.equal(snapshot.instances, 0);
 });
 
 test("Google responde 403: el estado queda sin dato y dice por qué", async () => {
   const google = fakeGoogle({ serviceStatus: 403, series: {} });
-  const snapshot = await new CloudRunStatusReader(service, account, google.impl, () => now.getTime()).read();
+  const snapshot = await new CloudRunStatusReader(service, new ServiceAccountToken(account, google.impl, () => now.getTime()), google.impl, () => now.getTime()).read();
   assert.equal(snapshot.serviceReady, null);
   assert.equal(snapshot.error, "cloud_run_http_403");
 });
@@ -142,6 +142,26 @@ test("la llave también se acepta en base64", () => {
   const json = JSON.stringify({ client_email: account.client_email, private_key: account.private_key });
   assert.equal(parseServiceAccount(Buffer.from(json).toString("base64"))?.client_email, account.client_email);
   assert.throws(() => parseServiceAccount("{\"client_email\":\"x\"}"), /GCP_SERVICE_ACCOUNT_JSON/);
+});
+
+const wif = {
+  type: "external_account",
+  audience: "//iam.googleapis.com/projects/297656079776/locations/global/workloadIdentityPools/clabe402-aws/providers/aws",
+  subject_token_type: "urn:ietf:params:aws:token-type:aws4_request",
+  token_url: "https://sts.googleapis.com/v1/token",
+  service_account_impersonation_url: "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/clabe402-auditoria@p.iam.gserviceaccount.com:generateAccessToken",
+  credential_source: { environment_id: "aws1", region_url: "http://169.254.169.254/latest/meta-data/placement/availability-zone", url: "http://169.254.169.254/latest/meta-data/iam/security-credentials", regional_cred_verification_url: "https://sts.{region}.amazonaws.com?Action=GetCallerIdentity&Version=2011-06-15" },
+};
+
+test("sin llave JSON: la configuración de federación con AWS se acepta (JSON o base64) y se rechaza si no es de un pool", () => {
+  assert.equal(parseWorkloadIdentityConfig(undefined), undefined);
+  assert.equal(parseWorkloadIdentityConfig("  "), undefined);
+  assert.equal(parseWorkloadIdentityConfig(JSON.stringify(wif))?.audience, wif.audience);
+  assert.equal(parseWorkloadIdentityConfig(Buffer.from(JSON.stringify(wif)).toString("base64"))?.type, "external_account");
+  assert.throws(() => parseWorkloadIdentityConfig(JSON.stringify({ ...wif, audience: "x" })), /GCP_WIF_CONFIG/);
+  assert.throws(() => parseWorkloadIdentityConfig("{no"), /GCP_WIF_CONFIG/);
+  // Uses the gateway's own keys, never the instance metadata server (Lightsail has none for us).
+  assert.ok(new AwsFederatedToken(wif, { accessKeyId: "AKIAEXAMPLE", secretAccessKey: "secret", region: "us-east-2" }));
 });
 
 const gemma = {

@@ -1,5 +1,5 @@
 import { CloudRunStatusReader } from "../adapters/cloud-run-status.js";
-import type { CloudRunSnapshot, ServiceAccount } from "../adapters/cloud-run-status.js";
+import type { CloudRunSnapshot, GoogleTokenSource } from "../adapters/cloud-run-status.js";
 import { cloudRunGpuStatus, cloudRunServiceFromUrl, isCloudRunUrl } from "../domain/cloud-run-status.js";
 import type { GpuStatus } from "../domain/gpu-status.js";
 import type { AuditGpuStatus } from "../http/audit.js";
@@ -15,7 +15,8 @@ export type AuditGpuOptions = {
   defaultModel?: string;
   /** GPU_CLOUD_RUN_SERVICE (projects/P/locations/R/services/S); otherwise taken from the model's run.app URL. */
   service?: string;
-  account?: ServiceAccount;
+  /** Google credentials: a service-account key or federation with the gateway's AWS keys. */
+  auth?: GoogleTokenSource;
   /** The EC2 GPU, used only when no model runs on Cloud Run. */
   ec2?: { read: () => Promise<GpuStatus>; provider?: string; gpu?: string; model: string };
   reader?: (service: string) => { read(): Promise<CloudRunSnapshot> };
@@ -27,7 +28,7 @@ export type AuditGpuOptions = {
  * since 15 dic), else the EC2 one. Read-only: it never calls the model's URL nor starts an instance.
  */
 export function auditGpuSource(options: AuditGpuOptions): (() => Promise<AuditGpuStatus>) | undefined {
-  const { extras, defaultModel, account, ec2, now = () => new Date() } = options;
+  const { extras, defaultModel, auth, ec2, now = () => new Date() } = options;
   const onCloudRun = extras.filter(({ extra }) => isCloudRunUrl(extra.baseUrl) || Boolean(options.service));
   const target = onCloudRun.find(({ extra }) => extra.id === defaultModel) ?? onCloudRun[0];
   if (target) {
@@ -35,7 +36,7 @@ export function auditGpuSource(options: AuditGpuOptions): (() => Promise<AuditGp
     const service = options.service ?? cloudRunServiceFromUrl(extra.baseUrl);
     if (!service) console.warn("Auditoría: la URL de", extra.id, "no dice el proyecto de Cloud Run; define GPU_CLOUD_RUN_SERVICE");
     const reader = service
-      ? (options.reader ?? ((name: string) => new CloudRunStatusReader(name, account)))(service)
+      ? (options.reader ?? ((name: string) => new CloudRunStatusReader(name, auth)))(service)
       : undefined;
     const display = {
       provider: extra.provider ?? "Google Cloud Run",

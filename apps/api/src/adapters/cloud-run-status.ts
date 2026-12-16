@@ -1,4 +1,5 @@
 import { createSign } from "node:crypto";
+import { AwsClient } from "google-auth-library";
 import { z } from "zod";
 
 /**
@@ -43,8 +44,10 @@ export type CloudRunSnapshot = {
   error?: string;
 };
 
+/** Gives the reader a Google access token. */
+export interface GoogleTokenSource { token(): Promise<string> }
+
 export class CloudRunStatusReader {
-  private token?: { value: string; expiresAt: number };
   private cached?: { at: number; value: Promise<CloudRunSnapshot> };
   /** projects/P/locations/R/services/S */
   private readonly project: string;
@@ -52,7 +55,7 @@ export class CloudRunStatusReader {
 
   constructor(
     private readonly service: string,
-    private readonly account: ServiceAccount | undefined,
+    private readonly auth: GoogleTokenSource | undefined,
     private readonly fetchImpl: Fetch = fetch,
     private readonly now = () => Date.now(),
     private readonly cacheMs = 15_000,
@@ -77,8 +80,8 @@ export class CloudRunStatusReader {
   }
 
   private async readNow(): Promise<CloudRunSnapshot> {
-    if (!this.account) return { serviceReady: null, minInstances: null, instances: null, error: "sin_credenciales" };
-    const token = await this.accessToken();
+    if (!this.auth) return { serviceReady: null, minInstances: null, instances: null, error: "sin_credenciales" };
+    const token = await this.auth.token();
     const [service, instances] = await Promise.all([this.describeService(token), this.instanceCount(token)]);
     const error = service.error ?? instances.error;
     return {
@@ -151,11 +154,21 @@ export class CloudRunStatusReader {
     // Si la serie entera tiene instancias, solo se sabe que lleva al menos media hora.
     return { count: latest.value, since };
   }
+}
 
-  private async accessToken(): Promise<string> {
+/** Token from a service-account JSON key (signed JWT, exchanged at Google's token endpoint). */
+export class ServiceAccountToken implements GoogleTokenSource {
+  private cached?: { value: string; expiresAt: number };
+  constructor(
+    private readonly account: ServiceAccount,
+    private readonly fetchImpl: Fetch = fetch,
+    private readonly now = () => Date.now(),
+  ) {}
+
+  async token(): Promise<string> {
     const now = this.now();
-    if (this.token && this.token.expiresAt - 60_000 > now) return this.token.value;
-    const account = this.account!;
+    if (this.cached && this.cached.expiresAt - 60_000 > now) return this.cached.value;
+    const account = this.account;
     const iat = Math.floor(now / 1000);
     const header = b64url(JSON.stringify({ alg: "RS256", typ: "JWT" }));
     const claims = b64url(JSON.stringify({ iss: account.client_email, scope: SCOPES, aud: account.token_uri, iat, exp: iat + 3600 }));
@@ -176,7 +189,47 @@ export class CloudRunStatusReader {
     }
     const body = await res.json() as { access_token?: string; expires_in?: number };
     if (!body.access_token) throw new Error("token de Google sin access_token");
-    this.token = { value: body.access_token, expiresAt: now + (body.expires_in ?? 3600) * 1000 };
+    this.cached = { value: body.access_token, expiresAt: now + (body.expires_in ?? 3600) * 1000 };
     return body.access_token;
   }
+}
+
+/**
+ * Keyless option (Workload Identity Federation with AWS): the gateway's own AWS keys sign a GetCallerIdentity
+ * request, Google trades it for a token and impersonates the read-only service account. For organizations that
+ * forbid service-account keys (constraints/iam.disableServiceAccountKeyCreation). `config` is the JSON from
+ * `gcloud iam workload-identity-pools create-cred-config ... --aws`; it holds no secret.
+ */
+export class AwsFederatedToken implements GoogleTokenSource {
+  private readonly client: AwsClient;
+  constructor(config: Record<string, unknown>, aws: { accessKeyId: string; secretAccessKey: string; region: string }) {
+    const { credential_source: _source, ...rest } = config;
+    this.client = new AwsClient({
+      ...(rest as unknown as ConstructorParameters<typeof AwsClient>[0]),
+      aws_security_credentials_supplier: {
+        getAwsRegion: async () => aws.region,
+        getAwsSecurityCredentials: async () => ({ accessKeyId: aws.accessKeyId, secretAccessKey: aws.secretAccessKey }),
+      },
+    });
+    this.client.scopes = SCOPES.split(" ");
+  }
+
+  async token(): Promise<string> {
+    const { token } = await this.client.getAccessToken();
+    if (!token) throw new Error("token de Google (federación con AWS) vacío");
+    return token;
+  }
+}
+
+/** The JSON from create-cred-config, checked enough to fail with a clear name instead of deep inside the library. */
+export function parseWorkloadIdentityConfig(raw: string | undefined): Record<string, unknown> | undefined {
+  const text = raw?.trim();
+  if (!text) return undefined;
+  let parsed: unknown;
+  try { parsed = JSON.parse(text.startsWith("{") ? text : Buffer.from(text, "base64").toString("utf8")); }
+  catch { throw new Error("Configuración inválida: GCP_WIF_CONFIG no es JSON"); }
+  const shape = z.object({ type: z.literal("external_account"), audience: z.string().includes("workloadIdentityPools") })
+    .passthrough().safeParse(parsed);
+  if (!shape.success) throw new Error("Configuración inválida: GCP_WIF_CONFIG");
+  return shape.data;
 }
