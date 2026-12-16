@@ -14,6 +14,8 @@ import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
 import { Ec2GpuWaker, WakingProvider } from "./adapters/gpu-waker.js";
 import { gpuStatus } from "./domain/gpu-status.js";
+import { AwsFederatedToken, ServiceAccountToken, parseServiceAccount, parseWorkloadIdentityConfig } from "./adapters/cloud-run-status.js";
+import { auditGpuSource } from "./application/audit-gpu.js";
 import { catalog } from "./domain/catalog.js";
 import { Charges } from "./application/charges.js";
 import { ChatGateway } from "./application/chat.js";
@@ -137,6 +139,37 @@ const models = catalog(settings.fx, settings.markup, {
 for (const id of settings.CHAT_VISIBLE_MODELS) {
   if (!models.some((m) => m.public.id === id)) console.warn("CHAT_VISIBLE_MODELS:", id, "no está en el catálogo; el chat lo muestra como no disponible");
 }
+// Jury's Estado tab: the GPU in production is the Cloud Run one (UPSTREAM_EXTRA_MODELS); EC2 only if none runs there.
+const auditGpuStatus = auditGpuSource({
+  extras: extraClients,
+  ...(settings.CHAT_DEFAULT_MODEL ? { defaultModel: settings.CHAT_DEFAULT_MODEL } : {}),
+  ...(settings.GPU_CLOUD_RUN_SERVICE ? { service: settings.GPU_CLOUD_RUN_SERVICE } : {}),
+  auth: (() => {
+    // Bad Google settings must not take the gateway down during judging: the jury view just loses the Google reading.
+    try {
+      const account = parseServiceAccount(settings.GCP_SERVICE_ACCOUNT_JSON);
+      if (account) return new ServiceAccountToken(account);
+      const federation = parseWorkloadIdentityConfig(settings.GCP_WIF_CONFIG);
+      if (!federation) return undefined;
+      if (!settings.GPU_AWS_ACCESS_KEY_ID || !settings.GPU_AWS_SECRET_ACCESS_KEY) {
+        console.warn("Auditoría: GCP_WIF_CONFIG necesita GPU_AWS_ACCESS_KEY_ID y GPU_AWS_SECRET_ACCESS_KEY");
+        return undefined;
+      }
+      return new AwsFederatedToken(federation, {
+        accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY,
+        region: settings.GPU_AWS_REGION ?? process.env.AWS_REGION ?? "us-east-2",
+      });
+    } catch (error) {
+      console.warn("Auditoría:", error instanceof Error ? error.message : error, "; la GPU de Cloud Run se mostrará sin dato de Google");
+      return undefined;
+    }
+  })(),
+  ...(readGpuStatus ? { ec2: {
+    read: readGpuStatus, model: models[0]!.public.id,
+    provider: settings.INFERENCE_PROVIDER ?? (settings.GPU_INSTANCE_ID ? "AWS EC2" : undefined),
+    gpu: settings.GPU_MODEL ?? (settings.GPU_INSTANCE_ID ? "NVIDIA L40S 48 GB" : undefined),
+  } } : {}),
+});
 const peyEvents = new PeyEventLog(store.pool);
 // Jury links and account aliases are keyed with the admin key: rotating it revokes every link at once.
 const adminKey = settings.ADMIN_API_KEY ?? settings.ADMIN_TOKEN;
@@ -236,6 +269,7 @@ const app = createApp({
     return gpu.warmup();
   },
   ...(readGpuStatus ? { gpuStatus: readGpuStatus } : {}),
+  ...(auditGpuStatus ? { auditGpuStatus } : {}),
   publicOrigin: settings.PUBLIC_ORIGIN, fundPage: indexPage, docsDist,
   maxCompletionTokens: settings.MAX_COMPLETION_TOKENS, allowTestCent: settings.ALLOW_TEST_CENT, cliNpxEnabled: settings.CLI_NPX_ENABLED,
   terminalOrigins: settings.TERMINAL_ORIGINS, inviteRequired: settings.INVITE_REQUIRED, adminToken: settings.ADMIN_TOKEN,

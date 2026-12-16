@@ -9,6 +9,12 @@ import type { PostgresStore } from "../adapters/postgres.js";
 import { apiError } from "../application/chat.js";
 import type { GpuStatus } from "../domain/gpu-status.js";
 
+/** GPU state for the jury, with where it runs (AWS EC2 or Google Cloud Run) when the gateway knows it. */
+export type AuditGpuStatus = GpuStatus & {
+  provider?: string; gpu?: string | null; region?: string | null; service?: string | null; model?: string;
+  instances?: number | null; min_instances?: number | null;
+};
+
 /**
  * /v1/audit: the jury's read-only view. Separate from /v1/admin on purpose: its own link-based login, its own
  * session table, GET only, and no dependency that can move money, change configuration or wake the GPU
@@ -17,7 +23,7 @@ import type { GpuStatus } from "../domain/gpu-status.js";
 type AuditDeps = {
   audit?: AuditStore;
   store: Pick<PostgresStore, "rate" | "health" | "adminErrorSummary">;
-  gpuStatus?: () => Promise<GpuStatus>;
+  gpuStatus?: () => Promise<AuditGpuStatus>;
   primaryModelId: string;
 };
 
@@ -166,7 +172,7 @@ export function createAuditRouter(deps: AuditDeps) {
 
   app.get("/integrity", async (c) => c.json(await audit!.integrity()));
 
-  // Service status as the public sees it: reads the cached GPU state, never wakes it.
+  // Service status: reads the GPU in use (Cloud Run when configured, else the EC2 one) without ever waking it.
   app.get("/status", async (c) => {
     let health = "ok";
     try { await store.health(); } catch { health = "unavailable"; }

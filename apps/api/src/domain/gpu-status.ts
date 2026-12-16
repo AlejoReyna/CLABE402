@@ -12,7 +12,9 @@ export type GpuReason =
   | "aws_error" // AWS rechazó el arranque por otra razón.
   | "machine_not_starting" // Se pidió prenderla y la instancia sigue detenida.
   | "machine_slow" // La instancia lleva demasiado en "pending".
-  | "model_slow"; // La máquina está prendida pero vLLM no termina de cargar el modelo.
+  | "model_slow" // La máquina está prendida pero vLLM no termina de cargar el modelo.
+  | "cloud_run_not_ready" // Google Cloud Run dice que el servicio no está sano (revisión fallida).
+  | "cloud_permission"; // El gateway no pudo leer Cloud Run / Cloud Monitoring (sin credenciales o sin permiso).
 
 export type InstanceState = "pending" | "running" | "stopping" | "stopped" | "shutting-down" | "terminated";
 
