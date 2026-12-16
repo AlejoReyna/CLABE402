@@ -558,12 +558,12 @@ export function createApp({
     if (!input.success) return apiError(400, "invalid_gift", "Revisa el correo, el monto y el método de pago.");
     const normalizedEmail = input.data.recipient_email.trim().toLowerCase();
     const rawName = input.data.recipient_name?.trim();
-    const parsedName = rawName ? fundHandle.safeParse(rawName) : undefined;
+    const parsedHandle = rawName?.startsWith("@") ? fundHandle.safeParse(rawName) : undefined;
     const resolved = await store.ensureCodiGiftRecipient({
       recipientEmail: normalizedEmail,
       recipientEmailDigest: emailDigest(normalizedEmail),
-      recipientName: parsedName?.success ? undefined : rawName,
-      recipientHandle: parsedName?.success ? parsedName.data : undefined,
+      recipientName: parsedHandle?.success ? undefined : rawName,
+      recipientHandle: parsedHandle?.success ? parsedHandle.data : undefined,
     });
     if (!resolved.ok) return unknownHandle();
     return createCharge(resolved.accountId, input.data, {
