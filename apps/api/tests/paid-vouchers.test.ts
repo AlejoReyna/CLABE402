@@ -5,7 +5,12 @@ import { fixture } from "./fixture.js";
 
 const adminToken = "t".repeat(40);
 let env: Awaited<ReturnType<typeof fixture>>;
-before(async () => { env = await fixture(false, undefined, undefined, { adminToken }); });
+before(async () => {
+  env = await fixture(false, undefined, undefined, { adminToken });
+  // The voucher rate limits are global in the shared test database (60/min across every file);
+  // start this suite with a clean bucket so a busy parallel file cannot 429 its redemptions.
+  await env.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'voucher:%'");
+});
 after(async () => { await env.close(); });
 
 const ip = () => "203.0.113." + Math.floor(Math.random() * 250 + 1);
