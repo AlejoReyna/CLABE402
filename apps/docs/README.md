@@ -36,6 +36,7 @@ pnpm --filter docs preview    # sirve apps/docs/dist en http://127.0.0.1:5177
   - `getting-started.ts`: Inicio rápido, Chat web, CLI universal (`npx clabe402`) y Editores/configuración manual.
   - `billing.ts`: Pagos con CoDi y HTTP 402, Cuenta y saldo, y Recargas CoDi.
   - `inference.ts`: Autenticación, Modelos, Chat Completions, Responses y Messages.
+  - `infrastructure.ts`: Infraestructura (AWS, Google Cloud Run y la GPU NVIDIA RTX PRO 6000).
   - `operations.ts`: Kubo y eventos SSE, Errores, Registro de cambios y recuperación ante rutas desconocidas.
 - `src/main.ts`: enrutador hash con subanclas, filtro local, pestañas con teclado, menú móvil con `Escape` y restauración de foco, y copia con recuperación cuando el navegador deniega el portapapeles.
 - `src/aguila.png` y `src/logo.png`: águila punteada generada a partir de `docs/marca/aguila-braille.txt`.

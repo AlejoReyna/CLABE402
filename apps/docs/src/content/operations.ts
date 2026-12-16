@@ -152,6 +152,13 @@ export const changelogPage = (): string => `
   <article>
     <time>Dic 2026</time>
     <div>
+      <h3>GPU en Google Cloud Run</h3>
+      <p>Gemma 4 26B (NVFP4) corre con vLLM en Cloud Run sobre media NVIDIA RTX PRO 6000 Blackwell, escala a cero y el gateway limita a 5 las personas activas. Detalle en <a href="#/infraestructura">Infraestructura</a>.</p>
+    </div>
+  </article>
+  <article>
+    <time>Dic 2026</time>
+    <div>
       <h3>Sin sustitución silenciosa de modelo</h3>
       <p>Cuando un modelo solicitado explícitamente (o visible en el chat) falla o está arrancando, el gateway devuelve el error correspondiente en lugar de redirigirlo en silencio a otro proveedor.</p>
     </div>
