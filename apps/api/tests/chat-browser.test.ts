@@ -199,15 +199,14 @@ test("chat: exploration start, activation by voucher without auto-send, wallet a
       assert.ok(await page.locator(".wallet-actions button:has-text('Regalar')").isEnabled());
       assert.ok(await page.locator(".wallet-actions button:has-text('Canjear voucher')").isEnabled());
 
-      // Gifting: turn $10 of balance into a voucher code, under the chat's own CSP.
+      // Regalar en chat: solo CoDi (sin saldo ni código CLBE en el modal).
       await page.click(".wallet-actions button:has-text('Regalar')");
-      await page.click("#gift-pay-voucher");
+      assert.equal(await page.locator("#gift-pay-balance").count(), 0);
+      assert.equal(await page.locator("#gift-pay-voucher").count(), 0);
+      await page.getByRole("button", { name: "CoDi QR" }).waitFor();
       await page.fill("#gift-email", "amigo@example.com");
-      await page.getByRole("button", { name: "Emitir código · $20" }).waitFor();
-      await page.click('#view-gift [data-gift-amount="10"]');
-      await page.click("#create-gift");
-      await page.getByRole("status").filter({ hasText: "Voucher de $10.00 MXN emitido para amigo@example.com" }).waitFor({ timeout: 15_000 });
-      assert.match(await page.locator("#voucher-code").textContent() ?? "", /^CLBE-[A-Z0-9]{4}-[A-Z0-9]{4}$/);
+      await page.fill("#gift-recipient", "Ana");
+      await page.getByRole("button", { name: "Generar QR de regalo · $20" }).waitFor();
       await page.click("#modal-close");
 
       // The wallet no longer pre-blocks vouchers when the account already has balance; the gateway decides on submit.
