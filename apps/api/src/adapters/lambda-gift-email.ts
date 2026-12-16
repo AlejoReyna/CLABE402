@@ -13,8 +13,9 @@ export class LambdaGiftEmailAdapter implements GiftEmailNotifier {
     private readonly functionName: string,
     region: string,
     client?: LambdaInvoker,
+    credentials?: { accessKeyId: string; secretAccessKey: string },
   ) {
-    this.client = client ?? new LambdaClient({ region });
+    this.client = client ?? new LambdaClient({ region, credentials });
   }
 
   async sendGiftCertificate(payload: GiftEmailPayload): Promise<boolean> {
