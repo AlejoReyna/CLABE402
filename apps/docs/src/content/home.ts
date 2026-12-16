@@ -172,6 +172,7 @@ export const home = (): string => `
     <a href="#/recargas">Recargas CoDi</a>
     <a href="#/eventos">Kubo y eventos SSE</a>
     <a href="#/errores">Errores</a>
+    <a href="#/infraestructura">Infraestructura</a>
     <a href="#/cambios">Registro de cambios</a>
   </div>
 </footer>

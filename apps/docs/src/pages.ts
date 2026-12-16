@@ -2,9 +2,10 @@ import { home } from "./content/home";
 import { chatWeb, cliPage, connect, quickstart } from "./content/getting-started";
 import { balance, charges, pay402 } from "./content/billing";
 import { auth, chat, messagesPage, models, responsesPage } from "./content/inference";
+import { infraPage } from "./content/infrastructure";
 import { changelogPage, errorsPage, eventsPage, notFoundPage } from "./content/operations";
 
-export type TopSection = "guias" | "cli" | "referencia" | "cambios" | "";
+export type TopSection = "guias" | "cli" | "referencia" | "infra" | "cambios" | "";
 
 export type Page = {
   slug: string;
@@ -136,6 +137,14 @@ export const pages: Page[] = [
     top: "referencia",
     keywords: "400 401 402 403 404 413 429 502 503 529 invite_required invalid_api_key gpu_paused gpu_warming_up gpu_busy",
     html: errorsPage,
+  },
+  {
+    slug: "infraestructura",
+    title: "Infraestructura",
+    group: "Infraestructura",
+    top: "infra",
+    keywords: "aws lightsail contenedor postgresql rds ses lambda ec2 iam oidc github actions google cloud run gcp gpu nvidia rtx pro 6000 blackwell vllm gemma nvfp4 cloud storage secret manager sentinel",
+    html: infraPage,
   },
   {
     slug: "cambios",
