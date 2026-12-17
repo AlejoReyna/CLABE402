@@ -45,6 +45,8 @@ Todo el detalle, con fuentes, en la página de [Infraestructura](https://docs.cl
 
 Abre [clabe402.xyz/chat](https://www.clabe402.xyz/chat/). No instalas nada: recargas con CoDi desde el mismo chat y empiezas a escribir. Tus hilos viven solo en tu navegador.
 
+Sin cuenta, el chat abre en **modo exploración**: puedes navegar, escribir (el borrador se guarda) y copiar comandos, pero enviar un mensaje pide activar el acceso. Las puertas para entrar son el popup «Activa tu acceso anticipado» —que se abre al enviar, al tocar la píldora de saldo `$0.00`, o al abrir un enlace `/chat/#RFL-…` con tu código, aunque el chat ya esté abierto— y el panel de saldo, con el código de voucher o el código de 6 dígitos de tu correo. El detalle está en [apps/chat/README.md](apps/chat/README.md).
+
 ---
 
 ## Terminal

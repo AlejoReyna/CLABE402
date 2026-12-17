@@ -155,8 +155,16 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     assert.match(await page.textContent("#gpu-panel") ?? "", /se enciende al recibir un mensaje/);
     await page.keyboard.press("Escape");
 
-    // 4. Wallet: amounts and methods shown but off; the note; a working voucher field.
+    // 4. The $0.00 balance pill is the visible door in: it opens the activation popup that asks for
+    //    the code (it used to only open the wallet panel, so a visitor found no popup to enter through).
     await page.click("#open-wallet");
+    await page.waitForSelector("#view-access:not([hidden])");
+    assert.equal(await page.textContent("#modal-title"), "Activa tu acceso anticipado");
+    assert.ok(await page.locator("#access-voucher").isEnabled());
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#modal", { state: "hidden" });
+
+    // Wallet: amounts and methods shown but off; the note; a working voucher field.
     await openPanel(page, "wallet");
     await page.waitForSelector("#wallet-explore-voucher");
     assert.equal(await page.locator(".wallet-topup button").count(), 3);
@@ -189,6 +197,15 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     // The send button does the same.
     await page.click("#send");
     await page.waitForSelector("#view-access:not([hidden])");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#modal", { state: "hidden" });
+
+    // A voucher code arriving in the fragment while the chat is already open (no reload, so boot
+    // does not run again) opens the same popup prefilled, and the fragment leaves the URL.
+    await page.evaluate(() => { location.hash = "RFL-ABCD-EFGH-IJKL"; });
+    await page.waitForSelector("#view-access:not([hidden])");
+    assert.equal(await page.inputValue("#access-voucher"), "RFL-ABCD-EFGH-IJKL");
+    assert.equal(await page.evaluate(() => location.hash), "");
     await page.keyboard.press("Escape");
     await page.waitForSelector("#modal", { state: "hidden" });
 

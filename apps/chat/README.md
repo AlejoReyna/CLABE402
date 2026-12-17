@@ -36,6 +36,15 @@ Estados (`src/access.ts`; los decide `GET /v1/account/access` con la llave guard
 | `EXPIRED` | Acceso anticipado vencido | Explorar; recargar $10 o más si el gateway lo permite (`can_topup`). |
 | `UNAVAILABLE` | Llave válida pero el modelo del chat no está en el catálogo | Nada se envía ni se cobra. |
 
+Cómo se entra desde exploración (siempre que el gateway confirme la llave; el navegador no autoriza nada):
+
+- **Enviar un mensaje** abre el popup «Activa tu acceso anticipado» y conserva el borrador.
+- **La píldora de saldo `$0.00`** abre ese mismo popup, que pide el código de 6 dígitos del correo o el código
+  del voucher. Es la puerta visible para quien llega con un código: sin acceso válido no abre la recarga CoDi.
+- El botón **«Saldo»** abre el panel de saldo, con los mismos formularios en línea (correo y voucher).
+- Un enlace **`/chat/#RFL-XXXX-XXXX-XXXX`** abre el popup con el código ya escrito, tanto al cargar la página
+  como si el chat ya estaba abierto (el fragmento cambia sin recargar; se borra de la URL y nunca viaja al servidor).
+
 Un visitante **no** llama a inferencia, `/v1/gpu/status`, `/v1/warmup`, `/v1/events` ni `/v1/demo/session`: abrir
 el chat nunca prende una GPU. Con un modelo bajo demanda (Gemma en Cloud Run) el chat tampoco consulta la GPU aunque
 haya acceso; la GPU arranca con el primer mensaje de una cuenta válida (arranque en frío de varios minutos: el
@@ -74,7 +83,8 @@ TEST_DATABASE_URL=… TEST_BROWSER=chromium EXPLORATION_SHOTS=/tmp/capturas npx 
 **En producción lo sirve el propio gateway en `/chat/`** (el Dockerfile lo construye con `CHAT_BASE=/chat/`).
 Mismo origen que `/v1`: no hace falta CORS ni otro hosting. Cada deploy a Lightsail lo actualiza.
 Un voucher se comparte como `https://<gateway>/chat/#RFL-XXXX-XXXX-XXXX` (el código no viaja al servidor; abre
-«Activa tu acceso anticipado», o «Canjear voucher» con una cuenta activa, con el código escrito).
+«Activa tu acceso anticipado», o «Canjear voucher» con una cuenta activa, con el código escrito, también si el
+chat ya estaba abierto y solo cambia el fragmento).
 
 En otro hosting estático:
 
