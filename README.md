@@ -29,7 +29,7 @@
 
 
 > [!CAUTION]
-> **AVISO:** Se detectó un problema con el envío de códigos a correos
+> **AVISO:** Se detectó un problema con el envío de códigos a correos únicante en gmail
 
 ---
 
