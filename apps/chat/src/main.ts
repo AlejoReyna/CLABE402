@@ -2231,7 +2231,13 @@ function appendWalletFoot(body: HTMLElement) {
 /* ─── Modal views wired to the real gateway ───────────────────────────────── */
 let walletPayment: { stop(): void } | undefined;
 
-$("open-wallet").addEventListener("click", () => openModal("recharge"));
+$("open-wallet").addEventListener("click", () => {
+  // Without access the $0.00 pill is the visible door in: it opens the activation popup that asks for
+  // the email code or the voucher code. (The "Saldo" button still opens the wallet panel with its
+  // inline forms.) With a valid access the pill keeps opening the CoDi recharge, as before.
+  if (!isAuthorized(access)) return openModal("access");
+  openModal("recharge");
+});
 
 async function openRecharge() {
   walletPayment?.stop();
@@ -2506,6 +2512,19 @@ function applyLandingEntrance() {
   }
 }
 
+/** A voucher code carried in the URL fragment (`/chat/#RFL-…`); the fragment never leaves the browser. */
+function hashVoucherCode(): string {
+  let fromHash = "";
+  try { fromHash = decodeURIComponent(location.hash.slice(1)).trim(); } catch { return ""; }
+  return /^[\w-]{8,40}$/.test(fromHash) ? fromHash : "";
+}
+
+/** Opens the code popup for a voucher that arrives in the fragment, prefilled, and drops it from the URL. */
+function openHashCode(code: string) {
+  history.replaceState(null, "", location.pathname + location.search);
+  openModal(isAuthorized(access) ? "voucher" : "access", code);
+}
+
 async function boot() {
   applyLandingEntrance();
   if (import.meta.env.VITE_MOCK === "1") (await import("./mock")).install();
@@ -2517,8 +2536,7 @@ async function boot() {
   updateEstimate();
   try { if (!input.value) input.value = localStorage.getItem(DRAFT_STORE) ?? ""; } catch { /* private mode */ }
   autosize();
-  const fromHash = decodeURIComponent(location.hash.slice(1)).trim();
-  const hashCode = /^[\w-]{8,40}$/.test(fromHash) ? fromHash : "";
+  const hashCode = hashVoucherCode();
   if (hashCode) history.replaceState(null, "", location.pathname + location.search);
   // Public catalog and settings for everyone; the key (if any) is checked by the gateway, never trusted as is.
   const [loaded, settings] = await Promise.all([models().catch(() => [] as Model[]), config().catch(() => ({ allow_test_cent: false, cli_npx: false, email_login: false })),
@@ -2539,9 +2557,17 @@ async function boot() {
   renderWalletMain();
   if (!isAuthorized(access)) void loadRound();
   if (!busy && !pendingPayment) renderConversation();
-  if (hashCode) openModal(isAuthorized(access) ? "voucher" : "access", hashCode);
+  if (hashCode) openHashCode(hashCode);
   else if (location.hash === "#gift") openModal("gift");
   else input.focus({ preventScroll: true });
 }
+
+// A voucher link opened (or pasted) while the chat is already on screen only changes the fragment:
+// the page does not reload, so boot never runs again and, without this, the code popup never appears
+// and there is no way in through that link.
+window.addEventListener("hashchange", () => {
+  const code = hashVoucherCode();
+  if (code && !redeeming) openHashCode(code);
+});
 
 void boot();
