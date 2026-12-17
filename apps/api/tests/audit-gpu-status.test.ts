@@ -43,7 +43,9 @@ test("la pestaña Estado del jurado muestra la GPU de Google Cloud Run, no la de
   const readsBefore = ec2Reads;
   const res = await fetch(env.url + "/v1/audit/status", { headers: { Authorization: "Bearer " + token } });
   assert.equal(res.status, 200);
-  const body = await res.json() as { gpu: Record<string, unknown> };
+  const body = await res.json() as { model: string; gpu: Record<string, unknown> };
+  // The Modelo card names the model on that GPU, not the legacy primary upstream (Qwen on EC2).
+  assert.equal(body.model, "gemma-4-26b");
   assert.equal(body.gpu.state, "ready");
   assert.equal(body.gpu.provider, "Google Cloud Run");
   assert.equal(body.gpu.model, "gemma-4-26b");

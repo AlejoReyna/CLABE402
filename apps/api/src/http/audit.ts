@@ -11,7 +11,7 @@ import type { GpuStatus } from "../domain/gpu-status.js";
 
 /** GPU state for the jury, with where it runs (AWS EC2 or Google Cloud Run) when the gateway knows it. */
 export type AuditGpuStatus = GpuStatus & {
-  provider?: string; gpu?: string | null; region?: string | null; service?: string | null; model?: string;
+  provider?: string; gpu?: string | null; region?: string | null; service?: string | null; model?: string; read_error?: string | null;
   instances?: number | null; min_instances?: number | null;
 };
 
@@ -179,7 +179,8 @@ export function createAuditRouter(deps: AuditDeps) {
     const gpu = await deps.gpuStatus?.().catch(() => null);
     const errors = await store.adminErrorSummary(24);
     return c.json({
-      health, model: deps.primaryModelId, gpu: gpu ?? null,
+      // The model shown is the one on the GPU card (Gemma on Cloud Run), not the legacy primary upstream.
+      health, model: gpu?.model ?? deps.primaryModelId, gpu: gpu ?? null,
       errors_24h: { total: errors.reduce((sum, row) => sum + row.count, 0),
         rows: errors.slice(0, 20).map(({ route, status, code, count, last_at }) => ({ route, status, code, count, last_at })) },
     });
