@@ -29,7 +29,7 @@
 
 
 > [!CAUTION]
-> **AVISO:** Se detectó un problema con el envío de códigos a correos **Gmail**. El problema ya ha sido **resuelto**.
+> **AVISO:** Se detectó un problema con el envío de códigos a correos
 
 ---
 
