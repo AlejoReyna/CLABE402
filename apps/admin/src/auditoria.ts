@@ -376,6 +376,7 @@ function renderStatus(s: Json) {
   const gpu = s.gpu as {
     state: string; checked_at: string; reason?: string; provider?: string; gpu?: string | null; region?: string | null;
     service?: string | null; model?: string; instances?: number | null; min_instances?: number | null;
+    read_error?: string | null;
   } | null;
   // Where the GPU runs (Google Cloud Run in production since 15 dic) and what it serves, then when it was read.
   const where = gpu ? [gpu.provider, gpu.gpu, gpu.region].filter(Boolean).map((v) => esc(String(v))).join(" · ") : "";
@@ -384,7 +385,8 @@ function renderStatus(s: Json) {
     gpu.model ? "modelo " + esc(gpu.model) : "",
     typeof gpu.instances === "number" ? gpu.instances + (gpu.instances === 1 ? " instancia" : " instancias")
       + (typeof gpu.min_instances === "number" ? " (mínimo " + gpu.min_instances + ")" : "") : "",
-    gpu.reason === "cloud_permission" ? "sin acceso de lectura a Google Cloud" : "",
+    gpu.reason === "cloud_permission" ? "sin acceso de lectura a Google Cloud"
+      : gpu.read_error ? "lectura parcial de Google (" + esc(gpu.read_error) + ")" : "",
   ].filter(Boolean).join(" · ") : "";
   const gpuSub = [where, detail,
     gpu ? "consultada " + fmtDate(gpu.checked_at) + ", esta vista no la enciende" : "esta vista no la enciende"]
