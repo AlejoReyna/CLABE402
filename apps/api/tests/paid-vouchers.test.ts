@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { chargeSchema } from "@refillmx/shared";
@@ -13,7 +14,9 @@ before(async () => {
 });
 after(async () => { await env.close(); });
 
-const ip = () => "203.0.113." + Math.floor(Math.random() * 250 + 1);
+// A fresh network per call: the redeem limit (2 a day per IP) is shared by every test file in the same database,
+// and 250 random IPv4 addresses collided often enough to fail CI with voucher_ip_limit (429).
+const ip = () => "2001:db8:" + (randomUUID().replace(/-/g, "").slice(0, 24).match(/.{4}/g) ?? []).join(":");
 const admin = { Authorization: "Bearer " + adminToken, "Content-Type": "application/json" };
 const mint = (body: object, headers: Record<string, string> = admin) =>
   fetch(env.url + "/v1/admin/vouchers", { method: "POST", headers, body: JSON.stringify(body) });

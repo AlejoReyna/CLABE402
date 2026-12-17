@@ -19,6 +19,10 @@ export interface CloudRunObservation {
   instancesSince?: Date;
   /** Última respuesta correcta de ese modelo a través del gateway. */
   lastAnswerAt?: Date;
+  /** Último minuto en que el servicio contestó 2xx a cualquiera (Cloud Monitoring, request_count). */
+  lastServedAt?: Date;
+  /** Último minuto en que contestó 5xx. */
+  lastFailedAt?: Date;
   /** Razón corta si la API de Google no contestó (sin_credenciales, http_403…). */
   error?: string;
   now: Date;
@@ -42,6 +46,8 @@ export type CloudRunGpuStatus = GpuStatus & {
   model: string;
   instances: number | null;
   min_instances: number | null;
+  /** Qué parte de Google no se pudo leer (p. ej. cloud_run_http_403), para diagnosticar desde la tarjeta. */
+  read_error: string | null;
 };
 
 /** Cloud Run conserva una instancia ociosa unos 15 min tras la última petición antes de apagarla. */
@@ -55,7 +61,10 @@ const seconds = (from: Date, to: Date) => (to.getTime() - from.getTime()) / 1000
 
 export function cloudRunGpuStatus(target: CloudRunTarget, observed: CloudRunObservation): CloudRunGpuStatus {
   const { now } = observed;
-  const answeredAgo = observed.lastAnswerAt ? seconds(observed.lastAnswerAt, now) : Infinity;
+  const ago = (date?: Date) => date ? seconds(date, now) : Infinity;
+  // Contestó hace poco: a través de este gateway o, según Cloud Monitoring, a cualquier cliente.
+  const answeredAgo = Math.min(ago(observed.lastAnswerAt), ago(observed.lastServedAt));
+  const failedAgo = ago(observed.lastFailedAt);
   const base = {
     normal_seconds: CLOUD_RUN_NORMAL_START_SECONDS,
     checked_at: now.toISOString(),
@@ -66,6 +75,7 @@ export function cloudRunGpuStatus(target: CloudRunTarget, observed: CloudRunObse
     model: target.model,
     instances: observed.instances,
     min_instances: observed.minInstances,
+    read_error: observed.error ?? null,
   };
   const iso = (date?: Date) => date?.toISOString() ?? null;
   const answeredRecently = answeredAgo < CLOUD_RUN_IDLE_SECONDS;
@@ -94,8 +104,16 @@ export function cloudRunGpuStatus(target: CloudRunTarget, observed: CloudRunObse
     return { ...base, state: "ready", since: iso(observed.instancesSince) };
   }
   const since = observed.instancesSince;
-  if (since && seconds(since, now) > Math.max(STUCK_AFTER_SECONDS, CLOUD_RUN_NORMAL_START_SECONDS + 4 * 60)) {
+  const upFor = since ? seconds(since, now) : 0;
+  // Errores 5xx recientes sin ninguna respuesta buena después: el modelo no está contestando.
+  if (failedAgo < CLOUD_RUN_IDLE_SECONDS && failedAgo < answeredAgo
+    && upFor > Math.max(STUCK_AFTER_SECONDS, CLOUD_RUN_NORMAL_START_SECONDS + 4 * 60)) {
     return { ...base, state: "stuck", since: iso(since), reason: "model_slow" };
+  }
+  // Una instancia que sigue ahí más tiempo del que Cloud Run guarda una ociosa, sin peticiones que la mantengan,
+  // la sostiene un mínimo de instancias (aunque no se haya podido leer): está encendida a propósito, no atorada.
+  if (upFor > CLOUD_RUN_IDLE_SECONDS + METRIC_LAG_SECONDS) {
+    return { ...base, state: "ready", since: iso(since) };
   }
   return { ...base, state: "loading", since: iso(since) };
 }
