@@ -27,9 +27,10 @@ const skip = !process.env.TEST_DATABASE_URL || !process.env.TEST_BROWSER;
 
 type Logged = { method: string; path: string; auth: boolean; body?: string };
 
-async function setup() {
+async function setup(emailLoginEnabled = false) {
   const f = await fixture(false, undefined, undefined, {
     inviteRequired: true,
+    emailLogin: emailLoginEnabled ? { enabled: true, signupsPerIpDaily: 50 } : undefined,
     cliNpxEnabled: true, // as production (CLI_NPX_ENABLED=1)
     extraModels: [{ id: GEMMA, label: "Mini · Gemma 4 26B", upstream: GEMMA_UPSTREAM, inputUsd: "0.20", outputUsd: "0.60",
       maxContext: 65_536, runtime: { hosting: "dedicated", provider: "Google Cloud Run", region: "us-central1" } }],
@@ -40,7 +41,7 @@ async function setup() {
   // The shared test database keeps limits and grants of earlier runs; this store does not cap them (nothing deleted).
   f.store.promo = { ...f.store.promo, slotsPerMethod: 0, budgetDayMicros: 10n ** 15n, budgetTotalMicros: 10n ** 15n,
     earlyAccess: { ...f.store.promo.earlyAccess, daily: 1_000_000 } };
-  await f.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'voucher:%' OR scope LIKE 'early:%'");
+  await f.store.pool.query("DELETE FROM rate_limits WHERE scope LIKE 'voucher:%' OR scope LIKE 'early:%' OR scope LIKE 'email-%'");
   const browser = await chromium.launch({ executablePath: process.env.TEST_BROWSER === "chromium" ? undefined : process.env.TEST_BROWSER });
   return { f, browser };
 }
@@ -102,7 +103,7 @@ async function openPanel(page: Page, name: "wallet" | "threads") {
 
 test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas, activación por voucher sin autoenvío",
   { skip, timeout: 120_000 }, async (t) => {
-    const { f, browser } = await setup();
+    const { f, browser } = await setup(true);
     t.after(async () => { await browser.close(); await f.close(); });
     const shots = process.env.EXPLORATION_SHOTS;
     if (shots) await mkdir(shots, { recursive: true });
@@ -209,6 +210,25 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     await page.keyboard.press("Escape");
     await page.waitForSelector("#modal", { state: "hidden" });
 
+    // Asking for an email code reveals the 6-digit field, and rebuilding the modal (round load,
+    // access refresh, reopening it) no longer erases the typed email or hides that field: the
+    // submit used to land on rebuilt nodes and the code step never appeared.
+    await page.click("#open-wallet");
+    await page.waitForSelector("#view-access:not([hidden])");
+    await page.fill("#access-email", "prueba@ejemplo.com");
+    await page.click("#access-email-form button[type=submit]");
+    await page.waitForSelector("#access-email-code:not([hidden])");
+    assert.equal(await page.inputValue("#access-email"), "prueba@ejemplo.com");
+    assert.match(await page.textContent("#access-email-form .status") ?? "", /Te mandamos un código a p\*\*\*@ejemplo\.com/);
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#modal", { state: "hidden" });
+    await page.click("#open-wallet");
+    await page.waitForSelector("#view-access:not([hidden])");
+    assert.equal(await page.inputValue("#access-email"), "prueba@ejemplo.com", "the typed email survives the rebuild");
+    assert.ok(await page.locator("#access-email-code").isVisible(), "the code step survives the rebuild");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#modal", { state: "hidden" });
+
     // 6. The npx commands are readable and copyable without an account.
     await openPanel(page, "threads");
     await page.click("#open-apps");
@@ -240,8 +260,8 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     await page.press("#input", "Enter");
     await page.waitForSelector("#access-voucher");
     await page.fill("#access-voucher", "RFL-0000-0000-0000");
-    await page.click("#view-access button[type=submit]");
-    await page.waitForFunction(() => /Ese código no existe/.test(document.querySelector("#view-access .error")?.textContent ?? ""));
+    await page.click("#view-access form.voucher-form:not(.email-login) button[type=submit]");
+    await page.waitForFunction(() => /Ese código no existe/.test(document.querySelector("#view-access form.voucher-form:not(.email-login) .error")?.textContent ?? ""));
     assert.ok(await page.locator("#explore-chip").isVisible());
 
     // 8. A valid voucher activates the chat in place: toast with the backend's balance, draft kept, nothing sent.
@@ -249,7 +269,7 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     await f.store.createVouchers({ codes: [voucher.normalized], campaign: "exploration-browser", amount: 20_000_000n,
       maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
     await page.fill("#access-voucher", voucher.display.toLowerCase());
-    await page.click("#view-access button[type=submit]");
+    await page.click("#view-access form.voucher-form:not(.email-login) button[type=submit]");
     await page.waitForFunction(() => /Acceso activado\. Tienes \$20\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""));
     await page.waitForSelector("#modal", { state: "hidden" });
     assert.ok(await page.locator("#explore-chip").isHidden());
