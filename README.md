@@ -24,6 +24,7 @@
 - **Docs, nueva página [Infraestructura](https://docs.clabe402.xyz/#/infraestructura):** la GPU NVIDIA RTX PRO 6000 en Google Cloud Run con sus especificaciones oficiales, todos los servicios de AWS que se usan y el despliegue continuo (#113, 12:55).
 - **Docs, Google Cloud al frente:** la portada de los docs y la página de Infraestructura ahora abren con la GPU y Google Cloud.
 - **Landing, sección Historia CETis:** el video de la primera prueba real en la Secundaria Jasso (#114, 11:37).
+- **Auditoría, la tarjeta GPU del jurado lee Google Cloud Run:** antes preguntaba a la EC2 g6e ya en desuso y marcaba «off»; ahora lee en solo lectura la RTX PRO 6000 (proveedor, GPU, región, servicio, modelo e instancias) sin encenderla (#116, 17:51).
 
 ---
 
