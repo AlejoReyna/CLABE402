@@ -32,10 +32,23 @@ test("instancia nueva con mínimo 0 y sin respuesta aún: loading (arranque en f
   assert.equal(cloudRunGpuStatus(target, { ...seen, instances: 1, instancesSince: ago(120) }).state, "loading");
 });
 
-test("cargando demasiado tiempo: stuck por model_slow", () => {
-  const status = cloudRunGpuStatus(target, { ...seen, instances: 1, instancesSince: ago(20 * 60) });
+test("instancia arriba sin respuestas buenas y con errores 5xx recientes: stuck por model_slow", () => {
+  const status = cloudRunGpuStatus(target, { ...seen, instances: 1, instancesSince: ago(20 * 60), lastFailedAt: ago(90) });
   assert.equal(status.state, "stuck");
   assert.equal(status.reason, "model_slow");
+});
+
+test("instancia arriba más de lo que Cloud Run guarda una ociosa, sin peticiones: la sostiene un mínimo, ready", () => {
+  // Producción el 16 dic: el gateway recién desplegado no había visto respuestas y no se pudo leer el mínimo.
+  const status = cloudRunGpuStatus(target, { ...seen, minInstances: null, instances: 1, instancesSince: ago(30 * 60), error: "cloud_run_http_403" });
+  assert.equal(status.state, "ready");
+  assert.equal(status.read_error, "cloud_run_http_403");
+  assert.equal(cloudRunGpuStatus(target, { ...seen, instances: 1, instancesSince: ago(14 * 60) }).state, "loading");
+});
+
+test("contestó a otro cliente (Cloud Monitoring 2xx) aunque no por este gateway: ready", () => {
+  const status = cloudRunGpuStatus(target, { ...seen, instances: 1, instancesSince: ago(14 * 60), lastServedAt: ago(5 * 60), lastFailedAt: ago(10 * 60) });
+  assert.equal(status.state, "ready");
 });
 
 test("mínimo de instancias en 1 (ventana del jurado): ready aunque nadie haya escrito", () => {
@@ -64,7 +77,7 @@ test("el servicio se deduce de la URL determinista de Cloud Run", () => {
   assert.equal(cloudRunServiceFromUrl("https://example.com/v1"), undefined);
 });
 
-function fakeGoogle(responses: { service?: unknown; series?: unknown; serviceStatus?: number }) {
+function fakeGoogle(responses: { service?: unknown; series?: unknown; requests?: unknown; serviceStatus?: number }) {
   const calls: string[] = [];
   const impl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
@@ -73,6 +86,9 @@ function fakeGoogle(responses: { service?: unknown; series?: unknown; serviceSta
       const body = new URLSearchParams(String(init?.body));
       assert.equal(body.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer");
       assert.equal(body.get("assertion")!.split(".").length, 3);
+      // The Cloud Run Admin API refuses cloud-platform.read-only: the token must carry cloud-platform.
+      const claims = JSON.parse(Buffer.from(body.get("assertion")!.split(".")[1]!, "base64url").toString());
+      assert.equal(claims.scope, "https://www.googleapis.com/auth/cloud-platform");
       return Response.json({ access_token: "ya29.test", expires_in: 3600 });
     }
     assert.equal(new Headers(init?.headers).get("Authorization"), "Bearer ya29.test");
@@ -81,6 +97,10 @@ function fakeGoogle(responses: { service?: unknown; series?: unknown; serviceSta
     }
     if (url.startsWith("https://monitoring.googleapis.com/v3/")) {
       const params = new URL(url).searchParams;
+      if (/request_count/.test(params.get("filter")!)) {
+        assert.equal(params.get("aggregation.groupByFields"), "metric.label.response_code_class");
+        return Response.json(responses.requests ?? {});
+      }
       assert.match(params.get("filter")!, /container\/instance_count/);
       assert.match(params.get("filter")!, /service_name="clabe402-mini"/);
       assert.ok(params.get("interval.startTime") && params.get("interval.endTime"));
@@ -106,13 +126,22 @@ test("el lector solo habla con las APIs de Google (nunca con la URL del modelo) 
       { interval: { endTime: ago(120).toISOString() }, value: { int64Value: "1" } },
       { interval: { endTime: ago(180).toISOString() }, value: { int64Value: "0" } },
     ] }] },
+    requests: { timeSeries: [
+      { metric: { labels: { response_code_class: "2xx" } }, points: [
+        { interval: { endTime: ago(120).toISOString() }, value: { int64Value: "3" } },
+        { interval: { endTime: ago(60).toISOString() }, value: { int64Value: "0" } },
+      ] },
+      { metric: { labels: { response_code_class: "5xx" } }, points: [{ interval: { endTime: ago(600).toISOString() }, value: { int64Value: "1" } }] },
+    ] },
   });
   const reader = new CloudRunStatusReader(service, new ServiceAccountToken(account, google.impl, () => now.getTime()), google.impl, () => now.getTime());
   const snapshot = await reader.read();
-  assert.deepEqual(snapshot, { serviceReady: true, minInstances: 0, instances: 1, instancesSince: ago(120) });
+  assert.deepEqual(snapshot, {
+    serviceReady: true, minInstances: 0, instances: 1, instancesSince: ago(120), lastServedAt: ago(120), lastFailedAt: ago(600),
+  });
   assert.ok(google.calls.every((call) => !call.includes("run.app")));
   await reader.read(); // cached: no second round trip
-  assert.equal(google.calls.length, 3);
+  assert.equal(google.calls.length, 4);
 });
 
 test("sin puntos recientes de la métrica: cero instancias", async () => {

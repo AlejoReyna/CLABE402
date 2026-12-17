@@ -27,10 +27,10 @@ export function parseServiceAccount(raw: string | undefined): ServiceAccount | u
   return account.data;
 }
 
-const SCOPES = [
-  "https://www.googleapis.com/auth/cloud-platform.read-only",
-  "https://www.googleapis.com/auth/monitoring.read",
-].join(" ");
+// The Cloud Run Admin API (v2) accepts only the cloud-platform scope: with cloud-platform.read-only it answers 403
+// and the card loses the service and its minimum. Read-only access comes from the account's roles (run.viewer,
+// monitoring.viewer), not from the scope.
+const SCOPES = "https://www.googleapis.com/auth/cloud-platform";
 
 const b64url = (value: string | Buffer) => Buffer.from(value).toString("base64url");
 
@@ -41,6 +41,10 @@ export type CloudRunSnapshot = {
   minInstances: number | null;
   instances: number | null;
   instancesSince?: Date;
+  /** Last minute in which the service answered a request with 2xx (anyone's request, from Cloud Monitoring). */
+  lastServedAt?: Date;
+  /** Last minute in which it answered with 5xx. */
+  lastFailedAt?: Date;
   error?: string;
 };
 
@@ -82,11 +86,16 @@ export class CloudRunStatusReader {
   private async readNow(): Promise<CloudRunSnapshot> {
     if (!this.auth) return { serviceReady: null, minInstances: null, instances: null, error: "sin_credenciales" };
     const token = await this.auth.token();
-    const [service, instances] = await Promise.all([this.describeService(token), this.instanceCount(token)]);
+    const [service, instances, requests] = await Promise.all([
+      this.describeService(token), this.instanceCount(token), this.requestOutcomes(token),
+    ]);
     const error = service.error ?? instances.error;
+    if (error) console.warn("Cloud Run: lectura parcial:", error);
     return {
       serviceReady: service.ready, minInstances: service.minInstances, instances: instances.count,
       ...(instances.since ? { instancesSince: instances.since } : {}),
+      ...(requests.ok ? { lastServedAt: requests.ok } : {}),
+      ...(requests.failed ? { lastFailedAt: requests.failed } : {}),
       ...(error ? { error } : {}),
     };
   }
@@ -153,6 +162,47 @@ export class CloudRunStatusReader {
     }
     // Si la serie entera tiene instancias, solo se sabe que lleva al menos media hora.
     return { count: latest.value, since };
+  }
+
+  /**
+   * Last minute with 2xx and with 5xx answers over the last half hour (run.googleapis.com/request_count, anyone's
+   * requests). Shows the model answers even when the requests did not go through this gateway process (another
+   * client, or before the last deploy). Best effort: a failure here only loses that evidence.
+   */
+  private async requestOutcomes(token: string): Promise<{ ok?: Date; failed?: Date }> {
+    const end = new Date(this.now());
+    const params = new URLSearchParams({
+      filter: `metric.type="run.googleapis.com/request_count" AND resource.type="cloud_run_revision" `
+        + `AND resource.labels.service_name="${this.serviceId}"`,
+      "interval.startTime": new Date(end.getTime() - 30 * 60_000).toISOString(),
+      "interval.endTime": end.toISOString(),
+      "aggregation.alignmentPeriod": "60s",
+      "aggregation.perSeriesAligner": "ALIGN_DELTA",
+      "aggregation.crossSeriesReducer": "REDUCE_SUM",
+      "aggregation.groupByFields": "metric.label.response_code_class",
+    });
+    try {
+      const res = await this.fetchImpl(`https://monitoring.googleapis.com/v3/projects/${this.project}/timeSeries?${params}`, {
+        headers: { Authorization: "Bearer " + token }, redirect: "error", signal: AbortSignal.timeout(5_000),
+      });
+      if (!res.ok) { await res.body?.cancel().catch(() => undefined); return {}; }
+      const body = await res.json() as { timeSeries?: {
+        metric?: { labels?: Record<string, string> };
+        points?: { interval?: { endTime?: string }; value?: { int64Value?: string; doubleValue?: number } }[];
+      }[] };
+      const lastWith = (cls: string) => {
+        const times = (body.timeSeries ?? []).filter((series) => series.metric?.labels?.response_code_class === cls)
+          .flatMap((series) => series.points ?? [])
+          .filter((p) => Number(p.value?.int64Value ?? p.value?.doubleValue ?? 0) > 0)
+          .map((p) => new Date(p.interval?.endTime ?? 0).getTime()).filter((t) => t > 0);
+        return times.length ? new Date(Math.max(...times)) : undefined;
+      };
+      const ok = lastWith("2xx");
+      const failed = lastWith("5xx");
+      return { ...(ok ? { ok } : {}), ...(failed ? { failed } : {}) };
+    } catch {
+      return {};
+    }
   }
 }
 
