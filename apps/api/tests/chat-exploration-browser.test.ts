@@ -260,8 +260,8 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     await page.press("#input", "Enter");
     await page.waitForSelector("#access-voucher");
     await page.fill("#access-voucher", "RFL-0000-0000-0000");
-    await page.click("#view-access button[type=submit]");
-    await page.waitForFunction(() => /Ese código no existe/.test(document.querySelector("#view-access .error")?.textContent ?? ""));
+    await page.click("#view-access form.voucher-form:not(.email-login) button[type=submit]");
+    await page.waitForFunction(() => /Ese código no existe/.test(document.querySelector("#view-access form.voucher-form:not(.email-login) .error")?.textContent ?? ""));
     assert.ok(await page.locator("#explore-chip").isVisible());
 
     // 8. A valid voucher activates the chat in place: toast with the backend's balance, draft kept, nothing sent.
@@ -269,7 +269,7 @@ test("exploración: portada → chat sin cuenta, Gemma 4, recargas restringidas,
     await f.store.createVouchers({ codes: [voucher.normalized], campaign: "exploration-browser", amount: 20_000_000n,
       maxRedemptions: 1, expiresAt: new Date(Date.now() + 86_400_000) });
     await page.fill("#access-voucher", voucher.display.toLowerCase());
-    await page.click("#view-access button[type=submit]");
+    await page.click("#view-access form.voucher-form:not(.email-login) button[type=submit]");
     await page.waitForFunction(() => /Acceso activado\. Tienes \$20\.00 MXN disponibles\./.test(document.getElementById("toasts")?.textContent ?? ""));
     await page.waitForSelector("#modal", { state: "hidden" });
     assert.ok(await page.locator("#explore-chip").isHidden());
