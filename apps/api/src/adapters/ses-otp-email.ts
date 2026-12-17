@@ -1,5 +1,11 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import type { AdminOtpNotifier, LoginCodeNotifier } from "../ports/services.js";
+import {
+  SesSuppressionCleaner,
+  logEmailFailed,
+  logEmailSent,
+  type SesSuppressionClient,
+} from "./ses-delivery.js";
 
 export interface SesSender {
   send(command: SendEmailCommand): Promise<unknown>;
@@ -11,19 +17,26 @@ export interface SesSender {
  */
 export class SesAdminOtpAdapter implements AdminOtpNotifier {
   private readonly client: SesSender;
+  private readonly cleaner?: SesSuppressionCleaner;
 
   constructor(
     private readonly fromEmail: string,
     region: string,
     client?: SesSender,
     credentials?: { accessKeyId: string; secretAccessKey: string },
+    /** Lista de supresión de SES. Por omisión el mismo SESv2Client real; con un cliente de prueba, ninguno. */
+    suppression?: SesSuppressionClient,
   ) {
-    this.client = client ?? new SESv2Client({ region, credentials });
+    const real = client ? undefined : new SESv2Client({ region, credentials });
+    this.client = client ?? real!;
+    const suppressionClient = suppression ?? real;
+    this.cleaner = suppressionClient ? new SesSuppressionCleaner(suppressionClient) : undefined;
   }
 
   async sendAdminOtp(payload: { to: string; code: string; expiresMinutes: number }): Promise<boolean> {
+    await this.cleaner?.clearBounce(payload.to, "admin_otp");
     try {
-      await this.client.send(new SendEmailCommand({
+      const result = await this.client.send(new SendEmailCommand({
         FromEmailAddress: this.fromEmail,
         Destination: { ToAddresses: [payload.to] },
         Content: {
@@ -44,8 +57,10 @@ export class SesAdminOtpAdapter implements AdminOtpNotifier {
           },
         },
       }));
+      logEmailSent("admin_otp", payload.to, result);
       return true;
-    } catch {
+    } catch (error) {
+      logEmailFailed("admin_otp", payload.to, error);
       return false;
     }
   }
@@ -57,19 +72,26 @@ export class SesAdminOtpAdapter implements AdminOtpNotifier {
  */
 export class SesLoginCodeAdapter implements LoginCodeNotifier {
   private readonly client: SesSender;
+  private readonly cleaner?: SesSuppressionCleaner;
 
   constructor(
     private readonly fromEmail: string,
     region: string,
     client?: SesSender,
     credentials?: { accessKeyId: string; secretAccessKey: string },
+    /** Lista de supresión de SES. Por omisión el mismo SESv2Client real; con un cliente de prueba, ninguno. */
+    suppression?: SesSuppressionClient,
   ) {
-    this.client = client ?? new SESv2Client({ region, credentials });
+    const real = client ? undefined : new SESv2Client({ region, credentials });
+    this.client = client ?? real!;
+    const suppressionClient = suppression ?? real;
+    this.cleaner = suppressionClient ? new SesSuppressionCleaner(suppressionClient) : undefined;
   }
 
   async sendLoginCode(payload: { to: string; code: string; expiresMinutes: number }): Promise<boolean> {
+    await this.cleaner?.clearBounce(payload.to, "login_code");
     try {
-      await this.client.send(new SendEmailCommand({
+      const result = await this.client.send(new SendEmailCommand({
         FromEmailAddress: this.fromEmail,
         Destination: { ToAddresses: [payload.to] },
         Content: {
@@ -90,8 +112,10 @@ export class SesLoginCodeAdapter implements LoginCodeNotifier {
           },
         },
       }));
+      logEmailSent("login_code", payload.to, result);
       return true;
-    } catch {
+    } catch (error) {
+      logEmailFailed("login_code", payload.to, error);
       return false;
     }
   }
