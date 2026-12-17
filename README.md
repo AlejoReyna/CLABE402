@@ -11,6 +11,8 @@
   Recargas con CoDi, sin comisión, y lo usas desde el navegador o desde tus agentes de código.
 </p>
 
+> [!CAUTION]
+> **AVISO:** Se detectó un problema con el envío de códigos a correos únicante en gmail ** EL ACTION QUE ESTÁ CORRIENDO LO ESTÁ ARREGLANDO HOLD PLS**
 <p align="center">
   <a href="https://www.clabe402.xyz/chat/">Chat web</a> ·
   <a href="https://www.npmjs.com/package/clabe402">npm</a> ·
