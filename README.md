@@ -22,12 +22,6 @@
   <a href="https://docs.clabe402.xyz/#/infraestructura">Infraestructura</a>
 </p>
 
-**UPDATES 17 de diciembre de 2026** · publicado el 17 de diciembre de 2026 a las 12:35 (hora de Monterrey, UTC-6)
-
-- **BUG: Correo, los códigos ya llegan a Gmail:** Gmail rechazaba los códigos porque Amazon SES los mandaba desde una dirección personal que no era del dominio y no pasaban DMARC. Ahora salen desde `codigos@clabe402.xyz`, el dominio verificado en SES, y el gateway tiene permiso para enviar con él (12:22, primer código recibido en Gmail).
-- **Correo, registro de cada envío:** cada código deja un log `ses_email_sent` o `ses_email_failed`, y antes de mandar uno se saca el correo de la lista de supresión si había rebotado (#121, 03:00).
-- **Casos de uso, un plan de acción para presentar el mismo día:** un usuario entró al chat web y en minutos tenía el plan que iba a presentar ese día; está en [Casos de uso](#casos-de-uso) (11:09).
-
 **UPDATES post-16 de diciembre de 2026** · publicado el 16 de diciembre de 2026 a las 13:25 (hora de Monterrey, UTC-6)
 
 - **Docs, nueva página [Infraestructura](https://docs.clabe402.xyz/#/infraestructura):** la GPU NVIDIA RTX PRO 6000 en Google Cloud Run con sus especificaciones oficiales, todos los servicios de AWS que se usan y el despliegue continuo (#113, 12:55).
@@ -35,6 +29,13 @@
 - **Landing, sección Historia CETis:** el video de la primera prueba real en la Secundaria Jasso (#114, 11:37).
 - **Auditoría, la tarjeta GPU del jurado lee Google Cloud Run:** antes preguntaba a la EC2 g6e ya en desuso y marcaba «off»; ahora lee en solo lectura la RTX PRO 6000 (proveedor, GPU, región, servicio, modelo e instancias) sin encenderla (#116, 17:51). | https://www.clabe402.xyz/auditoria/#g=qvxLKipJrlfQ60_p1rLwiRFWQh9FEPcc
 - **BUG: Chat, entrar con tu correo sin que se borre:** al pedir el código, el campo de 6 dígitos aparece en el mismo formulario y lo tecleado ya no se borra con los refrescos de la página (#119, 23:23).
+
+**UPDATES 17 de diciembre de 2026** · publicado el 17 de diciembre de 2026 a las 12:35 (hora de Monterrey, UTC-6)
+
+- **BUG: Correo, los códigos ya llegan a Gmail:** Gmail rechazaba los códigos porque Amazon SES los mandaba desde una dirección personal que no era del dominio y no pasaban DMARC. Ahora salen desde `codigos@clabe402.xyz`, el dominio verificado en SES, y el gateway tiene permiso para enviar con él (12:22, primer código recibido en Gmail).
+- **Correo, registro de cada envío:** cada código deja un log `ses_email_sent` o `ses_email_failed`, y antes de mandar uno se saca el correo de la lista de supresión si había rebotado (#121, 03:00).
+- **Casos de uso, un plan de acción para presentar el mismo día:** un usuario entró al chat web y en minutos tenía el plan que iba a presentar ese día; está en [Casos de uso](#casos-de-uso) (11:09).
+
 
 
 > [!TIP]
