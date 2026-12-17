@@ -1,4 +1,5 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
+import { logEmailSent, recipientDomain } from "./ses-delivery.js";
 import type { GiftEmailNotifier, GiftEmailPayload } from "../ports/services.js";
 import type { SesSender } from "./ses-otp-email.js";
 
@@ -292,7 +293,7 @@ export class SesGiftEmailAdapter implements GiftEmailNotifier {
 
     try {
       const email = renderGiftEmailMessage(payload, this.defaultPublicUrl);
-      await this.client.send(
+      const result = await this.client.send(
         new SendEmailCommand({
           FromEmailAddress: this.fromEmail,
           Destination: { ToAddresses: [recipient] },
@@ -307,10 +308,12 @@ export class SesGiftEmailAdapter implements GiftEmailNotifier {
           },
         }),
       );
+      logEmailSent("gift", recipient, result);
       return true;
     } catch (error) {
       console.error({
         event: "ses_gift_email_failed",
+        to_domain: recipientDomain(recipient),
         gift_id: payload.gift_id,
         template: payload.template ?? "gift",
         error: error instanceof Error ? `${error.name}: ${error.message}` : "unknown_error",
