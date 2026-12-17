@@ -1758,7 +1758,8 @@ function applyAccess() {
   renderHome();
   updateModelPill();
   if (before !== access) void pollGpu();
-  if (isOpen("wallet") || pinned("wallet")) renderWalletMain();
+  // Never rebuild the wallet (and its email form) under an email-code submit in flight.
+  if ((isOpen("wallet") || pinned("wallet")) && !emailRequestInFlight) renderWalletMain();
 }
 
 /** Home copy: a visitor gets "Explora Clabe402"; active users get "¿En qué trabajamos hoy?". */
@@ -1792,13 +1793,38 @@ function messagesLeft(balanceMxn: number) {
 }
 
 /**
+ * True while an email-code request or verification is in flight. Automatic re-renders (the access
+ * round loading, an access refresh) must not rebuild the email form underneath it: that erased the
+ * typed email and left the in-flight submit updating detached nodes, so the 6-digit code field
+ * never appeared ("le doy enviar un código, se borra y no sale el código").
+ */
+let emailRequestInFlight = false;
+
+/** What a rebuilt email form must survive with: the typed email, the step and whatever was typed/shown. */
+type EmailFormState = { email: string; code: string; step: "email" | "code"; status: string; error: string };
+
+function captureEmailFormState(prefix: string): EmailFormState | undefined {
+  const formEl = document.getElementById(prefix + "-email-form");
+  if (!formEl) return undefined;
+  const codeField = document.getElementById(prefix + "-email-code") as HTMLInputElement | null;
+  return {
+    email: (document.getElementById(prefix + "-email") as HTMLInputElement | null)?.value ?? "",
+    code: codeField?.value ?? "",
+    step: codeField && !codeField.hidden ? "code" : "email",
+    status: formEl.querySelector<HTMLElement>(".status")?.textContent ?? "",
+    error: formEl.querySelector<HTMLElement>(".error")?.textContent ?? "",
+  };
+}
+
+/**
  * "Entra con tu correo": email -> 6-digit code -> this browser keeps the account's key. A new account starts at
  * $0.00 (it tops up with CoDi like any other); the key only opens the platform, never the admin panel.
  */
-function emailActivationForm(prefix = "access") {
+function emailActivationForm(prefix = "access", saved?: EmailFormState) {
   const emailId = prefix + "-email";
   const codeId = prefix + "-email-code";
   const formEl = document.createElement("form");
+  formEl.id = prefix + "-email-form";
   formEl.className = "voucher-form stacked email-login";
   formEl.noValidate = true;
   formEl.innerHTML = `<label for="${emailId}">Entra con tu correo</label>
@@ -1813,7 +1839,34 @@ function emailActivationForm(prefix = "access") {
   const button = formEl.querySelector("button")!;
   const status = formEl.querySelector<HTMLElement>(".status")!;
   const error = formEl.querySelector<HTMLElement>(".error")!;
-  let step: "email" | "code" = "email";
+  // The step is read from the DOM, not a closure: a form rebuilt mid-flow (round load, access refresh)
+  // restores its step into the new nodes, and its next submit must continue where the old one left off.
+  const currentStep = (): "email" | "code" => (codeField!.hidden ? "email" : "code");
+  // If this form was rebuilt while a submit was in flight, the live replacement is what the result
+  // must land on (the closure nodes may already be detached).
+  const live = () => {
+    const liveForm = document.getElementById(prefix + "-email-form") as HTMLFormElement | null;
+    const root = liveForm ?? formEl;
+    return {
+      email: root.querySelector<HTMLInputElement>("#" + emailId) ?? emailField!,
+      code: root.querySelector<HTMLInputElement>("#" + codeId) ?? codeField!,
+      buttonEl: root.querySelector<HTMLButtonElement>("button") ?? button,
+      statusEl: root.querySelector<HTMLElement>(".status") ?? status,
+      errorEl: root.querySelector<HTMLElement>(".error") ?? error,
+    };
+  };
+  if (saved) {
+    emailField!.value = saved.email;
+    codeField!.value = saved.code;
+    status.textContent = saved.status;
+    error.textContent = saved.error;
+    if (saved.step === "code") {
+      emailField!.readOnly = true;
+      codeField!.hidden = false;
+      codeLabel.hidden = false;
+      button.textContent = "Entrar";
+    }
+  }
   formEl.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (button.disabled) return;
@@ -1823,17 +1876,18 @@ function emailActivationForm(prefix = "access") {
       error.textContent = "Escribe un correo válido.";
       return emailField!.focus();
     }
+    emailRequestInFlight = true;
     button.disabled = true;
     try {
-      if (step === "email") {
+      if (currentStep() === "email") {
         const sent = await requestEmailCode(email);
-        step = "code";
-        emailField!.readOnly = true;
-        codeField!.hidden = false;
-        codeLabel.hidden = false;
-        button.textContent = "Entrar";
-        status.textContent = "Te mandamos un código a " + sent.email_masked + ". Vence en " + sent.expires_in_minutes + " minutos.";
-        codeField!.focus();
+        const target = live();
+        target.email.readOnly = true;
+        target.code.hidden = false;
+        (target.code.closest("form")?.querySelectorAll<HTMLLabelElement>("label")[1] ?? codeLabel).hidden = false;
+        target.buttonEl.textContent = "Entrar";
+        target.statusEl.textContent = "Te mandamos un código a " + sent.email_masked + ". Vence en " + sent.expires_in_minutes + " minutos.";
+        target.code.focus();
         return;
       }
       const code = codeField!.value.trim();
@@ -1855,11 +1909,12 @@ function emailActivationForm(prefix = "access") {
         : "Entraste con tu correo. Tu saldo es $0.00: recarga con CoDi para empezar a conversar.");
       input.focus({ preventScroll: true });
     } catch (err) {
-      error.textContent = err instanceof Error ? err.message : "No pudimos completar la entrada.";
+      live().errorEl.textContent = err instanceof Error ? err.message : "No pudimos completar la entrada.";
     } finally {
+      emailRequestInFlight = false;
       redeeming = false;
       applyAccess();
-      button.disabled = false;
+      live().buttonEl.disabled = false;
     }
   });
   return formEl;
@@ -1937,7 +1992,7 @@ async function activateWithVoucher(code: string) {
 }
 
 /** The wallet for someone without access: the real panel, top-ups visible but off, voucher on. */
-function renderExplorationWallet(body: HTMLElement) {
+function renderExplorationWallet(body: HTMLElement, savedEmail?: EmailFormState) {
   const hero = document.createElement("div");
   hero.className = "balance-hero";
   const label = document.createElement("p");
@@ -1993,7 +2048,7 @@ function renderExplorationWallet(body: HTMLElement) {
   body.append(hero);
   if (access !== "ACTIVATING" || redeeming) {
     if (emailLogin) {
-      body.append(emailActivationForm("wallet-explore"));
+      body.append(emailActivationForm("wallet-explore", savedEmail));
       const or = document.createElement("p");
       or.className = "muted access-or";
       or.textContent = "o con un voucher";
@@ -2026,9 +2081,11 @@ function renderExplorationWallet(body: HTMLElement) {
 
 function renderWalletMain() {
   const body = $("wallet-body");
+  // Rebuilding the wallet drops whatever was typed in its email form. Keep it across the rebuild.
+  const savedEmail = captureEmailFormState("wallet-explore");
   body.replaceChildren();
   if (!isAuthorized(access) || access === "EXPIRED" && !serverAccess?.can_topup) {
-    renderExplorationWallet(body);
+    renderExplorationWallet(body, savedEmail);
     appendWalletFoot(body);
     return;
   }
@@ -2322,6 +2379,8 @@ function renderVoucherView(code = "") {
 /** "Activa tu acceso anticipado": what a send attempt opens without access. Never sends or charges anything. */
 function renderAccessView(code = "") {
   const s = $("view-access");
+  // Rebuilding the modal drops whatever was typed. Keep the email form's state across the rebuild.
+  const savedEmail = captureEmailFormState("access");
   s.replaceChildren();
   const expired = access === "EXPIRED";
   const pending = serverAccess?.state === "pending";
@@ -2347,7 +2406,7 @@ function renderAccessView(code = "") {
     s.append(lost);
   }
   if (!pending && emailLogin && !code) {
-    s.append(emailActivationForm("access"));
+    s.append(emailActivationForm("access", savedEmail));
     const or = document.createElement("p");
     or.className = "muted access-or";
     or.textContent = "o con un voucher";
@@ -2435,9 +2494,10 @@ async function loadRound() {
     roundOver = roundExhausted(await earlyAccessRound());
   } catch { /* the chat works without it */ }
   renderHome();
-  if (!isAuthorized(access)) renderWalletMain();
-  // Rebuilding the modal drops whatever was typed. Keep it, and don't rebuild while a redeem is in flight.
-  if (modalView === "access" && !redeeming) {
+  if (!isAuthorized(access) && !emailRequestInFlight) renderWalletMain();
+  // Rebuilding the modal drops whatever was typed. Keep it, and don't rebuild while a redeem or an
+  // email-code submit is in flight (those land on the live nodes, not on rebuilt ones).
+  if (modalView === "access" && !redeeming && !emailRequestInFlight) {
     const typed = document.querySelector<HTMLInputElement>("#access-voucher")?.value ?? "";
     renderAccessView(typed);
   }

@@ -45,6 +45,11 @@ Cómo se entra desde exploración (siempre que el gateway confirme la llave; el 
 - Un enlace **`/chat/#RFL-XXXX-XXXX-XXXX`** abre el popup con el código ya escrito, tanto al cargar la página
   como si el chat ya estaba abierto (el fragmento cambia sin recargar; se borra de la URL y nunca viaja al servidor).
 
+Al pedir el código por correo, el campo de 6 dígitos aparece en el mismo formulario (el botón pasa a «Entrar»).
+Los refrescos automáticos (la ronda de acceso al cargar, el estado de la cuenta) no reconstruyen ese formulario
+mientras escribes o mientras un envío está en curso, y si se reconstruye conserva tu correo y el paso en el que
+ibas: antes el envío caía en el formulario ya destruido, se borraba lo tecleado y el campo del código nunca salía.
+
 Un visitante **no** llama a inferencia, `/v1/gpu/status`, `/v1/warmup`, `/v1/events` ni `/v1/demo/session`: abrir
 el chat nunca prende una GPU. Con un modelo bajo demanda (Gemma en Cloud Run) el chat tampoco consulta la GPU aunque
 haya acceso; la GPU arranca con el primer mensaje de una cuenta válida (arranque en frío de varios minutos: el
