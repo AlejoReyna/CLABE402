@@ -9,6 +9,7 @@ import { AuditStore } from "./adapters/audit-store.js";
 import { LambdaGiftEmailAdapter } from "./adapters/lambda-gift-email.js";
 import { SesGiftEmailAdapter } from "./adapters/ses-gift-email.js";
 import { SesAdminOtpAdapter, SesLoginCodeAdapter } from "./adapters/ses-otp-email.js";
+import { logEmailSender } from "./adapters/ses-delivery.js";
 import { UpstreamHttp } from "./adapters/upstream.js";
 import { RoutedProvider } from "./adapters/routed-provider.js";
 import { HttpWebSearch } from "./adapters/web-search.js";
@@ -219,6 +220,7 @@ const awsEmailCredentials = settings.GPU_AWS_ACCESS_KEY_ID && settings.GPU_AWS_S
   ? { accessKeyId: settings.GPU_AWS_ACCESS_KEY_ID, secretAccessKey: settings.GPU_AWS_SECRET_ACCESS_KEY }
   : undefined;
 const loginFromEmail = settings.EMAIL_LOGIN_FROM_EMAIL ?? settings.ADMIN_2FA_FROM_EMAIL;
+logEmailSender(loginFromEmail, settings.ADMIN_2FA_FROM_EMAIL, emailRegion);
 const giftEmail = settings.GIFT_EMAIL_LAMBDA_NAME
   ? new LambdaGiftEmailAdapter(
     settings.GIFT_EMAIL_LAMBDA_NAME,
