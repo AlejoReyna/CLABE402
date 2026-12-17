@@ -25,8 +25,11 @@
 - **Docs, Google Cloud al frente:** la portada de los docs y la página de Infraestructura ahora abren con la GPU y Google Cloud.
 - **Landing, sección Historia CETis:** el video de la primera prueba real en la Secundaria Jasso (#114, 11:37).
 - **Auditoría, la tarjeta GPU del jurado lee Google Cloud Run:** antes preguntaba a la EC2 g6e ya en desuso y marcaba «off»; ahora lee en solo lectura la RTX PRO 6000 (proveedor, GPU, región, servicio, modelo e instancias) sin encenderla (#116, 17:51). | https://www.clabe402.xyz/auditoria/#g=qvxLKipJrlfQ60_p1rLwiRFWQh9FEPcc
-- **Chat en modo exploración, el popup del código sí sale:** tocar la píldora de saldo `$0.00` abre «Activa tu acceso anticipado» (antes solo abría el panel lateral), y un enlace `/chat/#RFL-…` con tu código abre el popup ya escrito aunque el chat ya esté abierto (#118, 23:10).
-- **Chat, entrar con tu correo sin que se borre:** al pedir el código, el campo de 6 dígitos aparece en el mismo formulario y lo tecleado ya no se borra con los refrescos de la página (#119, 23:23).
+- **BUG: Chat, entrar con tu correo sin que se borre:** al pedir el código, el campo de 6 dígitos aparece en el mismo formulario y lo tecleado ya no se borra con los refrescos de la página (#119, 23:23).
+
+
+> [!CAUTION]
+> **AVISO:** Se detectó un problema con el envío de cuentas a correos **Gmail**. El problema ya ha sido **resuelto**.
 
 ---
 
