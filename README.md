@@ -11,8 +11,9 @@
   Recargas con CoDi, sin comisión, y lo usas desde el navegador o desde tus agentes de código.
 </p>
 
-> [!CAUTION]
-> **AVISO:** Se detectó un problema con el envío de códigos a correos únicante en gmail ** EL ACTION QUE ESTÁ CORRIENDO LO ESTÁ ARREGLANDO HOLD PLS**
+> [!TIP]
+> **AVISO:** El envío de códigos a correos de Gmail ya funciona. Desde el 17 de diciembre de 2026 los códigos llegan desde `codigos@clabe402.xyz`.
+
 <p align="center">
   <a href="https://www.clabe402.xyz/chat/">Chat web</a> ·
   <a href="https://www.npmjs.com/package/clabe402">npm</a> ·
@@ -20,6 +21,12 @@
   <a href="#api-compatible-con-openai">API</a> ·
   <a href="https://docs.clabe402.xyz/#/infraestructura">Infraestructura</a>
 </p>
+
+**UPDATES 17 de diciembre de 2026** · publicado el 17 de diciembre de 2026 a las 12:35 (hora de Monterrey, UTC-6)
+
+- **BUG: Correo, los códigos ya llegan a Gmail:** Gmail rechazaba los códigos porque Amazon SES los mandaba desde una dirección personal que no era del dominio y no pasaban DMARC. Ahora salen desde `codigos@clabe402.xyz`, el dominio verificado en SES, y el gateway tiene permiso para enviar con él (12:22, primer código recibido en Gmail).
+- **Correo, registro de cada envío:** cada código deja un log `ses_email_sent` o `ses_email_failed`, y antes de mandar uno se saca el correo de la lista de supresión si había rebotado (#121, 03:00).
+- **Casos de uso, un plan de acción para presentar el mismo día:** un usuario entró al chat web y en minutos tenía el plan que iba a presentar ese día; está en [Casos de uso](#casos-de-uso) (11:09).
 
 **UPDATES post-16 de diciembre de 2026** · publicado el 16 de diciembre de 2026 a las 13:25 (hora de Monterrey, UTC-6)
 
@@ -30,8 +37,8 @@
 - **BUG: Chat, entrar con tu correo sin que se borre:** al pedir el código, el campo de 6 dígitos aparece en el mismo formulario y lo tecleado ya no se borra con los refrescos de la página (#119, 23:23).
 
 
-> [!CAUTION]
-> **AVISO:** Se detectó un problema con el envío de códigos a correos únicante en gmail
+> [!TIP]
+> **AVISO:** El problema con el envío de códigos a correos de Gmail quedó resuelto el 17 de diciembre de 2026.
 
 ---
 
@@ -53,6 +60,20 @@ Todo el detalle, con fuentes, en la página de [Infraestructura](https://docs.cl
 Abre [clabe402.xyz/chat](https://www.clabe402.xyz/chat/). No instalas nada: recargas con CoDi desde el mismo chat y empiezas a escribir. Tus hilos viven solo en tu navegador.
 
 Sin cuenta, el chat abre en **modo exploración**: puedes navegar, escribir (el borrador se guarda) y copiar comandos, pero enviar un mensaje pide activar el acceso. Las puertas para entrar son el popup «Activa tu acceso anticipado» —que se abre al enviar, al tocar la píldora de saldo `$0.00`, o al abrir un enlace `/chat/#RFL-…` con tu código, aunque el chat ya esté abierto— y el panel de saldo, con el código de voucher o el código de 6 dígitos de tu correo. El detalle está en [apps/chat/README.md](apps/chat/README.md).
+
+---
+
+## Casos de uso
+
+### Un plan de acción para presentar el mismo día
+
+<img src="docs/img/caso-plan-de-accion.jpg" alt="Conversación de WhatsApp con un usuario de Clabe402 que cuenta que el chat web le hizo un plan de acción; el nombre y la foto del contacto están difuminados" width="560">
+
+El 17 de diciembre por la mañana, un usuario que solo tenía cuenta de Gmail entró a [clabe402.xyz/chat](https://www.clabe402.xyz/chat/) desde su laptop, con saldo en pesos. A los pocos minutos el chat ya le había armado un plan de acción, justo lo que iba a presentar ese día. Sin tarjeta ni cuenta en dólares, y sin instalar nada.
+
+### Primera prueba real en la Secundaria Jasso
+
+Con permiso de la dirección, probamos Clabe402 en la Secundaria Felipe de Jesús Jasso junto a Sergio, estudiante del CETis Montemorelos en su servicio social: solo saldo en pesos vía CoDi y los mismos modelos de frontera. El video está en la sección [Historia CETis](https://www.clabe402.xyz/#historia-cetis) de la landing.
 
 ---
 
