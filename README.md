@@ -36,11 +36,6 @@
 - **Correo, registro de cada envío:** cada código deja un log `ses_email_sent` o `ses_email_failed`, y antes de mandar uno se saca el correo de la lista de supresión si había rebotado (#121, 03:00).
 - **Casos de uso, un plan de acción para presentar el mismo día:** un usuario entró al chat web y en minutos tenía el plan que iba a presentar ese día; está en [Casos de uso](#casos-de-uso) (11:09).
 
-
-
-> [!TIP]
-> **AVISO:** El problema con el envío de códigos a correos de Gmail quedó resuelto el 17 de diciembre de 2026.
-
 ---
 
 ## La GPU: NVIDIA RTX PRO 6000 en Google Cloud
