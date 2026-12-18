@@ -11,9 +11,6 @@
   Recargas con CoDi, sin comisión, y lo usas desde el navegador o desde tus agentes de código.
 </p>
 
-> [!TIP]
-> **AVISO:** El envío de códigos a correos de Gmail ya funciona. Desde el 17 de diciembre de 2026 los códigos llegan desde `codigos@clabe402.xyz`.
-
 <p align="center">
   <a href="https://www.clabe402.xyz/chat/">Chat web</a> ·
   <a href="https://www.npmjs.com/package/clabe402">npm</a> ·
