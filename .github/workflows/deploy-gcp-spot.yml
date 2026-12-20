@@ -1,0 +1,121 @@
+name: Preparar Mini Spot sin encender GPU
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Operación
+        type: choice
+        options: [verify, status, deploy, stop]
+        default: verify
+        required: true
+      confirmation:
+        description: "deploy requiere --prepare-only y stop requiere --confirm-stop"
+        type: string
+        default: read-only
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  identity:
+    if: github.ref == 'refs/heads/main' && inputs.operation == 'verify' && inputs.confirmation == 'read-only'
+    permissions:
+      id-token: write
+    environment: gcp-spot
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Comprobar identidad sin descargar código ni consultar recursos
+        env:
+          PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+          DEPLOYER: ${{ vars.SPOT_DEPLOY_SA }}
+          BOOTSTRAP: ${{ vars.GCP_BOOTSTRAP_PROJECT }}
+        run: |
+          test -n "$BOOTSTRAP"
+          test "$DEPLOYER" = "spot-prepare@$BOOTSTRAP.iam.gserviceaccount.com"
+          [[ "$PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/clabe402-actions/providers/github-spot$ ]]
+      - name: Canjear OIDC por un token de solo lectura durante cinco minutos
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.SPOT_DEPLOY_SA }}
+          project_id: ${{ vars.GCP_BOOTSTRAP_PROJECT }}
+          create_credentials_file: false
+          export_environment_variables: false
+          token_format: access_token
+          access_token_lifetime: 300s
+          access_token_scopes: https://www.googleapis.com/auth/cloud-platform.read-only
+      - run: echo "Federación verificada. Sin aprovisionamiento ni despliegue." >> "$GITHUB_STEP_SUMMARY"
+
+  infra:
+    if: github.ref == 'refs/heads/main' && inputs.operation != 'verify'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: gcp-spot
+    concurrency:
+      group: gcp-spot-${{ inputs.operation == 'stop' && 'emergency' || 'infra' }}
+      cancel-in-progress: false
+    env:
+      TF_VAR_project_id: ${{ vars.SPOT_PROJECT_ID }}
+      SPOT_CONFIRM: ${{ inputs.confirmation }}
+      OPERATION: ${{ inputs.operation }}
+      PROVIDER: ${{ vars.GCP_WIF_PROVIDER }}
+      DEPLOYER: ${{ vars.SPOT_DEPLOY_SA }}
+      CLOUD_ENABLED: ${{ vars.SPOT_CLOUD_ENABLED }}
+    steps:
+      - name: Bloquear el despliegue antes de obtener credenciales
+        if: inputs.operation == 'deploy'
+        run: |
+          [[ "$CLOUD_ENABLED" == true && "$SPOT_CONFIRM" == --prepare-only ]] ||
+            { echo "::error::Aprovisionamiento deshabilitado"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - if: inputs.operation == 'deploy'
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.1
+          terraform_wrapper: false
+      - name: Validar operación antes de autenticar
+        run: |
+          case "$OPERATION/$SPOT_CONFIRM" in
+            deploy/--prepare-only|stop/--confirm-stop|status/read-only) ;;
+            *) exit 2 ;;
+          esac
+          test -n "$TF_VAR_project_id"
+          [[ "$PROVIDER" =~ ^projects/[0-9]+/locations/global/workloadIdentityPools/[a-z0-9-]+/providers/[a-z0-9-]+$ ]]
+          if [[ "$OPERATION" == deploy ]]; then
+            test -n "$DEPLOYER"
+            echo "TF_VAR_operations_principal=principalSet://iam.googleapis.com/${PROVIDER%/providers/*}/attribute.repository_id/$GITHUB_REPOSITORY_ID" >> "$GITHUB_ENV"
+          fi
+      - uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ inputs.operation == 'deploy' && vars.SPOT_DEPLOY_SA || format('mini-spot-guard@{0}.iam.gserviceaccount.com', vars.SPOT_PROJECT_ID) }}
+          project_id: ${{ vars.GCP_BOOTSTRAP_PROJECT }}
+      - uses: google-github-actions/setup-gcloud@v3
+      - name: Consultar o detener exclusivamente el piloto
+        if: inputs.operation != 'deploy'
+        run: bash infra/gcp-spot/deploy.sh "$OPERATION"
+      - name: Preparar infraestructura bloqueada y verificar inventario
+        if: inputs.operation == 'deploy'
+        env:
+          TF_VAR_billing_account: ${{ secrets.SPOT_BILLING_ACCOUNT }}
+          TF_VAR_folder_id: ${{ vars.SPOT_FOLDER_ID }}
+          TF_VAR_start_date: ${{ vars.SPOT_START_DATE }}
+          TF_VAR_mxn_per_usd: ${{ vars.SPOT_MXN_PER_USD }}
+          TF_VAR_boot_image: ${{ vars.SPOT_BOOT_IMAGE }}
+          SPOT_STATE_BUCKET: ${{ vars.SPOT_STATE_BUCKET }}
+        run: bash infra/gcp-spot/deploy.sh deploy
+
+  gateway:
+    if: inputs.operation == 'deploy' && needs.infra.result == 'success'
+    needs: infra
+    uses: ./.github/workflows/deploy-api.yml
+    with:
+      prepare_spot: true

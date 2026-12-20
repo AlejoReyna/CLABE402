@@ -10,6 +10,11 @@ on:
       - 'docs/**'
       - '**/*.md'
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      prepare_spot:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -100,6 +105,7 @@ jobs:
       - name: Crear despliegue
         id: deploy
         env:
+          SPOT_PREPARE_ONLY: ${{ inputs.prepare_spot && '1' || '0' }}
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
           PEY_API_KEY: ${{ secrets.PEY_API_KEY }}
           PEY_WEBHOOK_SECRET: ${{ secrets.PEY_WEBHOOK_SECRET }}

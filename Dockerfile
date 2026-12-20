@@ -24,6 +24,7 @@ COPY --from=build --chown=node:node /runtime/node_modules apps/api/node_modules
 COPY --from=build --chown=node:node /app/apps/api/dist apps/api/dist
 COPY --from=build --chown=node:node /app/apps/api/db apps/api/db
 COPY --from=build --chown=node:node /app/apps/api/package.json apps/api/package.json
+COPY --chown=node:node infra/gcp-gpu/spot/control.mjs infra/gcp-gpu/spot/postgres.mjs infra/gcp-gpu/spot/locked.mjs infra/spot/
 COPY --from=build --chown=node:node /app/apps/ui/dist apps/ui/dist
 COPY --from=build --chown=node:node /app/apps/chat/dist apps/chat/dist
 COPY --from=build --chown=node:node /app/apps/admin/dist apps/admin/dist
@@ -33,4 +34,4 @@ RUN chmod 0755 /app/ca && chmod 0644 /app/ca/aws-rds-global.pem
 USER node
 ENV NODE_ENV=production
 EXPOSE 8787
-CMD ["sh", "-c", "node apps/api/dist/migrate.js && exec node apps/api/dist/index.js"]
+CMD ["sh", "-c", "node infra/spot/locked.mjs && node apps/api/dist/migrate.js && exec node apps/api/dist/index.js"]

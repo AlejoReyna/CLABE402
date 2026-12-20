@@ -1,4 +1,9 @@
 .git
+**/.terraform
+**/*.tfstate*
+**/*.tfplan
+**/*.tfvars*
+gha-creds-*.json
 .env
 .env.*
 kimi_api_key.rtf

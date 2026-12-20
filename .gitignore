@@ -13,4 +13,10 @@ apps/desktop/src-tauri/gen/
 __pycache__/
 
 data/
+**/.terraform/
+*.tfstate*
+*.tfplan
+*.tfvars
+*.tfvars.json
+gha-creds-*.json
 

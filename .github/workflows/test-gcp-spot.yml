@@ -1,0 +1,30 @@
+name: Validar preparación de Spot
+on:
+  pull_request:
+    paths:
+      - 'infra/gcp-spot/**'
+      - 'infra/gcp-gpu/spot/**'
+      - '.github/workflows/*gcp-spot.yml'
+      - 'scripts/deploy-lightsail.mjs'
+permissions:
+  contents: read
+jobs:
+  spot:
+    name: Spot sin credenciales
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.17.1
+          terraform_wrapper: false
+      - run: bash infra/gcp-spot/deploy.sh check
