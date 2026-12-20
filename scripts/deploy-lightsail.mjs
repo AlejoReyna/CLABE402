@@ -62,7 +62,9 @@ async function deploy() {
   const inviteRequired = process.env.INVITE_REQUIRED?.trim() || "0";
   if (!["0", "1"].includes(inviteRequired)) throw new Error("INVITE_REQUIRED debe ser 0 o 1.");
 
-  try {
+  if (process.env.SPOT_PREPARE_ONLY === "1") {
+    console.log("Preparación Spot bloqueada. Se omite la petición al servidor de inferencia.");
+  } else try {
     const response = await fetch(upstreamUrl + "/models", {
       headers: { Authorization: "Bearer " + process.env.UPSTREAM_LLM_API_KEY },
       redirect: "error",

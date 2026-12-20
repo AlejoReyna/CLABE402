@@ -5,6 +5,13 @@
   "packageManager": "pnpm@10.13.1",
   "engines": { "node": ">=22" },
   "scripts": {
+    "spot:simular": "node --permission --allow-fs-read=infra/gcp-gpu/spot infra/gcp-gpu/spot/simular.mjs",
+    "spot:test": "node --test infra/gcp-gpu/spot/control.test.mjs",
+    "spot:plan": "bash infra/gcp-spot/deploy.sh check",
+    "spot:verify": "node infra/gcp-spot/dispatch.mjs verify",
+    "spot:deploy": "node infra/gcp-spot/dispatch.mjs deploy",
+    "spot:status": "node infra/gcp-spot/dispatch.mjs status",
+    "spot:stop": "node infra/gcp-spot/dispatch.mjs stop",
     "dev": "pnpm --parallel --filter api --filter ui dev",
     "test": "pnpm --filter api test && pnpm --filter @clabe402/sentinel test"
   },
