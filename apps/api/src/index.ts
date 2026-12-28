@@ -25,6 +25,7 @@ import { GiftVouchers } from "./application/gift-vouchers.js";
 import { PaymentWebhook } from "./application/webhook.js";
 import { createApp } from "./http/app.js";
 import { mountChatSite } from "./http/chat-site.js";
+import { mountLanding } from "./http/landing.js";
 import { pesosToMicros, resolveTopupPricing } from "./domain/promo.js";
 
 const settings = config(process.env);
@@ -313,17 +314,14 @@ app.get("/install.sh", serveStatic({
 // Home = the landing (apps/ui/public/home.html): hero in dots (eagle, Arco, ajolote, Sor Juana), pitch, the five
 // chapters with the two drawn GPUs and install. Early access (apps/ui/acceso.html: voucher, QR CoDi, push CoDi)
 // lives at /acceso; /portada keeps serving the landing for existing links. The old web panel is /demo, behind the voucher.
-app.get("/", serveStatic({ path: ui + "home.html" }));
+// It opens in Spanish or English depending on the visitor's country (http/landing.ts).
+mountLanding(app, ui);
 app.get("/acceso", serveStatic({ path: ui + "acceso.html" }));
 // Approval page for `clabe402` in a terminal (device linking). Opening it approves nothing.
 app.get("/vincular", (c, next) => {
   c.header("X-Robots-Tag", "noindex, nofollow");
   c.header("Cache-Control", "no-store");
   return serveStatic({ path: ui + "vincular.html" })(c, next);
-});
-app.get("/portada", (c, next) => {
-  c.header("X-Robots-Tag", "noindex, nofollow");
-  return serveStatic({ path: ui + "home.html" })(c, next);
 });
 app.get("/demo", indexPage);
 // Web chat (apps/chat built with CHAT_BASE=/chat/). Same origin as /v1, so it needs no CORS entry.

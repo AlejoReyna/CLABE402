@@ -1,5 +1,6 @@
 import { modelListSchema, publicConfigSchema } from "@refillmx/shared";
 import { cliConfig } from "../acceso/cli-config";
+import { t } from "./language";
 import type { CatalogModel } from "./pesos-to-tokens";
 
 const apps = [
@@ -8,49 +9,73 @@ const apps = [
     name: "opencode",
     file: "~/.config/opencode/opencode.json",
     format: "TUI / JSON",
-    title: "Registra el proveedor",
-    note: "En OpenCode 2, agrega clabe402 a providers en tu archivo global (JSON o JSONC). Si ya existe, conserva los demás ajustes.",
+    title: t("Registra el proveedor", "Register the provider"),
+    note: t(
+      "En OpenCode 2, agrega clabe402 a providers en tu archivo global (JSON o JSONC). Si ya existe, conserva los demás ajustes.",
+      "In OpenCode 2, add clabe402 to providers in your global file (JSON or JSONC). If the file already exists, keep your other settings.",
+    ),
     prompt: "provider / ",
     provider: "OpenCode",
-    reset: "Cierra OpenCode y quita solo la entrada clabe402 de providers. Abre OpenCode y elige tu modelo habitual en el selector.",
+    reset: t(
+      "Cierra OpenCode y quita solo la entrada clabe402 de providers. Abre OpenCode y elige tu modelo habitual en el selector.",
+      "Close OpenCode and remove only the clabe402 entry from providers. Open OpenCode and pick your usual model in the selector.",
+    ),
   },
   {
     id: "claude",
     name: "claude",
-    file: "Variables de sesión",
+    file: t("Variables de sesión", "Session variables"),
     format: "CLI / Messages",
-    title: "Abre una sesión con Clabe402",
-    note: "Pega el bloque completo en Bash o Zsh. Las variables del gateway se aplican solo durante esa sesión de Claude Code.",
+    title: t("Abre una sesión con Clabe402", "Open a session with Clabe402"),
+    note: t(
+      "Pega el bloque completo en Bash o Zsh. Las variables del gateway se aplican solo durante esa sesión de Claude Code.",
+      "Paste the whole block into Bash or Zsh. The gateway variables apply only during that Claude Code session.",
+    ),
     prompt: "✻  claude / ",
     provider: "Anthropic",
-    reset: "Sal con /exit. El bloque se ejecuta en un subshell y al salir recuperas tu entorno habitual. Usa /login si te pide autenticarte con Anthropic.",
+    reset: t(
+      "Sal con /exit. El bloque se ejecuta en un subshell y al salir recuperas tu entorno habitual. Usa /login si te pide autenticarte con Anthropic.",
+      "Leave with /exit. The block runs in a subshell, so you get your usual environment back when it ends. Use /login if it asks you to authenticate with Anthropic.",
+    ),
   },
   {
     id: "codex",
     name: "codex",
     file: "~/.codex/clabe402.config.toml",
     format: "CLI / Responses",
-    title: "Guarda el perfil TOML",
-    note: "Crea un archivo de perfil junto a config.toml (en $CODEX_HOME si lo definiste). Luego abre Codex con ese perfil.",
+    title: t("Guarda el perfil TOML", "Save the TOML profile"),
+    note: t(
+      "Crea un archivo de perfil junto a config.toml (en $CODEX_HOME si lo definiste). Luego abre Codex con ese perfil.",
+      "Create a profile file next to config.toml (in $CODEX_HOME if you set it). Then open Codex with that profile.",
+    ),
     prompt: "›  clabe402 / ",
     provider: "OpenAI",
-    reset: "Sal de Codex y vuelve a abrirlo sin -p clabe402 para cargar tu config.toml habitual. Puedes borrar clabe402.config.toml cuando quieras.",
+    reset: t(
+      "Sal de Codex y vuelve a abrirlo sin -p clabe402 para cargar tu config.toml habitual. Puedes borrar clabe402.config.toml cuando quieras.",
+      "Quit Codex and open it again without -p clabe402 to load your usual config.toml. You can delete clabe402.config.toml whenever you want.",
+    ),
   },
   {
     id: "grok",
     name: "grok",
     file: "~/.grok/config.toml",
     format: "CLI / Chat Completions",
-    title: "Agrega el modelo de Clabe402",
-    note: "Agrega este bloque al archivo de Grok Build. Si definiste $GROK_HOME, usa el config.toml de ese directorio.",
+    title: t("Agrega el modelo de Clabe402", "Add the Clabe402 model"),
+    note: t(
+      "Agrega este bloque al archivo de Grok Build. Si definiste $GROK_HOME, usa el config.toml de ese directorio.",
+      "Add this block to the Grok Build file. If you set $GROK_HOME, use the config.toml in that directory.",
+    ),
     prompt: "grok ❯ ",
     provider: "SpaceXAI",
-    reset: "Sal de la sesión y abre Grok sin --model clabe402 para volver a tu modelo habitual. Puedes quitar el bloque [model.clabe402].",
+    reset: t(
+      "Sal de la sesión y abre Grok sin --model clabe402 para volver a tu modelo habitual. Puedes quitar el bloque [model.clabe402].",
+      "Leave the session and open Grok without --model clabe402 to go back to your usual model. You can remove the [model.clabe402] block.",
+    ),
   },
 ] as const;
 
 const MASK = "••••••••••••";
-const PLACEHOLDER_KEY = "c402_tu_api_key";
+const PLACEHOLDER_KEY = t("c402_tu_api_key", "c402_your_api_key");
 const FALLBACK_MODEL = "gemma-4-26b";
 
 /** Comando rápido por app cuando CLI_NPX_ENABLED está activo: sin `$`, sin llave, sin salto final. */
@@ -98,7 +123,8 @@ export function mountInstallSection({
 
   function renderQuickCommand() {
     quickCode.textContent = quick ? quickCommand(apps[selected]!.id) : "";
-    quickCopy.setAttribute("aria-label", `Copiar el comando de ${tabs[selected]!.textContent}`);
+    const name = tabs[selected]!.textContent;
+    quickCopy.setAttribute("aria-label", t(`Copiar el comando de ${name}`, `Copy the ${name} command`));
   }
 
   function renderMode() {
@@ -139,7 +165,7 @@ export function mountInstallSection({
 
     keyDisplay.textContent = displayKey;
     eye.disabled = copyKeyBtn.disabled = !key;
-    eye.setAttribute("aria-label", revealed ? "Ocultar API Key" : "Mostrar API Key");
+    eye.setAttribute("aria-label", revealed ? t("Ocultar API Key", "Hide API key") : t("Mostrar API Key", "Show API key"));
     eye.setAttribute("aria-pressed", String(revealed));
     get("apps-setup-code").textContent = snippets.setup;
     get("apps-run-code").textContent = snippets.run;
@@ -201,12 +227,15 @@ export function mountInstallSection({
     revealed = false;
 
     if (!currentKey) {
-      statusEl.textContent = "Conecta tu cuenta desde el chat o con npx clabe402 para precargar tu API Key aquí.";
+      statusEl.textContent = t(
+        "Conecta tu cuenta desde el chat o con npx clabe402 para precargar tu API Key aquí.",
+        "Connect your account from the chat or with npx clabe402 to have your API key filled in here.",
+      );
       renderTab();
       return;
     }
 
-    statusEl.textContent = "Verificando tu sesión y tarifas activas del gateway…";
+    statusEl.textContent = t("Verificando tu sesión y tarifas activas del gateway…", "Checking your session and the gateway's current rates…");
     renderTab();
 
     const options: RequestInit = {
@@ -222,7 +251,10 @@ export function mountInstallSection({
       ]);
       if (loading.signal.aborted) return;
       if ([account.status, catalog.status].some((code) => code === 401 || code === 403)) {
-        statusEl.textContent = "Tu sesión local expiró. Abre el chat o vincula tu terminal para renovarla.";
+        statusEl.textContent = t(
+          "Tu sesión local expiró. Abre el chat o vincula tu terminal para renovarla.",
+          "Your local session expired. Open the chat or link your terminal to renew it.",
+        );
         return;
       }
       if (!account.ok || !catalog.ok) throw new Error();
@@ -237,7 +269,10 @@ export function mountInstallSection({
       renderTab();
     } catch {
       if (!loading.signal.aborted) {
-        statusEl.textContent = "Mostrando configuración de referencia (gateway sin sesión activa).";
+        statusEl.textContent = t(
+          "Mostrando configuración de referencia (gateway sin sesión activa).",
+          "Showing a reference setup (no active session on the gateway).",
+        );
       }
     }
   }
@@ -248,11 +283,11 @@ export function mountInstallSection({
   });
 
   quickCopy.addEventListener("click", () => {
-    void copyText(quickCommand(apps[selected]!.id), "Comando copiado.");
+    void copyText(quickCommand(apps[selected]!.id), t("Comando copiado.", "Command copied."));
   });
 
   copyKeyBtn.addEventListener("click", () => {
-    if (key) void copyText(key, "API Key copiada.");
+    if (key) void copyText(key, t("API Key copiada.", "API key copied."));
   });
 
   for (const button of copyButtons) {
@@ -265,7 +300,7 @@ export function mountInstallSection({
         model?.max_output_tokens ?? 2048,
         model?.context_length,
       )[selected]![part];
-      void copyText(snippet, "Configuración copiada.");
+      void copyText(snippet, t("Configuración copiada.", "Setup copied."));
     });
   }
 

@@ -195,6 +195,10 @@ body {
   transform: translateY(-1px);
 }
 
+/* Solo el idioma al que se puede cambiar */
+html:lang(es) .nav-lang[lang="es"],
+html:lang(en) .nav-lang[lang="en"] { display: none; }
+
 .nav-btn:focus-visible,
 button:focus-visible,
 a:focus-visible,
@@ -2154,6 +2158,16 @@ input:focus-visible {
     gap: 2px;
   }
   .proof-item span { text-align: left; }
+}
+
+/* Con el botón de idioma no caben cuatro botones: Docs queda en el cierre de la página */
+@media (max-width: 430px) {
+  #docs-toggle { display: none; }
+}
+
+@media (max-width: 345px) {
+  .nav-btn { padding-inline: 5px; }
+  #scramble-logo { font-size: 14px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
