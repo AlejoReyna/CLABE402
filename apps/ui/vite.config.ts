@@ -1,4 +1,5 @@
 import { defineConfig, type Plugin } from "vite";
+import { translateHome } from "./src/landing/home-en";
 
 /**
  * En desarrollo (vite dev), refleja el ruteo de producción de apps/api:
@@ -42,8 +43,28 @@ function landingRoutesPlugin(): Plugin {
   };
 }
 
+/**
+ * La portada en inglés: dist/home.en.html sale de home.html ya compilado y del diccionario src/landing/home-en.ts.
+ * El gateway decide cuál entrega (apps/api/src/http/landing.ts). En desarrollo se ve en /?lang=en.
+ */
+function englishLandingPlugin(): Plugin {
+  return {
+    name: "clabe402-english-landing",
+    enforce: "post",
+    transformIndexHtml(html, { server, path, originalUrl }) {
+      const english = server && path === "/home.html" && /[?&]lang=en\b/.test(originalUrl ?? "");
+      return english ? translateHome(html) : html;
+    },
+    generateBundle(_options, bundle) {
+      const home = bundle["home.html"];
+      if (home?.type !== "asset") throw new Error("Falta home.html en la compilación.");
+      this.emitFile({ type: "asset", fileName: "home.en.html", source: translateHome(String(home.source)) });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [landingRoutesPlugin()],
+  plugins: [landingRoutesPlugin(), englishLandingPlugin()],
   build: {
     target: "es2022",
     // home.html = portada / (landing page); acceso.html = /acceso (acceso anticipado); index.html = panel web (/demo, /fund, /pay).

@@ -2,6 +2,7 @@ import "./landing.css";
 import { mountInstallSection } from "./apps-view";
 import { mountDocsView } from "./docs-view";
 import { mountHeroParticles } from "./hero-particles";
+import { english, t } from "./language";
 import { mountPesosToTokens } from "./pesos-to-tokens";
 
 const KEY = "rfl.k";
@@ -31,7 +32,7 @@ function showToast(message: string) {
   toastTimer = window.setTimeout(() => el.classList.remove("is-shown"), 2400);
 }
 
-async function copyText(text: string, message = "Copiado al portapapeles.") {
+async function copyText(text: string, message = t("Copiado al portapapeles.", "Copied to the clipboard.")) {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -48,7 +49,7 @@ async function copyText(text: string, message = "Copiado al portapapeles.") {
     try {
       document.execCommand("copy");
     } catch {
-      message = "No se pudo copiar. Revisa el permiso del portapapeles.";
+      message = t("No se pudo copiar. Revisa el permiso del portapapeles.", "Couldn't copy. Check the clipboard permission.");
     }
     ta.remove();
   }
@@ -210,7 +211,7 @@ $("#nav-install").addEventListener("click", (event) => {
 const chooseSection = $("#elige-como");
 $$<HTMLButtonElement>("[data-choose-copy]", chooseSection).forEach((button) => {
   button.addEventListener("click", () => {
-    void copyText(button.dataset.chooseCopy ?? "", "Comando copiado.");
+    void copyText(button.dataset.chooseCopy ?? "", t("Comando copiado.", "Command copied."));
   });
 });
 $<HTMLAnchorElement>("[data-choose-install]", chooseSection).addEventListener("click", (event) => {
@@ -225,7 +226,7 @@ function setChooseNpx(enabled: boolean) {
 }
 
 $("#cta-copy-npx").addEventListener("click", () => {
-  void copyText("npx clabe402", "Comando npx clabe402 copiado.");
+  void copyText("npx clabe402", t("Comando npx clabe402 copiado.", "npx clabe402 command copied."));
 });
 
 /* ---------- Transición fluida hacia /chat/ y /docs/ (efecto misma página) ---------- */
@@ -292,6 +293,19 @@ if (emailTrigger && emailModal && emailBox && emailInput && emailCodeWrap && ema
     else delete emailHint.dataset.tone;
   };
 
+  // The gateway explains its errors in Spanish; in English the reason comes from the error code.
+  const errorsInEnglish: Record<string, string> = {
+    invalid_email: "Enter a valid email address.",
+    invalid_code: "That code is invalid or expired. After five attempts, ask for a new one.",
+    rate_limit: "Too many attempts. Check your inbox or try again later.",
+    email_unavailable: "We couldn't email you the code. Try again in a moment.",
+    email_signup_ip_limit: "Too many accounts were opened from this network today. Try again tomorrow.",
+    account_paused: "This account is paused.",
+  };
+  type ApiError = { code?: string; message?: string };
+  const reason = (error: ApiError | undefined, fallback: string) =>
+    (english ? errorsInEnglish[error?.code ?? ""] : error?.message) ?? fallback;
+
   const openEmailModal = () => {
     emailModal.hidden = false;
     (emailStep === "code" ? emailCode : emailInput).focus();
@@ -326,11 +340,11 @@ if (emailTrigger && emailModal && emailBox && emailInput && emailCodeWrap && ema
     if (emailSubmit.disabled) return;
     const email = emailInput.value.trim();
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      setHint("Escribe un correo válido.", "err");
+      setHint(t("Escribe un correo válido.", "Enter a valid email address."), "err");
       return emailInput.focus();
     }
     if (emailStep === "code" && !/^\d{6}$/.test(emailCode.value.trim())) {
-      setHint("Escribe el código de 6 dígitos que llegó a tu correo.", "err");
+      setHint(t("Escribe el código de 6 dígitos que llegó a tu correo.", "Enter the 6-digit code we emailed you."), "err");
       return emailCode.focus();
     }
     emailSubmit.disabled = true;
@@ -348,9 +362,9 @@ if (emailTrigger && emailModal && emailBox && emailInput && emailCodeWrap && ema
           const data = (await res.json().catch(() => ({}))) as {
             email_masked?: string;
             expires_in_minutes?: number;
-            error?: { message?: string };
+            error?: ApiError;
           };
-          if (!res.ok) throw new Error(data.error?.message ?? "No pudimos enviar el código.");
+          if (!res.ok) throw new Error(reason(data.error, t("No pudimos enviar el código.", "We couldn't send the code.")));
           masked = data.email_masked ?? masked;
           expires = data.expires_in_minutes ?? expires;
         }
@@ -358,11 +372,11 @@ if (emailTrigger && emailModal && emailBox && emailInput && emailCodeWrap && ema
         emailInput.readOnly = true;
         emailCodeWrap.hidden = false;
         emailCode.hidden = false;
-        emailSubmit.textContent = "Entrar";
+        emailSubmit.textContent = t("Entrar", "Log in");
         setHint(
           localMockMode
-            ? `Vista previa local: usa el código 123456 enviado a ${masked}.`
-            : `Te mandamos un código a ${masked}. Vence en ${expires} minutos.`,
+            ? t(`Vista previa local: usa el código 123456 enviado a ${masked}.`, `Local preview: use the code 123456 sent to ${masked}.`)
+            : t(`Te mandamos un código a ${masked}. Vence en ${expires} minutos.`, `We sent a code to ${masked}. It expires in ${expires} minutes.`),
         );
         emailCode.focus();
         return;
@@ -371,7 +385,7 @@ if (emailTrigger && emailModal && emailBox && emailInput && emailCodeWrap && ema
       const code = emailCode.value.trim();
       let apiKey = "";
       if (localMockMode) {
-        if (code !== "123456") throw new Error("El código no es válido o ya venció (usa 123456 en vista previa).");
+        if (code !== "123456") throw new Error(t("El código no es válido o ya venció (usa 123456 en vista previa).", "That code is invalid or expired (use 123456 in the preview)."));
         apiKey = "sk-refill-" + "e".repeat(43);
       } else {
         const res = await fetch("/v1/auth/email/verify-code", {
@@ -380,8 +394,8 @@ if (emailTrigger && emailModal && emailBox && emailInput && emailCodeWrap && ema
           body: JSON.stringify({ email, code }),
           credentials: "same-origin",
         });
-        const data = (await res.json().catch(() => ({}))) as { api_key?: string; error?: { message?: string } };
-        if (!res.ok || !data.api_key) throw new Error(data.error?.message ?? "El código no es válido o ya venció.");
+        const data = (await res.json().catch(() => ({}))) as { api_key?: string; error?: ApiError };
+        if (!res.ok || !data.api_key) throw new Error(reason(data.error, t("El código no es válido o ya venció.", "That code is invalid or expired.")));
         apiKey = data.api_key;
       }
       try {
@@ -389,10 +403,10 @@ if (emailTrigger && emailModal && emailBox && emailInput && emailCodeWrap && ema
       } catch {
         /* private mode */
       }
-      setHint("Listo, entrando al chat…", "ok");
+      setHint(t("Listo, entrando al chat…", "Done, opening the chat…"), "ok");
       transitionTo("/chat/");
     } catch (err) {
-      setHint(err instanceof Error ? err.message : "No pudimos completar la entrada.", "err");
+      setHint(err instanceof Error ? err.message : t("No pudimos completar la entrada.", "We couldn't log you in."), "err");
     } finally {
       emailSubmit.disabled = false;
     }

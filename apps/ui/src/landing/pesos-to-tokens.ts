@@ -1,4 +1,5 @@
 import type { modelListSchema } from "@refillmx/shared";
+import { t } from "./language";
 
 export type CatalogModel = ReturnType<typeof modelListSchema.parse>["data"][number];
 
@@ -22,7 +23,7 @@ const FALLBACK_MODELS: PricingModel[] = [
   },
 ];
 
-const nfInt = new Intl.NumberFormat("es-MX");
+const nfInt = new Intl.NumberFormat(t("es-MX", "en-US"));
 
 function formatTokens(count: number): string {
   if (count >= 1_000_000) {
@@ -30,7 +31,7 @@ function formatTokens(count: number): string {
     return `${millions >= 10 ? millions.toFixed(1) : millions.toFixed(2)} M`;
   }
   if (count >= 10_000) {
-    return `${Math.round(count / 1_000)} mil`;
+    return `${Math.round(count / 1_000)} ${t("mil", "K")}`;
   }
   return nfInt.format(Math.round(count));
 }
@@ -108,8 +109,8 @@ export function mountPesosToTokens(root: HTMLElement) {
     });
 
     rateSource.textContent = model.live
-      ? "Tarifas en vivo · GET /v1/models"
-      : "Tarifa de referencia · catálogo abierto";
+      ? t("Tarifas en vivo · GET /v1/models", "Live rates · GET /v1/models")
+      : t("Tarifa de referencia · catálogo abierto", "Reference rate · open catalog");
     rateInput.textContent = `$${inputPerM.toFixed(2)} MXN / 1M`;
     rateOutput.textContent = `$${outputPerM.toFixed(2)} MXN / 1M`;
 
@@ -119,8 +120,12 @@ export function mountPesosToTokens(root: HTMLElement) {
     outChats.textContent = `~${nfInt.format(chats)}`;
     outCoding.textContent = `~${nfInt.format(codingSessions)}`;
 
-    formulaLine.textContent =
-      `Recarga ${formatMxn(amountMxn)} (0% comisión CoDi) → costo promedio $${blendedPerM.toFixed(2)} MXN / 1M tokens mixtos (3:1) → corte exacto en $0.00 MXN (HTTP 402)`;
+    const amount = formatMxn(amountMxn);
+    const blended = `$${blendedPerM.toFixed(2)} MXN / 1M`;
+    formulaLine.textContent = t(
+      `Recarga ${amount} (0% comisión CoDi) → costo promedio ${blended} tokens mixtos (3:1) → corte exacto en $0.00 MXN (HTTP 402)`,
+      `Top up ${amount} (0% CoDi commission) → average cost ${blended} mixed tokens (3:1) → stops at exactly $0.00 MXN (HTTP 402)`,
+    );
   }
 
   presetButtons.forEach((btn) => {

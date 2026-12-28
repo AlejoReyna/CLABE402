@@ -48,6 +48,28 @@ pnpm dev
 
 Abre `http://127.0.0.1:5173`. Ejecuta `pnpm --filter desktop tauri dev` para el companion o `pnpm --filter desktop tauri build` para generar el instalador del equipo. En el companion, conecta la URL pública HTTPS y copia la clave de la sesión de la demo. La bandeja permite abrir u ocultar la ventana y generar un QR de $20 MXN.
 
+## Idioma de la portada
+
+`/` abre en español para visitantes de países hispanohablantes y en inglés para los demás. El gateway lo decide en `apps/api/src/http/landing.ts` con este orden:
+
+1. El idioma que la persona eligió con el botón EN/ES (`/?lang=en`, `/?lang=es`), guardado un año en la cookie `c402_lang`.
+2. El país de su IP, según `X-Forwarded-For` y una tabla que vive en memoria. La IP no se guarda ni sale del gateway.
+3. Español, si no hay una IP pública (por ejemplo, en local).
+
+Hay una sola portada, `apps/ui/home.html`. Al compilar, `dist/home.en.html` sale de ella con el diccionario `apps/ui/src/landing/home-en.ts`; si agregas o cambias un texto, tradúcelo ahí o la compilación se detiene y dice cuál falta. Los textos que escriben los scripts usan `t("español", "inglés")`. En local, abre `http://127.0.0.1:5173/?lang=en` para verla en inglés.
+
+La tabla de países sale de [ip-location-db](https://github.com/sapics/ip-location-db) (`geo-whois-asn-country`), con datos de la [NRO](https://www.nro.net) bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Las asignaciones de IP cambian poco a poco; para actualizarla:
+
+```bash
+cd "$(mktemp -d)" && npm pack @ip-location-db/geo-whois-asn-country && tar -xzf *.tgz && pwd
+```
+
+Después, desde la raíz del repositorio, con la ruta que imprimió el comando anterior:
+
+```bash
+node scripts/rangos-ip-hispanos.mjs <ruta>/package
+```
+
 ## Probar el companion en Windows
 
 En GitHub, ejecuta **Actions → Release desktop → Run workflow** en la rama que quieres probar. Descarga el artefacto del job `windows-latest` y abre el instalador `.msi` o `-setup.exe`. El workflow compila el cliente de escritorio sin credenciales de pey, Modal ni PostgreSQL.
